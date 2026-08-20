@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.1",
+  "source_baseline": "01_AI_KM_Phase規劃_v2.6.xlsx",
+  "source_baseline_path": "docs/km-modernization/01_AI_KM_Phase規劃_v2.6.xlsx",
+  "source_baseline_status": "tracked_and_sha_verified",
+  "source_baseline_sha256": "4c5a4782e727b5675add29027a5a09192966f126baa5ca648d89b22c333fba46",
+  "week": "2026-W34",
+  "report_date": "2026-08-20",
+  "period": {"start": "2026-08-17", "cutoff": "2026-08-19 17:00", "timezone": "Asia/Taipei"},
+  "positioning": "PR #5／#7 合併後驗收更新",
+  "current_phase": "Phase 1 AI KM MVP（Production Ready）",
+  "weights": {"contract": 15, "implementation": 35, "tests": 25, "e2e": 15, "delivery": 10},
+  "work_packages": [
+    {"id":"WP0","phase":1,"owner":"Anderson","title":"FastAPI／REST API 與測試基線","scores":{"contract":15,"implementation":35,"tests":25,"e2e":14,"delivery":5},"progress":94,"status":"Owner Accepted／已合併至 v2.6 base","evidence":"progress/evidence/WP0-2026-08-20.md","branch":"agent/wp0-wp1-v2.6-acceptance","head_sha":"2b60cfb10aca41ef7c29bd63c461544800c0aa97","slide_evidence":["PR #5 Owner Acceptance","exact-head CI 全部成功","merge eb1eb925；production synthetic E2E／rollback evidence"]},
+    {"id":"WP1","phase":1,"owner":"Anderson","title":"Docker／Redis／Celery／環境正式化","scores":{"contract":15,"implementation":35,"tests":25,"e2e":14,"delivery":2},"progress":91,"status":"整合完成／WP1 專屬 Gate 待補","evidence":"progress/evidence/WP1-2026-08-20.md","branch":"agent/wp0-wp1-v2.6-acceptance","head_sha":"2b60cfb10aca41ef7c29bd63c461544800c0aa97","slide_evidence":["PR #5／#7 已合併至 v2.6 base","CI、production synthetic E2E與rollback有證據","WP1 獨立交付、長時間故障與backup/restore仍待補"]},
+    {"id":"WP2","phase":1,"owner":"Patty Contract／Anderson Client","title":"CSIT Adapter／Booking／Validation Request 入口","progress":0,"status":"尚未開始"},
+    {"id":"WP3","phase":1,"owner":"共同","title":"OpenClaw／Report Workflow Adapter","progress":0,"status":"尚未開始"},
+    {"id":"WP4","phase":1,"owner":"Anderson","title":"Excel Parser／基本 RAG 正式化","progress":0,"status":"尚未開始"},
+    {"id":"WP5","phase":1,"owner":"Anderson","title":"Qdrant／Neo4j 基本檢索","progress":0,"status":"尚未開始"},
+    {"id":"WP6","phase":1,"owner":"Anderson","title":"TimescaleDB 基礎","progress":0,"status":"尚未開始"},
+    {"id":"WP7","phase":1,"owner":"共同／Anderson Portal","title":"RBAC／Citation／Audit／Portal","progress":0,"status":"尚未開始"},
+    {"id":"WP8","phase":1,"owner":"共同","title":"Phase 1 整合與驗收","progress":0,"status":"尚未開始"},
+    {"id":"WP9","phase":2,"owner":"共同／Anderson Implementation","title":"WiFi Benchmark 基礎轉檔／繪圖／查詢","progress":0,"status":"尚未開始"},
+    {"id":"WP10A","phase":2,"owner":"Anderson","title":"Document Intelligence","progress":0,"status":"尚未開始"},
+    {"id":"WP10B","phase":2,"owner":"Patty Spec／Anderson Implementation","title":"Knowledge Package／Validation／Routing／Rebuild","progress":0,"status":"尚未開始"},
+    {"id":"WP11","phase":3,"owner":"Anderson／共同","title":"受控 Agentic RAG","progress":0,"status":"尚未開始"},
+    {"id":"WP12","phase":4,"owner":"共同","title":"AI Analysis／Review／Evaluation","progress":0,"status":"尚未開始"},
+    {"id":"WP13","phase":5,"owner":"共同","title":"Workflow／Multi-Agent／Predictive","progress":0,"status":"尚未開始"}
+  ],
+  "phase_progress": {"1":20.6,"2":0,"3":0,"4":0,"5":0},
+  "program_progress": 12.3,
+  "weekly_outcomes": ["W33 歷史基準保留 WP0 85%／WP1 87%／Phase 1 19.1%／全計畫 11.5%","W34／2026-08-20 驗收更新為 WP0 94%／WP1 91%／Phase 1 20.6%／全計畫 12.3%","v2.6 Excel 已納入 Git 並完成 SHA-256 核對；PR #3 收斂為歷史規劃 Draft，不與交付驗收混用","WP2 維持未開始，等待 Patty Contract"],
+  "quality": [
+    {"gate":"G0 API baseline","status":"條件通過","detail":"驗收分支 CI green；缺 PR review/merge 與正式入口 E2E artifact"},
+    {"gate":"G1 Job reliability","status":"條件通過","detail":"CI green 與隔離 runtime 證據；缺 PR/merge、正式環境故障演練"},
+    {"gate":"G2～G8","status":"未開始","detail":"WP2～WP13 無實作證據"}
+  ],
+  "risks": ["WP0 正式入口長期 artifact 與獨立 Reviewer 仍有限制","WP1 獨立交付 PR、長時間故障注入與 backup/restore 尚待補強","PR #3 為歷史規劃 Draft，需避免與交付 PR 混淆","WP2 依賴 Patty 提供 CSIT API、Booking、Validation Request Contract；Anderson 不得猜測"],
+  "decisions": ["W33 與 W34 分離保存，不覆蓋歷史基準","PR #3 收斂為規劃交接紀錄，不承擔 WP0／WP1 交付","WP1 先補專屬可靠性驗收，再評估進度提升","由 Patty 提供 WP2 的 CSIT API／Booking／Validation Request Contract"],
+  "next_week": ["補齊 WP0 正式入口長期 artifact 與 review policy","補強 WP1 專屬長時間故障注入、backup/restore 與交付追溯","完成 Patty Contract 審查前不開始 WP2 正式實作","建立下一週 JSON、Evidence、Markdown 與 PPTX 並保留歷史版本"],
+  "post_cutoff_evidence": {
+    "recorded_at": "2026-08-20",
+    "does_not_rewrite_w33_scores": true,
+    "production_synthetic_write_e2e": {
+      "run_id": "TR-E2E-WP0-20260820-PROD-CLEANUP-FIX-001",
+      "status": "completed",
+      "qdrant_scoped_points": 4,
+      "qdrant_deleted_points": 4,
+      "neo4j_scoped_counts": {"TestRun": 1, "TestCase": 1, "Measurement": 1},
+      "cleanup_post_submission": 404,
+      "rollback": "PASS",
+      "real_instrument_accessed": false,
+      "real_user_data_used": false,
+      "evidence": "outputs/wp0-write-e2e-20260819/production-write-e2e-cleanup-fix-20260820.json"
+    },
+    "acceptance_status": "ACCEPTED_WITH_REMAINING_WP1_GATES",
+    "acceptance_blockers": ["WP0 正式入口長期artifact與獨立Reviewer限制", "WP1 獨立交付PR、長時間故障注入與backup/restore限制"]
+  }
+}
