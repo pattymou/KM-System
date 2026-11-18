@@ -95,3 +95,11 @@ Source commit：`556643b6f04083b3fd2cd1eded295fa26a0cc429`，分支 `feature/equ
 - 驗證：新測試 11 筆通過；正式報告實測結果與部署前完全相同（132 筆顯著差異）。目前每個產品只有 1 份報告，所以此功能暫不會生效，等同一產品累積到 6 份以上才啟動。
 - 還原：以 llm-profiles（web）與 llm-backup（worker）override 為最後一個檔重新 up 即回到 llm-usage-0e9a163／llm-backup-86afb14。
 - 已知既有問題：tests/zone_pages/test_zone_pages.py::test_the_page_endpoints_answer_in_the_wifi_pages_shapes 在 main 上本來就失敗，與本次無關。
+
+## 2026-11-18：CSIT 設備綜合分析 API 對外 404 修正（只改 nginx 入口轉發）
+- 現象：CSIT 對 POST /api/integrations/csit/v1/equipment-aggregate-analyses 無 Token 仍回 404。
+- 查證：執行中的 km-csit-integration-api（映像 km-csit-integration:556643b-equipment-aggregate-20261117，sha256:f5facf38b777）已包含並註冊該路由，容器內直接 POST 回 401；Worker（km-csit-worker:556643b-equipment-aggregate-20261117，sha256:94ed59b40086）同版。404 出在 kb-nginx：入口只用 location = 逐一列出 csit 路徑，缺這一條。
+- 修正：kb-nginx（掛載 ~/.km-control/nginx.runtime.conf）新增 location = /api/integrations/csit/v1/equipment-aggregate-analyses（body 上限 256k，與程式 MAX_BODY 相同，轉 km-csit-integration-api:8000）。備份 ~/.km-control/nginx.runtime.conf.bak-equipment-aggregate-20261118；nginx -t 通過後平滑 reload，沒有重啟任何容器，沒有重新部署 API／Worker。
+- 驗證：正式入口（https :3030）無 Token POST 回 401、錯誤 Token 401、GET 405；舊有 6 條 csit 路徑仍回 401；KM web 入口正常。API／Worker 執行中的 Settings.equipment_aggregate_enabled 皆為 False（KM_CSIT_EQUIPMENT_AGGREGATE_ENABLED 未設定，預設 false），維持關閉。
+- 還原：cat ~/.km-control/nginx.runtime.conf.bak-equipment-aggregate-20261118 > ~/.km-control/nginx.runtime.conf（必須原地寫入以保留掛載 inode），再 docker exec kb-nginx nginx -s reload。
+- 同步：deploy/dev-3030/nginx.runtime.conf 原本就落後 live 檔（缺 csit 路徑與 export 區塊），本次一併改成與 live 檔相同。
