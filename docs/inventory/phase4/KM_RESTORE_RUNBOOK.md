@@ -51,3 +51,18 @@ python3 -B -m tools.km_recovery reconcile --inventory "$KM_RECOVERY_LINEAGE"
 inventory JSON 為 kind、expected、actual；欄位名稱與型別以契約為準，具體值留私有區。lineage JSON 含 metadata（document_id、version、sha256、expected_stores）與 qdrant／neo4j／timescale／jobs／outbox 陣列，每列同一對帳鍵；未觀測不能填空陣列冒充零資料。工具只比較使用者提供的觀測，不證明其真實來源／完整性；需保留唯讀採樣時間及 SHA／簽核。
 
 最後核對 backup SHA、原始碼與 image provenance、所有跨庫 ID／版本／SHA／刪除狀態／Job-Outbox 狀態、代表性讀取、耗時、無正式副作用。依次區分工具 PASS、檔案完整性 PASS、單庫實際還原 PASS、跨庫一致性 PASS、整體 KM 服務復原 PASS；每層有真實證據才可升級。CSIT E2E 仍屬 Phase 7，不能在隔離還原觸發正式 CSIT 流程。
+
+## 隔離還原環境配置方案（核准後建置）
+
+為滿足 `tools/km_recovery restore` 全部十項隔離 Gate 且不與正式服務或 Phase 5 DEV 重疊，建議採用以下獨立隔離還原配置（尚未建立容器）：
+
+| 項目 | 隔離還原配置規格 | 對應安全 Gate |
+|---|---|---|
+| Docker Project Name | `km-restore-iso` | `environment: isolated_restore`、`independent_runtime: true` |
+| Network | 單一 `km_restore_iso_internal`（`driver: bridge`、`internal: true`） | `independent_network: true`、`egress_blocked: true` |
+| Volumes | `km_restore_iso_*` 拋棄式獨立 Volume，演練前必須為空 | `independent_volumes: true`、`target_empty: true` |
+| 資料庫與容器版本 | 與來源一致：PG 16.14/16.15、Timescale 2.17.2-pg16、Qdrant 1.16.2、Neo4j 2026.03.1 Community | `independent_database: true`＋exact version 核對 |
+| 認證與 Secret | 隔離演練專用一次性帳密與 0600 `PGSERVICEFILE`，不重用正式或 DEV 帳密 | `independent_credentials: true`、`no_formal_identity: true` |
+| Port 與 Worker | 禁止發布正式 Port；僅在演練期間由操作者受控內部檢核，**零 Worker／Beat／Callback 服務** | `no_formal_ports: true`、`workers_disabled: true` |
+| 空間與 Staging | 獨立 0700 staging 目錄（與 `backup_root` 分離），依情境預留 22–77 GiB（解密 1×＋隔離 DB 1.2×） | `staging_root` 非重疊與空間 Gate |
+| 驗收收斂 | 還原後以唯讀查詢輸出 inventory 與 lineage JSON，執行 `validate-inventory` 與 `reconcile`，量測實測 RTO | 區分 `RESTORE_APPLIED_UNVERIFIED` 與單庫／跨庫 PASS |

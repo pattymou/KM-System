@@ -1,6 +1,16 @@
-> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
+> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace 與 Phase 5 本地前置準備（Runtime 尚未建立）。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：Phase 4 備份與還原（目前適用）
+## 2026-11-30：Phase 4 收尾暨 Phase 5 本地前置準備（目前適用）
+
+最終判定：**Phase 4 PARTIAL；災難復原 UNVERIFIED；Phase 5 本地準備 PASS；Phase 5 Runtime Readiness Not Ready（KM DEV Not Ready）；P0-01 保留 P0 候選（升級警示）。** Before SHA `852a0c6ce8a8f2bbf4358ace05ecea07a6bfbf14`，Commit SHA 由包含本段的本地提交識別並於最終回報提供；無 Push／Merge／正式部署／容器啟停／共享 Engine Build 或 Run。
+
+1. **正式備份容量與執行條件（P4-CLOSEOUT-P5PREP）**：透過低負載唯讀 Docker 容量查詢取得全部 27/27 KM Volume 實測容量合計 ~33.06 GB（30.79 GiB）：正式核心（DA40＋Control）~7.47 GB、Test 實例 ~24.78 GB（含 Test Qdrant 單獨佔 18.92 GB，其中壓測 collection 320 萬點）、實驗與已停 CI ~0.81 GB；8 個 SQL 實例邏輯總量 ~1.85 GB。主機 3.7 TB NVMe 可用 ~1.1 TB、128 GiB RAM（可用 ~80.5 GiB）、20 CPU（load/CPU 0.286）、GPU 實測使用率 94%。本機無 KM 專用 NAS 或異地備份掛載，尚未建立 `.pg_service.conf`／`.pgpass`、Owner Ed25519 簽章公鑰 pin 與 KM 專用 age 金鑰對。情境 B（正式核心 ~10 GiB）單次＋還原僅需 ~65 GiB、23 份 ~230 GiB 空間充裕；情境 A（全量 ~35 GiB）單次＋還原 ~202 GiB，但本機存 23 份 (~805 GiB) 風險高，建議本機僅留 7 份＋異地存完整 23 份。Test Qdrant 已測 `/cluster` disabled（single-node）；正式 Qdrant 執行前須補測內部 `/cluster`。
+2. **可執行備份與隔離還原方案**：已於 `docs/inventory/phase4/` 補齊 PG/Timescale（`pg_dump -Fc`＋`pg_dumpall --globals-only --no-role-passwords`＋Timescale pre/post restore）、Qdrant（需獨立 `source_snapshot` 授權）、Neo4j 2026.03.1 Community（維持 BLOCKED，不停正式服務，禁止複製運作中目錄或邏輯匯出充數；主機 `neo4j-admin` 為 2026.03.0 須改用同版容器於核准維護窗執行）、Git `bundle --all`＋Phase 3 allowlist、雙保管人 age 金鑰與 `km-restore-iso` 隔離還原配置。
+3. **Phase 3 遺留缺件處理**：根目錄 `Dockerfile` 移除受 `.dockerignore` 排除的 `COPY data/ ./data/` 並改為 `RUN mkdir -p data logs`，4 筆 COPY 缺件全數安全修復；7 個缺 Dockerfile 確認全為外部副本脫離原 context（repo 與正式基線原檔皆存在）；2 項 UNKNOWN 確認歸屬本機 ACL 實驗分支 `feature/zone-acl-experiment-20261121`（`a4c5327d`）；27 項未見 Git（14 唯一內容）全涉業務邏輯差異，留私有保全不入公開 Git；4 候選 Compose 補證 7/8 無密鑰 healthcheck（Neo4j 建議改無密鑰檢查），實際可重建性維持 UNVERIFIED。
+4. **Phase 5 KM DEV 本地前置**：交付 `deploy/dev-isolated/`（`km-dev-isolated` Compose 候選、DEV Secret 契約、合成測試資料、離線 CSIT Stub）、`tools/km_dev_prep/`（正式 DB／CSIT 連線阻擋、Worker `dev-workers-opt-in` Gate、Port 28000–28999 零衝突與 6 CPU／10 GiB RAM／0 GPU 預算檢查）與 `docs/inventory/phase5/KM_DEV_LOCAL_PREP.md`。驗證：`tools.km_dev_prep.validate` PASS、13 項 DEV 前置測試＋58 項 recovery 測試（合計 71 PASS）、隔離無 daemon socket 的 `docker compose config` 退出碼 0；未啟動任何 DEV 容器。
+5. **P0 候選補證與集中核准**：補證 `/etc/ufw/ufw.conf` 為 `ENABLED=no`、`nftables` 為 `inactive`，確認 Test Qdrant 全介面無讀 Key 之區網／同網段暴露（外網路徑仍 UNKNOWN），未修改網路設定。全部待 Owner 決定項目集中整理於 `docs/inventory/phase4/KM_PHASE4_ACCEPTANCE.md`（**APP-01 至 APP-07**）。本次完成後停止，正式環境完全未修改。
+
+## 2026-11-30：Phase 4 備份與還原（歷史檢查點）
 
 最終判定：**Phase 4 PARTIAL；災難復原 UNVERIFIED；Phase 5 實際 Runtime Not Ready；KM DEV Not Ready。** 本次依使用者要求接續中斷成果，Before SHA bc2b88a51a1b07ba49530faa1d2933df802294e3，保留未提交工具、沿用 Phase 2／3 私有證據，不重新完整盤點。Commit SHA 由包含本段的本地提交識別，最終回報提供；無 Push／Merge／部署。本次完成後停止，不進 Phase 5。
 

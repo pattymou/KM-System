@@ -47,3 +47,42 @@ python3 -B -m tools.km_recovery retention-plan --config "$KM_RECOVERY_CONFIG" --
 固定錯誤碼、非零退出，不顯示來源命令 raw stderr。退出碼 2 表示 BLOCKED／FAILED；130 表示中斷；3 表示對帳 UNVERIFIED／MISMATCH；0 仍須依結果的驗收層級解讀。不要把 RESTORE_APPLIED_UNVERIFIED 或 PREFLIGHT_PASS 改成 DR PASS。
 
 逾時／中斷終止本次子行程群組，保留未完成目錄與 failure.json，不發 COMPLETE，不刪前次有效備份。保留證據後由 Owner 判定重新執行與殘留處理；不要直接手動 rename 未完成目錄。工具不保證 kill -9／主機斷電可寫 failure.json，恢復後需人工查 incomplete 及現有有效備份。不得為解鎖刪別人的執行中檔案或停止正式服務。
+
+## 可直接執行的正式備份分項方案（核准後套用）
+
+以下各分項方案皆沿用 [tools/km_recovery](../../../tools/km_recovery/__main__.py)，本次僅完成方案與前置條件定案，**尚未授權實際執行**。
+
+### 1. PostgreSQL／TimescaleDB 正式備份方案
+
+- **涵蓋範圍**：SQL-01 至 SQL-08 全部非樣板 Database（8 實例邏輯總量 ~1.85 GB，其中正式核心 3 實例 ~62.3 MB、Test Timescale ~1.72 GB）及對應 `postgresql_globals`。
+- **認證與工具**：由 Owner 於 Git 之外受控 0700 目錄建立 0600 `PGSERVICEFILE`（目前主機尚未建立 `.pg_service.conf`／`.pgpass`），配置最小唯讀備份角色；以 `pg_dump -Fc`（custom format）搭配 `pg_dumpall --globals-only --no-role-passwords` 經 pipe 直接送入 `age` 加密。
+- **版本核對**：主機現有 `pg_dump`/`pg_restore`/`pg_dumpall` 為 `16.13`；對 16.6／16.14／16.15 實例須在核准前確認次版本相容性或於相符 PG16 隔離工具環境執行；Timescale 2.17.2 實例必須整庫 dump 並於還原遵循 `pre_restore → 單執行緒 pg_restore → 停用背景 job → post_restore`。
+
+### 2. Qdrant Snapshot 與下載方案
+
+- **涵蓋範圍**：正式 Qdrant（7 collections，磁碟 ~6.56 GB）與 Test Qdrant（9 collections，磁碟 ~18.92 GB；Owner 須裁定是否排除 320 萬點壓測 collection）。
+- **前置條件**：Owner 須簽發獨立 `source_snapshot` action 授權；Test Qdrant 已透過唯讀 `GET /cluster` 確認 `status=disabled`（single-node），正式 Qdrant 執行前須補做受控唯讀 `GET /cluster` 驗證。
+- **流程**：由 `tools/km_recovery` 逐 collection 觸發 Snapshot → 以限速串流下載並即時 `age` 加密寫入 0600 檔 → 計算明密文 SHA256 寫入 manifest。工具不自動刪除來源 Snapshot，來源暫存清理另依 Owner 核准程序處理。
+
+### 3. Neo4j Community 不停止正式服務之可行方案與限制（維持 BLOCKED）
+
+- **版本限制**：正式（~554 MB）與 Test（~2.90 GB）皆為 **Neo4j 2026.03.1 Community Edition**。官方 Community 版**不提供線上熱備份（online backup）**，且主機 `neo4j-admin` 為 `2026.03.0`（與容器 `2026.03.1` 存在 patch 差異）。
+- **硬性禁令**：**不得以複製運作中的 data directory 或一般邏輯匯出（Cypher/JSON export）假冒完整可還原備份**；在未獲核准前，**正式 Neo4j 維持 BLOCKED 且不停止正式服務**。
+- **Owner 可選核准路徑**：
+  1. **建議方案（受控短停機維護窗）**：由 Owner 核定低峰維護窗（預期 5–10 分鐘內，視 554 MB／2.90 GB dump 速度），使用同版 `neo4j:2026.03.1` 執行離線 `neo4j-admin database dump`，並另以受控程序保全角色與設定。
+  2. **核准既有離線副本**：若 Owner 提供經驗證之離線副本或快照檔案，可透過 `tools/km_recovery` 的 `neo4j_offline` 轉接器進行加密封裝與隔離 `neo4j-admin database load` 演練。
+  3. **不中斷備份替代條件**：僅在未來升級為具備受支援線上備份之版本／架構後，方可移除停機窗口前提。
+
+### 4. 程式、部署設定與本地 Git Commit 保全方案
+
+- **未推送本地 Git 保全**：使用 `git bundle create <受控加密暫存>/km-repo-all-<UTC>.bundle --all` 保全包含 Phase 1–5 本地提交與所有本地 refs，經 `age` 加密與 SHA256 驗證。
+- **Phase 3 私有來源與部署設定**：沿用 Phase 3 已保全之內容定址物件（不含敏感排除檔）與審查後 allowlist，透過 `tools/km_recovery` `files` 轉接器封裝為加密備份檔；Secret 與 TLS 私鑰依獨立受控保全通道管理，不混入通用備份包。
+
+### 5. 加密、本機保存、異地備份與金鑰復原方案
+
+- **簽章與加密金鑰管理**：
+  - Owner 透過獨立離線管道產生 **Ed25519 授權簽章金鑰對**，僅將公鑰與其 SHA256 寫入執行機 `approval_trust`；每次正式執行由 Owner 離線簽發效期 <= 24 小時且綁定 canonical `config_sha256` 與明確 `actions` 之核准檔。
+  - Owner 產生專屬 **KM 正式備份 age 金鑰對**（現有 repo 內 PoC recipient 不得重用）；執行機僅持有公開 `age1...` recipient，**解密私鑰嚴禁存放於執行機或備份根目錄**，採雙保管人離線保管，並於核准隔離演練前驗證乾淨環境取回解密。
+- **本機與異地保存**：
+  - 本機暫存與近期備份置於專用 0700 受控目錄（建議僅本機留存最近 7 份每日完整備份，以保護 `/` 磁碟使用率低於 80%）。
+  - **異地備份**：本機目前無 KM 專用 NAS 或外接異地掛載；建議由 Owner 核配企業 NAS 獨立 KM 共享（最小權限帳號、與他系統隔離）或受控企業物件儲存作為第二介質／異地站點，完成傳輸加密、目的端 SHA256 回條與 7D／4W／12M 保存，達標 3-2-1 後再檢討自動化排程。

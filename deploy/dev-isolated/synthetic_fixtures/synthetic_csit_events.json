@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "description": "KM Phase 5 獨立 DEV 合成 CSIT 整合事件（僅對接離線 CSIT Stub，禁止送往正式系統）",
+  "items": [
+    {
+      "event_id": "00000000-0000-4000-8000-000000000201",
+      "event_type": "document.ingested.synthetic",
+      "document_id": "00000000-0000-4000-8000-000000000101",
+      "version": 1,
+      "source_type": "EquipmentAttachment",
+      "callback_url": "http://dev_csit_stub:8765/api/v1/callbacks",
+      "download_url": "http://dev_csit_stub:8765/api/v1/documents/00000000-0000-4000-8000-000000000101/download"
+    }
+  ]
+}

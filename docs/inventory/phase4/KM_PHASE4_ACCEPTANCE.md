@@ -68,3 +68,45 @@ SQL 大小可得、27 Volume 大小無讀權，Graph／完整 Vector／來源 Sn
 - [固定 Roadmap](../../governance/KM_HANDOVER_ROADMAP.md)／[PROJECT_MEMORY](../../../PROJECT_MEMORY.md)
 
 最終公開交付檢查：16 個授權檔案、30 個本地文件連結有效、8 類敏感模式掃描與人工審閱完成；1 個命中為使用 example.invalid 的合成 userinfo 拒絕案例，已分類為測試資料，未解決敏感命中 0。未配置模板如預期 BLOCKED；固定 Phase 0–7 順序完整、git diff --check 通過。此檢查不包含完整歷史掃描。
+
+---
+
+## 2026-11-30 Phase 4 收尾暨 Phase 5 本地前置補充驗收
+
+Before SHA：`852a0c6ce8a8f2bbf4358ace05ecea07a6bfbf14`；證據 ID：`P4-CLOSEOUT-P5PREP`。最終狀態：**Phase 4 PARTIAL（容量與可執行方案前置已就緒，實際正式備份與隔離還原仍 NOT_RUN／UNVERIFIED）；災難復原 UNVERIFIED；Phase 5 本地準備 PASS；Phase 5 Runtime Readiness Not Ready（KM DEV Not Ready）。**
+
+### 收尾完成項目
+
+| 項目 | 結果 | 實測證據與剩餘限制 |
+|---|---|---|
+| 1. 27 Volume 與 8 SQL 實測容量確認 | **PASS** | 透過低負載唯讀 Docker 容量查詢取得 27/27 Volume 大小與容器歸屬，合計 ~33.06 GB（30.79 GiB）；正式核心 ~7.47 GB、Test 實例 ~24.78 GB（含 Test Qdrant 18.92 GB）、實驗／已停 CI ~0.81 GB；8 SQL 邏輯總量 ~1.85 GB；本機可用 ~1.1 TB（詳細對照於受控私有證據） |
+| 2. 儲存、認證與金鑰執行條件盤點 | **PASS（盤點完成；前置待核准）** | 本機無 KM 專用 NAS／異地掛載；尚未建立 `.pg_service.conf`／`.pgpass`；尚未建置正式 Ed25519 簽章公鑰 pin 與 KM 專用 age 加密金鑰對；Test Qdrant 已測 `/cluster` disabled（single-node），正式 Qdrant 執行前須補測內部 `/cluster` |
+| 3. 各資料庫與來源可執行備份／還原方案 | **PASS（方案定案）** | 已於 [備份矩陣](KM_BACKUP_RESTORE_MATRIX.md)、[備份程序](KM_BACKUP_RUNBOOK.md)、[隔離還原程序](KM_RESTORE_RUNBOOK.md) 補齊 PG/Timescale、Qdrant、Neo4j（維持 BLOCKED，不停正式服務）、Git bundle＋Phase 3 allowlist、加密／異地與 `km-restore-iso` 隔離還原配置 |
+| 4. Phase 3 遺留缺件同步處理 | **PASS（可安全處理項完成）** | 4 筆 COPY `data/` 缺件已修正根目錄 [Dockerfile](../../../Dockerfile) 並離線驗證通過；7 個缺 Dockerfile 已確認全為外部副本脫離原 context（原 repo／正式基線皆存在）；2 項 UNKNOWN 確認歸屬 ACL 實驗分支；27 項業務差異保留私有保全不入公開 Git；4 候選 Compose 補證 7/8 無密鑰 healthcheck，詳見 [Phase 3 驗收](../phase3/KM_PHASE3_ACCEPTANCE.md) |
+| 5. Phase 5 KM DEV 本地前置準備 | **PASS（本地準備）** | 已交付 [Phase 5 本地前置文件](../phase5/KM_DEV_LOCAL_PREP.md)、`deploy/dev-isolated/`（Compose、Secret 契約、合成資料、離線 CSIT Stub）與 `tools/km_dev_prep/` 安全阻擋 Gate；13 項新測試＋58 項原有 recovery 測試全 PASS＋離線 `compose config` 退出碼 0；未啟動任何容器 |
+| 6. P0 候選補證 | **保留 P0 候選（升級警示）** | 本機 UFW 靜態設定 `ENABLED=no` 且 `nftables` 為 `inactive`，結合 Test Qdrant 綁定通配介面且唯讀路徑未強制 API Key，LAN／同網段暴露已確認，外網路徑仍 UNKNOWN，詳見 [網路安全盤點](../phase2/KM_NETWORK_SECURITY_INVENTORY.md) |
+
+### 集中式 Owner 核准清單（可直接決策）
+
+| 編號 | 核准主題與操作目標 | 建議執行方式 | 所需權限與認證參照 | 來源與目的地 | 預估容量與資源影響 | 改變來源端狀態／影響正式服務 | 建議窗口 | 安全停止條件 | 驗收方式 |
+|---|---|---|---|---|---|---|---|---|---|
+| **APP-01** | **P0-01 緊急網路與存取邊界裁定**（Test Qdrant 6335/6336 綁定 `0.0.0.0` 無讀 Key；本機 UFW `ENABLED=no`） | (A) 優先改綁 `127.0.0.1` 或移入內部網路＋啟用 API Key；(B) 同步由網路管理者核對上游企業 Firewall／NAT 規則 | 網路／主機管理者（提權檢視 kernel `nft`/`iptables`）與 KM Owner 核准變更 | 對象：Test Qdrant 發布介面與主機防火牆規則 | 無磁碟影響；僅重綁該容器介面 | **是**（變更該 Test 容器綁定／驗證；不影響正式 DA40 服務） | 緊急優先／隨時（低風險窗口） | 若確認有未登記外部客戶端依賴即停止並轉白名單 | `ss -tln` 無 `0.0.0.0:6335/6336`、未帶 key 請求回 401、核對上游 Firewall 證據 |
+| **APP-02** | **Phase 4 正式備份範圍、簽章／加密金鑰與異地儲存核定** | 核定採 **情境 B（正式核心 ~10 GiB）** 或 **情境 A（全量 ~35 GiB，是否排除 18.92 GB 壓測 collection）**；由 Owner 離線產出 Ed25519 簽章公鑰＋KM 專用 age 收件人（雙保管人保存私鑰）；配置企業 NAS 獨立 KM 共享或受控物件儲存 | KM Owner（金鑰／範圍簽核）＋企業儲存管理者（KM 專屬異地帳號） | 來源：8 SQL＋2 Qdrant＋程式設定／Git bundle → 本機 0700 備份根目錄 → 企業異地儲存 | 情境 B 單次＋還原 ~65 GiB（23 份 ~230 GiB）；情境 A 單次＋還原 ~202 GiB（23 份 ~805 GiB，本機只建議留 7 份） | **否**（前置核定與金鑰部署不影響正式服務） | 平日上班時段簽核 | 若異地空間不足、金鑰私鑰出現在執行機或權限非 0700/0600 立即停止 | 公鑰／config SHA 核對一致、異地可寫且獨立於非 KM 系統、雙保管人確認私鑰離線可復原 |
+| **APP-03** | **PostgreSQL／TimescaleDB＋Qdrant＋Git／來源正式備份首次執行** | 由 Owner 建立最小唯讀 `PGSERVICEFILE`（0600）並簽發效期 <=24h Ed25519 核准檔（含 Qdrant `source_snapshot`）；先補測正式 Qdrant 內部 `/cluster` 為 single-node，再以 `tools/km_recovery --execute` 限速加密備份 | Owner 簽發核准檔＋最小唯讀 SQL 角色＋受控 Qdrant API 存取 | 來源：核定 SQL 實例、Qdrant collections、Git bundle 與 Phase 3 allowlist → 本機 0700 加密區 → 異地回傳 SHA | Load/CPU < 0.7、MemAvailable > 2 GiB、讀流 <= 8 MiB/s；Qdrant 來源端暫存 ~7–31 GiB | SQL／Git：**否（純唯讀）**；Qdrant：**是（於來源建立 Snapshot 檔案）**；不停止正式服務 | 低負載離峰窗口（例如夜間 00:00–05:00） | Load/CPU >= 0.7、剩餘空間低於 Gate、任何正式 health 異常或逾時即終止子行程群組並保留舊備份 | `km_recovery verify` 全數密文 SHA 通過、異地回條一致、前後 39 容器健康與指紋無異動 |
+| **APP-04** | **Neo4j 2026.03.1 Community 完整離線備份決策** | Community 無線上熱備份，請擇一：(A) 核定 5–10 分鐘低峰維護窗停止單一 Neo4j 容器以同版 `2026.03.1` 執行 `neo4j-admin database dump`；(B) 提供受控既有離線副本；(C) 核准升級規劃。同步核准唯讀管理查詢補齊 Phase 2 DB 明細 | KM Owner＋Neo4j 管理者（維護窗與離線操作授權） | 來源：正式 Neo4j（~554 MB）／Test Neo4j（~2.90 GB）→ 加密備份區 | 合計 < 4 GiB，低 CPU/RAM 影響 | 選項 (A) **短暫停止單一 Neo4j 服務 5–10 分鐘**；選項 (B) 不影響正式服務 | 核准之低峰維護窗 | 若停止前有進行中攝入工作（in-flight > 0）或啟動後 health 異常立即回滾／停止 | 產出有效離線 dump＋加密 SHA；恢復後 Neo4j 正常服務且於隔離環境驗證 load 成功 |
+| **APP-05** | **Phase 4 隔離還原演練環境建立與實測（解除 DR UNVERIFIED）** | 核准於共享 Docker Engine 建立獨立 `km-restore-iso`（`internal: true` 網路、空 Volume、零 Worker、零正式 Port），使用 `tools/km_recovery restore --execute` 實際還原並跑 `validate-inventory` 與 `reconcile` | Owner 授權共享 Docker Engine 建立隔離專案＋離線解密私鑰受控取回 | 來源：APP-03／04 加密備份 → 獨立 `km-restore-iso` 隔離容器 | 預留 22–77 GiB 磁碟、<= 6 GiB RAM、0 GPU | **否**（完全獨立專案、網路與 Volume，零正式連線） | 低負載時段 | 任何十項隔離 Gate 未過、目標非空、版本漂移或出現對外連線即拒絕執行 | 單庫實際還原 PASS、跨庫 `reconcile` 無未預期孤兒、記錄實測 RTO、演練後留證清理隔離資源 |
+| **APP-06** | **Phase 3 業務差異審查與私有版控方案裁定** | 指派業務／安全 Reviewer 審查 14 個唯一未見 Git 檔案（27 觀測）、2 個 ACL 實驗差異（`feature/zone-acl-experiment-20261121`）、3 個唯一敏感停止複製檔與 15 個排除部署檔；核定私有 Git Repository 存放正式部署與敏感審查後基線 | KM Owner＋安全／業務 Reviewer＋GitHub 組織管理者 | 來源：Phase 3 受控私有物件區 → 核定私有 Repo 或回併分支 | 純版本管理，無 Runtime 資源影響 | **否**（不變動正式 Runtime） | 隨時（於 Phase 5 建置前完成） | 未經安全審查前禁止將任何私有物件或部署設定併入 PUBLIC Repo | 產出逐檔採納／棄用清單與核定私有版控位址 |
+| **APP-07** | **Phase 5 獨立 KM DEV Runtime 建置與啟動授權** | 待 APP-03／05（至少正式核心備份與隔離還原演練完成）及 APP-06 來源確認後，核准在受控目錄建立 DEV 專用 0600 `.env`，於共享 Docker Engine 執行 `km-dev-isolated` 建置與啟動（僅連合成資料與離線 CSIT Stub） | Owner 核准共享 Docker Engine 建置／啟動 `km-dev-isolated` | 來源：本 Workspace `deploy/dev-isolated/` 與審查後 Dockerfile → 獨立 `km-dev-isolated` | 硬上限：6.0 CPU、10.0 GiB RAM、**0 GPU**、~20 GiB Disk；僅 `127.0.0.1:28080/28765` | **否**（完全獨立 Project/Network/Volume/DB，Worker 預設關閉） | 任何非高峰時段（前置 APP-03/05 完成後） | `tools.km_dev_prep.validate` 未過、Port 衝突、或 GPU/RAM 超限立即停止 | 容器全數 healthy、DEV 合成資料與 CSIT Stub Smoke PASS、零正式 DB／CSIT 連線證據 |
+
+### 需 Owner 提供資訊之原因說明
+
+1. **上游企業防火牆／NAT 規則與主機有效 kernel 規則**：目前非提權身分無權執行 `nft list ruleset`／`iptables -S`／`ufw status`，且上游網路設備不在本主機內，必須由網路管理者提供。
+2. **KM 專屬異地備份目的地與配額**：本機目前僅掛載非 KM 系統專用共享，無任何 KM 核准之 NAS、異地主機或物件儲存憑證／配額資訊。
+3. **正式備份最小唯讀帳號、Ed25519 簽章公鑰與獨立 age 收件人**：依治理規範禁止自行簽發授權、禁止重用 PoC 金鑰或自行讀取既有正式 `.env` 明文密碼，須由 Owner 透過獨立受控管道建立並簽核。
+4. **Neo4j 2026.03.1 Community 離線維護窗與管理唯讀查詢核准**：Community 版技術上無線上熱備份，且管理帳號具高權限，無明確核准前不得登入或停機。
+5. **Phase 3 27 項未見 Git 與 2 項 ACL 差異之業務取捨**：現有證據可證明其檔案雜湊與來源位置，但是否應成為新基線屬產品與安全決策，需由業務／安全 Reviewer 裁定。
+
+### 補充公開交付入口
+
+- [Phase 5 本地前置文件](../phase5/KM_DEV_LOCAL_PREP.md)／[DEV Compose 候選](../../../deploy/dev-isolated/docker-compose.dev.yml)／[DEV Env 契約](../../../deploy/dev-isolated/dev.env.example)／[離線 CSIT Stub](../../../deploy/dev-isolated/csit_stub.py)
+- [DEV 前置 Guard](../../../tools/km_dev_prep/guard.py)／[離線檢查 CLI](../../../tools/km_dev_prep/validate.py)／[13 項 DEV 前置測試](../../../tests/dev_prep/test_dev_prep.py)

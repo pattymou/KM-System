@@ -20,10 +20,9 @@ COPY app/ ./app/
 COPY src/ ./src/
 COPY km_credentials/ ./km_credentials/
 COPY config/ ./config/
-COPY data/ ./data/
 
-# 建立必要目錄
-RUN mkdir -p logs
+# 建立必要目錄（data/ 屬 runtime 資料，受 .dockerignore 排除並由掛載提供）
+RUN mkdir -p data logs
 
 # 環境變數
 ENV PYTHONPATH=/app

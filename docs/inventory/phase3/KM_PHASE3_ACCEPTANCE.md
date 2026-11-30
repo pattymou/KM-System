@@ -34,3 +34,15 @@ Before SHA：`8e0c7736a78dd6c03fb6edefea012ea694a8de8e`。本地提交以包含�
 Phase 4 可開始備份範圍／Owner／一致性方式／權限與隔離還原計畫核定；實際備份、異地與還原仍需該階段授權。Phase 5 建真正 DEV、Phase 6 自動化／監控／部署 Gate、Phase 7 雙方 E2E，均未提前執行。本次完成後停止，不進 Phase 4。
 
 文件與保全檢查結果：11 個授權交付檔案、15 個本地連結、39 列 running 公開索引與 8 階段原序通過；817 個私有內容定址物件 hash／0600 權限／參照有效；8 類公開新增內容敏感模式無命中。缺少必要變數的負向 Compose 檢查如預期拒絕，沒有使用正式 env。這些是限定的檢查結果，不解除上表已列阻塞。
+
+## 2026-11-30 Phase 4 收尾同步缺件處理紀錄
+
+證據 ID：`P4-CLOSEOUT-P5PREP`。在獨立 Workspace 內同步盤點並處置 Phase 3 遺留五類缺件，**未接觸共享 Docker Engine、未憑空重建未知檔案、未將敏感或業務差異納公開 Git**：
+
+| 遺留項目 | 2026-11-30 處置結果 | 證據與說明 |
+|---|---|---|
+| 4 筆 COPY／ADD 輸入缺件 | **已安全補齊（4/4 解除）** | 原全數源自根目錄 [Dockerfile](../../../Dockerfile) 的 `COPY data/ ./data/`，而 `.dockerignore` 與 `.gitignore` 均排除 runtime `data/`；已改為 `RUN mkdir -p data logs` 並保留 `.dockerignore` 防資料外洩規則，離線靜態與 `.dockerignore` 互動檢查 PASS |
+| 7 個 Build Context 缺 Dockerfile | **根因閉環（7/7 已確認，不需憑空重建）** | 3 筆屬受控目錄複製的 `docker-compose.instance.yml`（與 repo 內 `deploy/tenant-isolation/docker-compose.instance.yml` SHA256 完全相同，repo 內對應根目錄 Dockerfile 存在）；4 筆屬歷史部署前備份的 `docker-compose.yml`（與正式 rebaseline Compose SHA256 完全相同，原處 Dockerfile 存在並已私有保全） |
+| 2 項 UNKNOWN 差異 | **來源歸屬已確認（2/2 脫離 UNKNOWN，保留私有待審）** | `doclib_pipeline.py` 與 `v2_pipeline.py` 與本機實驗工作樹分支 `feature/zone-acl-experiment-20261121`（commit `a4c5327d156a...`）同名檔案 SHA256 100% 一致；屬未合併權限實驗碼，不擅自納入公開主線，留待 Owner 業務審查 |
+| 27 項未見於可達 Git（14 唯一內容） | **保留私有保全（0 擅自入公開 Git）** | 其中 2 個唯一前端檔（4 觀測：`src/km_dev_upload/`）確認與本機歷史 repo 同名檔 SHA256 一致；其餘 12 個唯一檔（23 觀測，含 `instance_auth_routes.py`、4 個 `web_api/__init__.py` 變體、7 個早期 `csit_integration_v1` 檔）皆已私有保全，因涉及業務／授權邏輯差異，全數移交 Owner 審查清單（APP-06） |
+| 4 份候選 Compose（C01–C04）完整性 | **已補證 7/8 無密鑰 Healthcheck；維持不可直接部署** | 全部 8 容器均具可攜官方 registry digest 與完整掛載／網路映射；唯讀核對 7/8 容器之無密鑰 `healthcheck` 定義（`pg_isready`／`redis-cli ping`／`kill -0 1`），第 8 項（Neo4j）因原始 healthcheck 含認證參照已遮罩並建議改用不含 Secret 的健康檢查；原 env 契約與正式啟動仍待 Owner 核定，**實際可重建性維持 UNVERIFIED** |

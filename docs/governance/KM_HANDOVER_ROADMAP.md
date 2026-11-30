@@ -7,9 +7,9 @@
 | Phase 0 | 獨立開發環境建立 | 已完成（Owner 指定；本次核對 Workspace／Git） | 僅獨立 Workspace，不能推導 Runtime 隔離；先前 Smoke 的 TLS 限制仍保留 |
 | Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
 | Phase 2 | 正式系統完整盤點 | PARTIAL；最終收尾完成，個別證據保留受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
-| Phase 3 | 版控與可重建部署 | 本地準備 PASS；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
-| Phase 4 | 備份與還原 | PARTIAL：工具／合成測試完成，正式備份與實際還原未執行 | 核定容量／授權／異地與隔離環境，實際單庫還原／跨庫／DR 驗收仍 UNVERIFIED |
-| Phase 5 | 建立真正的 KM DEV | 未開始 | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據 |
+| Phase 3 | 版控與可重建部署 | 本地準備 PASS（缺件已同步縮斂）；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
+| Phase 4 | 備份與還原 | PARTIAL：容量確認與可執行方案完成，正式備份與實際還原待核准 | 核定範圍／金鑰／異地／Neo4j 窗口與隔離還原實測，DR 仍 UNVERIFIED |
+| Phase 5 | 建立真正的 KM DEV | 本地前置 PASS；Runtime Readiness Not Ready | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據；實際 Runtime 建置待核准 |
 | Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
 
@@ -45,3 +45,9 @@ Phase 4 Ready 只表示來源、依賴、持久化與風險資訊足以開始備
 [Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md)：PARTIAL；已接續中斷成果，完成備份／還原工具、安全 Gate、去敏模板、58 項合成／Mock 測試（含真實 age／tar 合成檔案回圈）、六份文件與私有證據索引、本地 Commit。不重做 Phase 2／3 完整盤點，不改原始證據。正式 dump／Qdrant Snapshot／Neo4j 管理登入／異地／實際 DB 還原未執行；DR UNVERIFIED，未啟正式排程。
 
 Phase 5 Not Ready 指實際建立 DEV Runtime：原 Phase 3 的 7 個缺 Dockerfile／4 個輸入缺件、私有來源與敏感審查、完整容量／隔離證據等必要前置仍未滿足。後續可另行做安全本地 DEV 草案與合成資料準備，不代表可建共享容器或部署。KM DEV Not Ready。RPO／RTO、保存與金鑰復原只屬未核准提案；Owner 最小核准清單集中在驗收文件。本次停止，不進 Phase 5；Phase 0–7 原序完整保留。
+
+## 2026-11-30 Phase 4 收尾暨 Phase 5 本地前置準備（目前有效）
+
+[Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**災難復原 UNVERIFIED**，但已完成 27 Volume 與 8 SQL 實測容量確認、儲存與認證條件盤點、各資料庫可執行備份與 `km-restore-iso` 隔離還原方案（Neo4j Community 維持 BLOCKED）、Phase 3 缺件同步處理（4 COPY 缺件修復、7 缺 Dockerfile 根因閉環、2 UNKNOWN 歸屬確認、27 項業務差異留私有待審、4 候選 Compose 補證 7/8 healthcheck）及 P0 候選防火牆補證（UFW `ENABLED=no`／`nftables` 停用）。
+
+[Phase 5 本地前置](../inventory/phase5/KM_DEV_LOCAL_PREP.md)：**本地準備 PASS；Runtime Readiness Not Ready（KM DEV Not Ready）**。已完成獨立 `km-dev-isolated` Compose 候選、Secret 契約、Port 衝突檢查、6 CPU／10 GiB RAM／0 GPU 資源預算、合成測試資料、離線 CSIT Stub 及正式連線／Worker 阻擋 Gate（新增 13 項測試＋原有 58 項全 PASS＋離線 `compose config` PASS）；未啟動任何 DEV 容器或操作共享 Engine。全部待決事項已集中為 **APP-01 至 APP-07** 可直接決策之 Owner 核准清單。本次完成後停止，Phase 0–7 原序完整保留。

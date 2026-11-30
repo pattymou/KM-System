@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "description": "KM Phase 5 獨立 DEV 合成測試文件（無任何正式客戶資料或正式識別碼）",
+  "items": [
+    {
+      "document_id": "00000000-0000-4000-8000-000000000101",
+      "version": 1,
+      "source_type": "EquipmentAttachment",
+      "equipment_id": "DEV-SYN-EQ-001",
+      "filename": "synthetic_rf_analyzer_spec_v1.txt",
+      "content_type": "text/plain",
+      "synthetic_content": "Synthetic RF Analyzer Model SYN-9000\nFrequency Range: 100 MHz to 6.0 GHz\nMIMO Support: 4x4\nMax Output Power: +10 dBm\n",
+      "expected_stores": ["metadata", "qdrant", "neo4j"]
+    },
+    {
+      "document_id": "00000000-0000-4000-8000-000000000102",
+      "version": 1,
+      "source_type": "TestReport",
+      "equipment_id": "DEV-SYN-DUT-001",
+      "filename": "synthetic_wifi_throughput_report_v1.txt",
+      "content_type": "text/plain",
+      "synthetic_content": "Synthetic WiFi Throughput Report\nFirmware: V0.0.1-dev\nAverage Throughput: 950.5 Mbps\nPass Rate: 99.2%\nLatency RTT: 4.1 ms\n",
+      "expected_stores": ["metadata", "qdrant", "timescale"]
+    }
+  ]
+}

@@ -42,3 +42,27 @@ Qdrant 使用 [Snapshot 機制](https://qdrant.tech/documentation/snapshots/) �
 每個元件記錄 started_at／ended_at。以 `(CSIT Document ID, version, Content SHA256)` 作對帳鍵，從權威 metadata 判定 expected_stores，再核對 Qdrant point/chunk、Neo4j document/entity/relationship、Timescale 數值、Integration Job、Callback Outbox。Graph／數值可合法為空，不能硬要求每文件都有圖或數值。
 
 工具 reconcile 只比較受控離線 JSON、輸出不一致與未觀測數量，不主動查正式 DB；缺任一 store 是 UNVERIFIED。Job／Outbox 的精確狀態以 validate-inventory 及人工查核補驗；不是只比文件 ID 就算整體 PASS。不中斷備份時保留窗口、記錄期間事件／版本／刪除墓碑，在隔離環境按核定策略對帳，必要補件只能由 Owner 核准。**本方案不提供跨服務原子快照，沒有自行暫停 ingestion／worker 或重播 callback。**
+
+## Phase 4 收尾補證：實測容量與儲存預算（2026-11-30）
+
+證據 ID：`P4-CLOSEOUT-P5PREP`。透過 Docker daemon 唯讀容量查詢（低負載、無提權、無 live 目錄遍歷、無容器操作），已補齊全部 27 個 KM 相關 Docker Volume 的實測容量與容器歸屬，並核對 8 個 SQL 實例邏輯大小與主機剩餘空間：
+
+| 群組／項目 | 涵蓋槽位與用途 | 邏輯／實測磁碟容量 | 備註與容量特性 |
+|---|---|---:|---|
+| 8 個 SQL 實例邏輯總量 | SQL-01 至 SQL-08 全 non-template DB | **~1.85 GB**（1.72 GiB） | 正式核心 3 實例合計僅 ~62.3 MB；Test Timescale 單獨佔 ~1.72 GB |
+| 正式核心持久 Volume（DA40＋Control） | 正式 Qdrant、Neo4j、Timescale、Report Registry、Control DB、Redis、instance data | **~7.47 GB**（6.96 GiB） | 正式 Qdrant 佔 ~6.56 GB、正式 Neo4j 佔 ~554 MB |
+| Test 實例持久 Volume | Test Qdrant、Neo4j、Timescale、Report Registry、CSIT Test PG/data、Redis | **~24.78 GB**（23.08 GiB） | Test Qdrant 單獨佔 **18.92 GB**（含 320 萬點壓測 collection） |
+| 實驗與已停止 CI Volume | RCA eval、ACL test、pgAdmin、已停止 CI 4 volumes | **~0.81 GB**（0.76 GiB） | 4 個匿名 Volume 歸屬已全數對照確認 |
+| **27 個 Volume 總計** | 全部 KM 相關持久化儲存（27/27 匹配） | **~33.06 GB**（30.79 GiB） | 原 Volume 容量 UNKNOWN 已解除 |
+
+### 空間預算與主機餘裕評估
+
+主機單一 NVMe 分割區 `/`（3.7 TB）目前可用約 **1.1 TB（~1,100 GiB）**，RAM 128 GiB（MemAvailable ~80.5 GiB），CPU 20 cores（load avg 5.72 / 3.94 / 3.86；load/CPU = 0.286 < 0.7）。**目前本機無任何 KM 專用 NAS 或獨立異地備份設備掛載**（僅可見非 KM 系統專用掛載，嚴禁借用）。
+
+| 備份範圍情境 | 保守原始基準 B | Qdrant 來源 Snapshot 暫存 | 單次備份 3× Gate＋20 GiB 保留 | 隔離還原（解密＋目標 DB） | 單站 23 份保留（7D/4W/12M） | 本機空間安全結論 |
+|---|---:|---:|---:|---:|---:|---|
+| 情境 A：全量（含 Test 320 萬點壓測 collection） | ~35 GiB | ~26–31 GiB | ~125 GiB | ~77 GiB | ~805 GiB | 單次備份＋還原空間充裕；**本機長期存 23 份將逼近 90% 上限（風險高）** |
+| 情境 B：正式核心優先（DA40＋Control＋程式設定，Test 壓測 collection 另議） | ~10 GiB | ~7–8 GiB | ~50 GiB | ~22 GiB | ~230 GiB | 單次與長期皆極充裕（單次＋還原僅佔可用空間 ~7%） |
+
+- 拓撲補證：Test Qdrant 已透過唯讀 `GET /cluster` 實測回傳 `status=disabled`（`single_node_verified`）；正式 Qdrant 未對主機發布 Port，將於 Owner 核准備份前置窗口透過受控內部唯讀 `GET /cluster` 完成對帳。
+- 本次補證解除「27 Volume 容量未知」的資料缺口，但**正式容量 Gate 仍需 Owner 核定備份範圍（情境 A／B）、本機與異地目的地、受控認證參照及簽章授權後方可放行執行**。

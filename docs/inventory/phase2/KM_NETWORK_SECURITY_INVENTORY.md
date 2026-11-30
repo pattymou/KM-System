@@ -41,3 +41,14 @@ P0 是按潛在重大資料風險保守排定的候選優先級；已確認的�
 範圍分類：已確認的是主機／Docker 內部受測讀取可達、監聽及配置；有發布介面的路徑列「可能外部可達」；沒有發布的目標只確認目前已測內部路徑，不能反推主機路由／所有容器絕對不可達。目前沒有足以列為「已確認外部可達」的新資料服務證據。
 
 影響範圍與精確設定僅保留於私有證據。建議 Owner 指派網路／資料服務管理者核對有效 Firewall／NAT、已授權存取者、既有外部測試及認證需求；確認後另核准最小調整與回復方案。未獲核准不得修改 Port／Network／API Key 或直接測試寫入。若後續證實 P0，立即回報影響範圍，仍不自行修復。
+
+## 2026-11-30 Phase 4 收尾補證：P0 候選最新判定
+
+證據 ID：`P4-CLOSEOUT-P5PREP`。在現有非提權權限下補充靜態防火牆服務與設定檔、完整主機監聽埠與資料服務驗證狀態（未執行外部掃描、未跨系統探測、未修改網路設定）：
+
+- **主機層防火牆設定補證**：讀取 `/etc/ufw/ufw.conf` 確認 **`ENABLED=no`**，`nftables.service` 為 **`inactive / disabled`**（`/etc/nftables.conf` 僅為空 chain），`firewalld` 與 `netfilter-persistent` 未安裝。有效 kernel 規則（含 Docker NAT／FORWARD 及上游企業 Firewall／NAT）仍因非提權與外部邊界限制為 **UNKNOWN**。
+- **Port Publishing 與認證交叉判定**：
+  - Test Qdrant 持續發布兩個埠於全介面（`0.0.0.0` 與 `[::]`），且唯讀路徑（含本次補測之 `/cluster`）未強制 API Key；在主機層 UFW 關閉且 nftables 停用下，**主機區網／同網段（含可達虛擬網段）直接暴露已確認（CONFIRMED LAN/HOST-INTERFACE EXPOSURE）**。
+  - 正式核心資料服務（正式 Qdrant、正式 TimescaleDB、正式 Neo4j、Control DB、Report Registry 與其他 5 個 SQL 實例）均**無主機 Port Publishing**；Test Neo4j 僅綁定 loopback 且啟用驗證（匿名 401）；PostgreSQL 主要實例維持非 loopback `scram-sha-256`（`ssl=off`）。
+  - Docker Network 隔離：四個既有 KM 相關網路均為 `internal: false`，且控制網路同時存在正式與測試／實驗容器共網，未達最小權限網路切分。
+- **最新判定**：**維持 P0 候選（升級警示：主機防火牆預設關閉，Test Qdrant 全介面無讀 Key 暴露於區網／同網段介面已確認；網際網路外網暴露仍 UNKNOWN）**。已列入 [Phase 4 驗收](../phase4/KM_PHASE4_ACCEPTANCE.md) 集中式 Owner 核准清單 **APP-01** 優先處置，本次未修改任何網路或容器設定。

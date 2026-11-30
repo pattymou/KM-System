@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "synthetic_only": true,
+  "description": "KM Phase 5 獨立 DEV 合成數值報告指標（供 TimescaleDB 隔離驗證）",
+  "items": [
+    {
+      "report_id": "00000000-0000-4000-8000-000000000102",
+      "product_code": "SYN-DUT-A1",
+      "firmware_version": "V0.0.1-dev",
+      "observed_at": "2026-11-30T00:00:00Z",
+      "metrics": {
+        "throughput": 950.5,
+        "latency_rtt": 4.1,
+        "pass_rate": 99.2,
+        "fail_count": 0
+      }
+    },
+    {
+      "report_id": "00000000-0000-4000-8000-000000000103",
+      "product_code": "SYN-DUT-A1",
+      "firmware_version": "V0.0.2-dev",
+      "observed_at": "2026-11-30T01:00:00Z",
+      "metrics": {
+        "throughput": 982.3,
+        "latency_rtt": 3.8,
+        "pass_rate": 100.0,
+        "fail_count": 0
+      }
+    }
+  ]
+}

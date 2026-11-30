@@ -48,3 +48,12 @@ Phase 3 處理來源保全、版本一致性與 Compose 候選重建；Phase 4 �
 完整 Graph／Vector／27 Volume 大小與來源 Snapshot／還原容量未知，正式容量 Gate 阻擋；SQL 大小可得不代表全系統足夠。隔離布林欄位與 Owner 簽章是聲明檢查，不是實際 Network／Volume 隔離的自動證明。P2-01 的真正 DEV 尚未建立；P2-03 的 Neo4j 管理授權仍 BLOCKED，不讀密碼、不停正式服務取 dump。
 
 P1-01／P1-02 繼續保留 7 個缺 Dockerfile、4 筆 COPY／ADD 缺件、27 項內容未見可達 Git、2 項 UNKNOWN、14 項程式觀測因敏感停複製（3 唯一內容）、15 項部署來源排除、4 候選未重建及私有版控未核定。[Phase 4 驗收](../phase4/KM_PHASE4_ACCEPTANCE.md) PARTIAL，災難復原 UNVERIFIED，Phase 5 實際 Runtime Not Ready；可安全本地準備不等於執行授權。本次不啟排程、不做正式操作、不進 Phase 5。
+
+## Phase 4 收尾暨 Phase 5 本地前置檢查點（2026-11-30）
+
+證據 ID：`P4-CLOSEOUT-P5PREP`。原 13 項風險編號與歷史判定完整保留，未將任何未實測或待授權風險改標關閉：
+
+- **P0-01（P0 候選，升級警示）**：補證主機 `/etc/ufw/ufw.conf` 為 `ENABLED=no` 且 `nftables` 為 `inactive`，確認 Test Qdrant 全介面無讀 Key 之區網／同網段暴露；外網可達性仍待網路管理者核對上游 Firewall／NAT，已列為 Owner 核准項 **APP-01** 優先處理，未擅自改動網路。
+- **P1-01／P1-02（Phase 3 缺件縮斂）**：4 筆 COPY `data/` 缺件已於獨立 Workspace 根目錄 `Dockerfile` 安全修復；7 缺 Dockerfile 確認全為外部副本脫離原 context；2 項 UNKNOWN 確認歸屬本機 ACL 實驗分支（`feature/zone-acl-experiment-20261121`）；27 項業務差異、3 敏感停止複製檔、15 排除部署檔與私有版控方案持續保留至 **APP-06**；4 候選 Compose 補證 7/8 無密鑰 healthcheck，實際可重建性維持 UNVERIFIED。
+- **P1-03／P3-02（Phase 4 容量解除 UNKNOWN，DR 維持 UNVERIFIED）**：已透過低負載唯讀方式補齊全部 27 Volume 實測容量（~33.06 GB）與 8 SQL 邏輯大小（~1.85 GB），完成各庫可執行備份／隔離還原方案與空間模型；正式備份、異地（無 KM 專用 NAS 掛載）、Neo4j Community 離線維護窗（維持 BLOCKED）與隔離還原實測集中列為 **APP-02 至 APP-05**。
+- **P2-01／P2-02（Phase 5 本地準備 PASS，Runtime Not Ready）**：已交付獨立 `km-dev-isolated` Compose 候選、Secret 契約、零衝突 Port 配置、6 CPU／10 GiB RAM／0 GPU 資源預算、合成測試資料、離線 CSIT Stub 及正式連線／Worker 阻擋 Gate（13 項測試 PASS）；實際建立 DEV Runtime 仍待 **APP-07** 與 Phase 4 前置完成。
