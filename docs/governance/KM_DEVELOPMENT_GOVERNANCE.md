@@ -1,0 +1,96 @@
+# KM 開發管理權威規範
+
+版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
+
+## 1. 權威、範圍與閱讀順序
+
+本檔是 KM 開發治理的單一權威來源，下列文件是本規範的分冊，分工維護而不複製共通規則：
+
+- [環境識別與操作邊界](KM_ENVIRONMENT_BOUNDARIES.md)
+- [測試、資料遷移與發布政策](KM_TEST_AND_RELEASE_POLICY.md)
+- [固定接手階段與進度](KM_HANDOVER_ROADMAP.md)
+- [決策、衝突與風險登錄](KM_GOVERNANCE_DECISIONS.md)
+- [Phase 1 驗收紀錄](KM_PHASE1_ACCEPTANCE.md)
+
+入口只負責導讀，不維護第二套規則。開啟專案先讀根目錄 PROJECT_MEMORY.md 頂部的目前適用聲明，再完整讀本檔、各分冊與任務相關程式／設計；歷史記憶只供找證據。上層平台約束與 Owner 本次明確指令優先；本規範優先於舊交接指南、歷史 runbook 與工具自行推導的慣例。發現衝突應明確記錄、停止受影響操作並完成其他安全工作；不得自行折衷放寬安全條件。規範修改須記錄理由、影響與驗證；變更規則不等於取得操作授權。
+
+本次接手 Phase 1 是治理制度建立，與舊 Control Auth/OIDC Phase 1、WP 及 runtime status manifest 的同名階段不同。Phase 0 只完成獨立 Workspace，真正隔離 KM DEV 要到接手 Phase 5；目前不得宣稱 DEV Ready。
+
+## 2. 任務開始、協作與完成
+
+1. 每次任務先唯讀確認目前目錄、Git top-level、remote（輸出遮蔽 credentials）、branch、HEAD SHA、Git Status 與核定主機；與任務預期不符就停止，不自行改到正式目錄、切分支或覆蓋修改。
+2. 修改前回顧既有修改與前次修正，讀相關實作、呼叫方、共用工具、設計及契約；先說明成功標準、假設、權衡與不確定點。禁止猜測架構、DB Schema、API 或部署方式；缺證據就標示 UNKNOWN。
+3. Bug 先蒐證並定位根因；評估不同電腦、session、runtime、架構與部署路徑。採最小必要修改、沿用命名及模組；預設不用硬編碼，採共用規則、可配置或資料驅動方式。使用者明確指定的例外須記錄。
+4. 不順手重構、重複實作或加入想像功能；確定性路由、狀態及重試由程式處理。既有模式互相矛盾時選定可證明的方案並記錄理由。
+5. 禁止不同 Agent 同時修改相同 Worktree。每一位寫入者使用獨立 Worktree／分支與明確檔案責任；讀取證據的協作者不得寫入。切換寫入者前先交接 Git Status。不得 revert、stash、clean、reset 或覆蓋他人尚未提交內容。
+6. 委派僅限已獲授權且邊界、輸入、產物、停止條件、驗收均清楚的工作。Luna 可搜尋入口、執行既有測試、擷取固定欄位、比較證據或按明確規格作小範圍修改；架構、產品、正式發布與高風險權限由主 Agent 判斷。超界、資訊不足或無法驗收即停止回報，不擴大範圍。
+7. 安全且已授權的工作一次完成；個別非必要步驟需人工處理，不得阻塞全部。長任務設檢查點與任務 token 上限；接近上限先保存狀態，不硬撐。壓縮對話及最終交付時更新 PROJECT_MEMORY.md，僅寫可公開摘要；不得自動重啟 Agent 或 Runtime。
+8. 修改包含與風險相稱的測試及文件更新。不得為通過測試而降低安全限制、刪除失敗測試或改低驗收標準。每次修正先驗證業務行為與回歸，未驗證不宣稱修好。
+9. 結束回報 Workspace、branch、Before SHA、Commit SHA（未提交就明說）、變更檔案、測試命令／結果、範圍、限制、風險與下一步。保留前後 Git Status；未執行、略過及失敗分別記錄，不能標 PASS。
+10. 人可讀內容全程繁體中文：對話、計畫、工具描述、委派、記憶、報告、通知、commit 與 PR。程式碼、命令、識別字、API 欄位及原始錯誤保持原樣；註解沿用原檔慣例。
+
+## 3. Git、公開資訊與 Secret
+
+- 禁止直接在 main 開發；每次確認 branch 與 HEAD。本次工作限 Patty 獨立 Workspace，不碰 CSIT checkout。
+- 禁止未授權 push、merge、force push、發布或 GitHub 設定變更；本地 commit 也須在任務授權內。本次 Owner 已授權 Phase 1 文件的本地 commit，沒有授權 push。
+- 使用明確檔案清單 stage，逐檔審查 staged diff，不使用全目錄 stage 收入其他工作。提交前確認差異只在授權範圍，提交後檢查 HEAD、檔案與工作樹。
+- Repository visibility 每次需要時唯讀查證；未確認前視為 PUBLIC。2026-11-30 GitHub metadata 查詢為 PUBLIC，未來不得假設永遠不變。
+- 禁止提交帳密、Token、API Key、私鑰、客戶資料、正式測試報告、內網設定、真實 DSN、敏感部署位置／網路拓樸、原始 production logs 或未遮蔽 evidence。不得讀出或顯示密碼以證明可用。
+- Secret 存於 Owner 核定的 repo 外受控位置或 Secret 管理系統，最小權限、唯讀 mount、定期檢閱；範例用明確占位符。輪替、權限變更需 Owner 授權。日誌、截圖與例外輸出同樣需遮蔽。
+- 新增／變更內容及 staged diff 必須做敏感資訊檢查，列出工具與限制；regex 無命中不等於完整歷史無洩漏。若發現疑似洩漏，停止散播與發布，僅回報受控位置和類型，由 Owner 決定處置／輪替，不自行重寫歷史。
+
+## 4. 自動執行權限與正式環境保護
+
+| 操作 | 權限與條件 |
+|---|---|
+| 核定 Workspace 閱讀、Git 狀態、無正式連線的靜態分析與安全測試 | 可自動完成，先確認不會透過 import、fixtures 或預設設定連上真實服務 |
+| 本次治理文件修改與本地 commit | 本次已授權；不含 push、merge、Runtime 或業務功能 |
+| 後續程式修改、獨立 DEV 部署 | 依當次任務授權及 Gate；Phase 5 前沒有本次獨立 DEV 部署目標 |
+| 真實 Runtime／資料庫唯讀盤點 | 另依 Owner 核定範圍；禁止順便讀 Secret、執行有副作用的查詢或修復 |
+| 正式系統、正式 DB 寫入、服務停止／重啟／重建 | 必須有 Owner 明確核定目標、動作、窗口與 rollback |
+| 權限／網路變更、Secret 輪替、不可逆操作 | 必須另經 Owner 明確授權；一般功能需求不構成此授權 |
+| 對外發布、Repository 設定、push、merge、正式部署 | 必須明確授權，通過對應 Gate；不得因持有工具權限就執行 |
+
+未獲上述正式授權前，禁止修改或重新部署正式 KM、停止／重啟／重建正式容器、執行整個正式專案 Compose up/down、修改 nginx／TLS／Firewall／Port／Tailscale、正式 DB Schema／資料／索引／Collection、刪除 Docker Volume、修改帳密／Secret／服務權限。禁止操作 SAM、Zeus、AnythingLLM、sub2api 或同主機其他系統。不得使用 GitHub main 覆蓋現行系統：既有交接指出遺失 Compose 與未版控 runtime 程式，完整性尚待 Phase 2／3 證明。
+
+規範是操作約束，不是 OS sandbox。真正權限隔離、唯讀角色、網路限制及 CI branch protection 須後續核定實作；本階段沒有假裝已強制執行。
+
+## 5. 資料庫治理
+
+所有 DB 先識別環境、Owner、版本、namespace、權限與依賴；未識別視為受保護。正式資料庫禁止作 DEV 測試庫。
+
+| 技術 | 唯讀邊界 | 寫入／管理邊界 |
+|---|---|---|
+| Neo4j | 唯讀角色及純讀 Cypher，限制結果數、逾時；不得呼叫可寫程序 | 節點／關係、constraint、index、database 變更皆視為 migration／寫入 |
+| Qdrant | 核定 collection 的資訊、受限查詢／scroll；注意文件 payload 洩漏 | upsert、delete、alias 切換、collection／index／snapshot 還原皆須授權 |
+| TimescaleDB | 唯讀 PostgreSQL transaction／角色、statement timeout | hypertable、retention／compression policy、continuous aggregate、index 及資料變更皆納入 migration |
+| PostgreSQL km_control | 唯讀角色與 READ ONLY transaction；禁止有寫入副作用的函式與管理命令 | Schema、binding、grants、job、audit、outbox 等變更須 migration 或核定操作；不得直接造成功狀態 |
+| pgAdmin | 管理介面也沿用目標 DB 權限，查詢前確認連線身分及環境 | 不因 GUI 方便而取得寫入權、開放 Port 或儲存正式密碼至 Repo；server 註冊與權限變更須核定 |
+
+唯讀不等於可無限掃描：限制筆數、負載與個資輸出，不讀 Secret table 或下載真實資料作測試。DEV 使用合成 fixtures；真實資料只有取得核准、去識別化及保留／刪除計畫後才能進受控環境，禁止進 PUBLIC Git。
+
+Schema Migration 必須版控、具唯一順序與前後版本、相依／相容性及鎖定評估；先在隔離 DB 驗證乾淨安裝、升級與重複執行處理、失敗中斷、rollback 或向前修復。破壞性修改採可相容的分階段策略。執行前核對目標、備份、恢復證據及核准，禁止 Agent 對正式 DB 隨手 DDL。
+
+備份須涵蓋 metadata、graph、vector、numeric、blob 及版本／模型設定的一致時間點，保護加密、存取、保留期限與完整性。備份成功不等於可還原；必須於隔離目標實際還原並核對筆數、hash、文件身分、索引及跨庫參照，記錄 RPO／RTO 與操作者。Phase 4 才執行正式備份還原專項。
+
+刪除前列出目標身分、範圍、跨庫／blob／cache／queue／callback 關聯、保留政策與可回復性；核准後依契約執行，驗證無孤兒、無未授權副本、重試冪等且 metadata／vector／graph／numeric／blob 一致。不能只刪單一 collection 就宣稱完成。
+
+DEV 使用獨立 DB、帳號、volume、network、queue、collection 與 storage namespace；不得重用正式 credentials 或掛載。永久連線設定使用核定 DNS／service discovery 與可配置 DSN，禁止依賴 Container IP。不因管理便利開放 DB Port；確有需要須核准、最小綁定與網路 ACL。
+
+## 6. CSIT × KM 系統邊界與身分
+
+CSIT 是業務資料、正式文件、權限、審核與發布的權威；KM 負責解析、切段、向量化、知識圖譜、數值資料與檢索。KM 不自行更動 CSIT 審核、發布或來源權限，不將技術處理完成視為業務核准。
+
+跨系統 API 修改須鎖定雙方同意的契約版本／source commit，評估兩端相容性、Schema、錯誤碼、身分、scope、audience、Callback、Retry、Idempotency、版本取代與刪除一致性。重試須有界、可追蹤、可取消且不重複副作用；不得重送既有真實工作充當測試。Shared Identity 驗身分，服務身分最小 scope；使用者綁定與授權不得借用服務 Token 或管理 bypass。雙方環境、契約及證據未驗證前不宣稱 E2E PASS。
+
+保留既有 **Control Auth/OIDC Phase 1** 的專用 WP 順序：WP0 Config + DEV HTTPS → WP1 OIDC Login（state／nonce／PKCE S256）→ WP2 Callback + Authorization Code／Token Exchange（client_secret_basic）→ WP3 Token Validation → WP4 Configurable Claim Mapping → WP5 `(iss, sub)` Identity Binding + manual approval → WP6 保留 Local grants 的 Control DB Authorization → WP7 KM Local Logout → WP8 Audit + Metrics → WP9 Integration／CI／Evidence。Shared Identity 未正式建立 KM Client 前 OIDC 維持 disabled，禁止 provisional client id、secret 或 callback；private_key_jwt、UserInfo、RP-Initiated Logout 不阻塞此專項。此處不宣稱目前註冊或 Runtime 狀態。
+
+## 7. 事故、驗證及證據
+
+exit=137 不得直接當 OOM；應交叉檢查 OOMKilled、memory limit、restart policy、kernel OOM 及可取得的 Docker／systemd／audit 時間窗。OOMKilled=false 且無 kernel 證據時記「SIGKILL／強制終止來源未確定」，不得猜測終止者。恢復服務仍須遵守授權邊界，不因事故自動取得重啟權。
+
+持續服務的 stateless ingress 規劃可配置 restart: unless-stopped 與不含 Secret 的 healthcheck；healthcheck 僅供辨識／告警，不會自動重啟。read-only broker／collector 不得持有 Docker socket、讀 production secrets、docker exec 或執行 restart／recreate／down／up。自動恢復只由核准 policy 或特權服務負責。
+
+套用 Runtime 變更後須核對 image identity、source revision、policy、healthcheck、服務狀態、health endpoint 與主入口；Compose 原始碼或 unit test 不能代表已部署。狀態須連結 approved source commit、image digest／container identity、runtime validation、deployment／rollback evidence、採樣時間與核定環境。GitHub 與真實系統不一致標 MISMATCH，過期／無新證據標 STALE，未知就標 UNKNOWN；不得憑文件或手動勾選宣稱同步或 PASS。
+
+證據分「實測事實／歷史紀錄／推論／待驗證」；公開版本只含去敏摘要，原始網路、部署對照與日誌置於 repo 外受控位置，以核准的不透明 evidence ID 關聯。無法公開的結論不得藉由暴露敏感值來佐證。

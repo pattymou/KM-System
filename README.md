@@ -1,3 +1,5 @@
+> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
+
 # Patty KM DEV 開發交接
 
 本分支整理 DGX 最新第一方 source，納入 CSIT Integration v1、Human OIDC/passwordless binding、tests、migrations 與可公開重建的 Docker targets。目前 Integration v1 canonical adoption 已部署至 KM DEV；仍非 Production release 或 Live E2E 完成。

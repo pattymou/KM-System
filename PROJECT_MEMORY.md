@@ -1,3 +1,19 @@
+> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
+
+## 2026-11-30：KM 接手 Phase 1 治理制度建立（目前適用）
+
+LLM 說明與結論：本次是 KM 專屬 Workspace 的文件治理任務，不是 CSIT 開發或舊 OIDC Phase 1。開始核對主機、Workspace、Git root／remote／branch 與 Owner 指定一致；Before SHA 為 `d5712f807786d76d01911d0782e91e26b774a1d7`，branch `patty/first-task`，工作樹乾淨。GitHub 唯讀 metadata 確認 PUBLIC。本次明確授權僅治理文件修改及本地 Commit，不含 Push、Merge 或部署。
+
+已將既有 AGENTS 規則整合到 `docs/governance/KM_DEVELOPMENT_GOVERNANCE.md`，保留事故證據判斷、Webwright／Playwright、跨電腦／session／runtime 回歸、繁體中文、OIDC WP0–WP9 等約束；新增 Git、單一 Worktree 寫入者、正式環境保護、五類 DB、Migration／Backup／Restore／Delete／Secret、CSIT 邊界與核准矩陣。AGENTS.md／GEMINI.md 均為共同規範的薄入口，沒有另立互相矛盾的政策。Antigravity 官方目前支援根目錄入口，不新建猜測的設定路徑；Gemini 有相對 import 並要求讀取未展開的分冊。本機未有 Gemini／Antigravity 命令，未宣稱工具實機載入 PASS。
+
+環境、測試發布、Phase 0–7、決策風險與任務驗收各有治理分冊。Phase 0 只完成獨立 Workspace；歷史 dev／test 服務不構成新隔離 DEV，真正 DEV 固定在 Phase 5。保留原 README／交接指南／記憶的歷史內容，補時效與授權聲明；舊入口位置改由受控登錄管理，事故恢復仍須授權。所有新增內容僅公開安全摘要，實際網路與部署識別不得寫入 PUBLIC Git。
+
+驗收包含本地連結、共同引用、階段順序、必備 Gate／技術、Markdown 空白格式、新增行敏感模式掃描、人工差異及變更範圍審閱。只有 Markdown 文件修改，未修改業務程式、workflow、設定或歷史 manifest；未讀取 Runtime／資料庫／Secret，未操作 Docker、SSH、CSIT 或其他服務，未 Push。Commit SHA 由包含本段的提交查得，並在最終對話回報，避免自我引用 hash。
+
+歷史 source manifest 本次對照 Before 已有 44 項不符，文件修改後 47 項，標 MISMATCH 且不改舊 manifest。不聲稱完整 source verifier、安全 Gate 或可重建部署 PASS；未跑業務測試／build／Runtime Smoke／E2E。先前入口 TLS 驗證失敗屬歷史待重驗資訊，未在本階段修復。其他待辦：全歷史敏感資料稽核、工具實機載入、技術強制 Gate，均明列風險與後續驗證。
+
+最終方案：文件驗收與本地提交完成後 Phase 1 PASS；Phase 2 Ready 僅指制度可支援後續核准的盤點，本次立即停止，不進 Phase 2。DEV Not Ready。完整驗收與限制見 `docs/governance/KM_PHASE1_ACCEPTANCE.md`。
+
 # KM DEV developer handoff memory
 
 Baseline date: 2026-10-14. Branch: codex/km-dev-handoff-20261014.
