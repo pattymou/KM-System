@@ -1,0 +1,246 @@
+name: km-candidate-review
+x-km-candidate:
+  deployment_allowed: false
+  status: UNVERIFIED
+  scope: 僅離線靜態檢查；非正式部署檔
+services:
+  data_01:
+    image: ${P3_IMAGE_01:?候選映像未核定}
+    restart: ${P3_RESTART_01:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_01:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_01_1: {}
+    volumes:
+    - type: volume
+      source: volume_01_1
+      target: /var/lib/postgresql/data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C01/T01
+      current_environment: 既有 TEST／輔助，非新 DEV
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_02:
+    image: ${P3_IMAGE_02:?候選映像未核定}
+    restart: ${P3_RESTART_02:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_02:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_02_1: {}
+    volumes:
+    - type: volume
+      source: volume_02_1
+      target: /qdrant/snapshots
+      read_only: false
+    - type: volume
+      source: volume_02_2
+      target: /qdrant/storage
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C02/T02
+      current_environment: 正式／正式輔助（沿用交接角色）
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_03:
+    image: ${P3_IMAGE_03:?候選映像未核定}
+    restart: ${P3_RESTART_03:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_03:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_03_1: {}
+    volumes:
+    - type: volume
+      source: volume_03_1
+      target: /var/lib/postgresql/data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C02/T03
+      current_environment: 正式／正式輔助（沿用交接角色）
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_04:
+    image: ${P3_IMAGE_04:?候選映像未核定}
+    restart: ${P3_RESTART_04:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_04:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_04_1: {}
+    volumes:
+    - type: volume
+      source: volume_04_1
+      target: /data
+      read_only: false
+    - type: volume
+      source: volume_04_2
+      target: /logs
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C02/T04
+      current_environment: 正式／正式輔助（沿用交接角色）
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_05:
+    image: ${P3_IMAGE_05:?候選映像未核定}
+    restart: ${P3_RESTART_05:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_05:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_05_1: {}
+    volumes:
+    - type: volume
+      source: volume_05_1
+      target: /var/lib/postgresql/data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C02/T05
+      current_environment: 正式／正式輔助（沿用交接角色）
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_06:
+    image: ${P3_IMAGE_06:?候選映像未核定}
+    restart: ${P3_RESTART_06:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_06:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_06_1: {}
+    volumes:
+    - type: volume
+      source: volume_06_1
+      target: /data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C02/T06
+      current_environment: 正式／正式輔助（沿用交接角色）
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_07:
+    image: ${P3_IMAGE_07:?候選映像未核定}
+    restart: ${P3_RESTART_07:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_07:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_07_1: {}
+    volumes:
+    - type: volume
+      source: volume_07_1
+      target: /var/lib/postgresql/data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C03/T07
+      current_environment: 共用入口／身分控制基礎設施
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+  data_08:
+    image: ${P3_IMAGE_08:?候選映像未核定}
+    restart: ${P3_RESTART_08:?核定原 restart policy}
+    env_file:
+    - ${P3_ENV_08:?只可提供合成或核定受控設定}
+    profiles:
+    - candidate-only
+    networks:
+      network_08_1: {}
+    volumes:
+    - type: volume
+      source: volume_08_1
+      target: /var/lib/postgresql/data
+      read_only: false
+    x-km-candidate:
+      deployment_allowed: false
+      private_mapping: C04/T08
+      current_environment: 既有 TEST／輔助，非新 DEV
+      unknowns:
+      - 正式設定值與 Secret 未保全
+      - 實際啟動參數／healthcheck 需審查
+      - 來源候選不等於核准部署
+networks:
+  network_01_1:
+    external: true
+    name: ${P3_NETWORK_01_1:?外部 network 尚未核定}
+  network_02_1:
+    external: true
+    name: ${P3_NETWORK_02_1:?外部 network 尚未核定}
+  network_03_1:
+    external: true
+    name: ${P3_NETWORK_03_1:?外部 network 尚未核定}
+  network_04_1:
+    external: true
+    name: ${P3_NETWORK_04_1:?外部 network 尚未核定}
+  network_05_1:
+    external: true
+    name: ${P3_NETWORK_05_1:?外部 network 尚未核定}
+  network_06_1:
+    external: true
+    name: ${P3_NETWORK_06_1:?外部 network 尚未核定}
+  network_07_1:
+    external: true
+    name: ${P3_NETWORK_07_1:?外部 network 尚未核定}
+  network_08_1:
+    external: true
+    name: ${P3_NETWORK_08_1:?外部 network 尚未核定}
+volumes:
+  volume_01_1:
+    external: true
+    name: ${P3_VOLUME_01_1:?外部 volume 尚未核定}
+  volume_02_1:
+    external: true
+    name: ${P3_VOLUME_02_1:?外部 volume 尚未核定}
+  volume_02_2:
+    external: true
+    name: ${P3_VOLUME_02_2:?外部 volume 尚未核定}
+  volume_03_1:
+    external: true
+    name: ${P3_VOLUME_03_1:?外部 volume 尚未核定}
+  volume_04_1:
+    external: true
+    name: ${P3_VOLUME_04_1:?外部 volume 尚未核定}
+  volume_04_2:
+    external: true
+    name: ${P3_VOLUME_04_2:?外部 volume 尚未核定}
+  volume_05_1:
+    external: true
+    name: ${P3_VOLUME_05_1:?外部 volume 尚未核定}
+  volume_06_1:
+    external: true
+    name: ${P3_VOLUME_06_1:?外部 volume 尚未核定}
+  volume_07_1:
+    external: true
+    name: ${P3_VOLUME_07_1:?外部 volume 尚未核定}
+  volume_08_1:
+    external: true
+    name: ${P3_VOLUME_08_1:?外部 volume 尚未核定}

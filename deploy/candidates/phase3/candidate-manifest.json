@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "deployment_allowed": false,
+  "service_slots": 8,
+  "source_groups": 4,
+  "variables": {
+    "P3_IMAGE_01": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_01": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_01": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_01_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_01_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_02": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_02": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_02": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_02_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_VOLUME_02_2": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_02_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_03": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_03": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_03": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_03_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_03_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_04": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_04": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_04": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_04_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_VOLUME_04_2": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_04_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_05": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_05": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_05": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_05_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_05_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_06": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_06": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_06": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_06_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_06_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_07": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_07": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_07": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_07_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_07_1": {
+      "kind": "network",
+      "required": true
+    },
+    "P3_IMAGE_08": {
+      "kind": "image",
+      "required": true
+    },
+    "P3_RESTART_08": {
+      "kind": "restart",
+      "required": true
+    },
+    "P3_ENV_08": {
+      "kind": "env_file",
+      "required": true
+    },
+    "P3_VOLUME_08_1": {
+      "kind": "volume",
+      "required": true
+    },
+    "P3_NETWORK_08_1": {
+      "kind": "network",
+      "required": true
+    }
+  },
+  "known_limitations": [
+    "私有完整映射不納入 PUBLIC Git",
+    "不能由此模板判定正式啟動成功",
+    "Healthcheck／env／來源核准仍需補證"
+  ],
+  "validation_scope": "僅離線語法／參照／合成設定"
+}

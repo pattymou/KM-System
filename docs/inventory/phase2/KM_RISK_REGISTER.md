@@ -24,7 +24,7 @@
 
 所有風險目前均未在本任務修復。固定 Phase 0–7 不重編、不跳階；緊急風險若需例外處置，應由 Owner 另行明確授權，Agent 不能自行切入修復或 Phase 3。
 
-## 最終收尾：風險與 Readiness 分開判定
+## Phase 2 收尾：風險與 Readiness 分開判定（歷史 Gate）
 
 收尾補證時間（UTC）：2026-11-30T05:54:14.594671+00:00。沿用並校驗原 26 份私有證據，不重做完整盤點；新證據 ID：P2-CLOSEOUT。
 
@@ -33,3 +33,9 @@
 Phase 3 處理來源保全、版本一致性與 Compose 候選重建；Phase 4 處理備份／異地／隔離還原；Phase 5 才建立真正 DEV；Phase 6 處理自動化／監控／部署 Gate；Phase 7 進行 CSIT × KM E2E。Neo4j 補證、個人權限與外部存取未知只阻擋依賴它們的操作，未授權的操作繼續禁止。
 
 **Phase 3 Ready，限定範圍見 [收尾 Gate](KM_PHASE2_ACCEPTANCE.md)。** 這不是 Owner 接受 P0 風險，也不是正式部署／容器重建／資料庫變更許可；本次沒有進入 Phase 3。
+
+## Phase 3 本地準備檢查點（2026-11-30）
+
+原 P0 候選 1、P1 6、P2 4、P3 2 共 13 項不變，沒有因候選或語法通過而解除。來源保全遇到的 3 個唯一程式疑似敏感內容、15 個部署來源排除，以及 7 個缺 Dockerfile、4 筆 COPY／ADD 輸入缺件／未知啟動契約，歸入 P1-01／P1-02 的具體準備缺口；不另建重複風險或把未還原設定填成猜測。
+
+[Phase 3 驗收](../phase3/KM_PHASE3_ACCEPTANCE.md)：本地準備 PASS、實際可重建性 UNVERIFIED、Phase 4 Ready（來源／依賴／volume／風險足以開始規劃與核定），不代表正式備份／還原已授權或完成。敏感檔、原 context／image lineage、health／env、私有版本控制及業務差異須 Owner 指定 reviewer；原 Neo4j／P0／Firewall／權限／備份與 Agent 風險仍保留。

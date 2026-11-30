@@ -1,6 +1,22 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：Phase 2 最終收尾與 Phase 3 Readiness（目前適用）
+## 2026-11-30：Phase 3 版控與候選部署來源準備（目前適用）
+
+LLM 說明與結論：Before SHA `8e0c7736a78dd6c03fb6edefea012ea694a8de8e`；Workspace／主機／branch／remote 與任務一致，起始乾淨。已讀治理／Phase 2 文件及校驗原 26 份與收尾私有證據，未覆寫、未重做完整盤點。新的原始碼保全、來源 hash／mode／時間、候選 baseline、39 running／19 stopped 矩陣、完整環境候選及靜態結果均保留於新 owner-only 私有區，實際路徑只在受控交付回報，PUBLIC Git 只納入去敏文件與模板／契約。
+
+舊快照 1442 checksum 全 MATCH（含四清單共1446檔）。原1872程式觀測中1858保全、14觀測對應3唯一內容疑似敏感而停止複製；257靜態觀測全保全，必要補保全沒有hash漂移。69部署來源觀測54保全／15因疑似敏感及補充YAML審查而排除；補充審查排除的物件從新保全區移除，原始來源不動，沒有輸出值或提交Git。所有raw來源即使通過規則掃描仍為PRIVATE_REVIEW_REQUIRED，不宣稱全面無Secret或Runtime變更應全採納。原始碼保全不是Phase4完整備份。
+
+來源關係分類1872：1254完全一致、174僅換行、415由Git tree／commit解釋、27觀測（14唯一內容）未見可達Git、2UNKNOWN。1512反向服務×檔名存在性、8筆pyc metadata、設定類及敏感類另維度，不混加。nginx main／fdb224b／Runtime三版本私有保全，歷史對應不變，未merge／覆蓋。47歷史manifest分類保留44＋3及10／6／31，沒有改manifest或冒充目前全Repo驗證。
+
+4個缺Compose各有私有候選，8容器逐一映射，實際image ID／可用digest、DNS／network、mount／volume及restart保留，沒有Port變更或新publishing。公開模板8抽象槽、42必要變數，profiles candidate-only／deployment_allowed=false只是提示與輸入限制不是強制sandbox。env值不複製，未還原精確引數／health／完整override與image recipe則UNKNOWN，不虛構原檔。
+
+5份YAML／Compose config離線通過，用合成env、隔離Docker config／HOME及不存在socket，沒有接共享Engine。16可讀Dockerfile靜態摘要、19 context目錄存在但7個所指Dockerfile不存在，明列阻塞；COPY／ADD輸入另有64筆存在性觀測，60存在／4缺少，未下載遠端ADD；dockerignore／完整approved context／layers未全驗。18程式服務取得只含Name／Version的package metadata，不載入應用／Worker。39＋19矩陣欄位完整，精確依賴target／source revision未全證明，不宣稱所有服務可重建。
+
+六份交付位於docs/inventory/phase3，另有deploy/candidates/phase3公開模板／candidate-manifest；更新Roadmap、原Risk Register與本記憶。已定未來來源核定、Phase4備份／異地／隔離還原、Phase5新DEV與建置、Phase6 health／Smoke／RuntimeSHA／rollback Gate、Phase7雙方E2E的條件式計畫，沒有執行。原13風險全部保留；需Owner指定來源／業務／安全review、核准私有版本庫方案、補Dockerfile／context／health／env與既有Neo4j等授權，沒有自行建遠端或改visibility。
+
+最終判定：Phase3本地準備PASS（限定保全範圍／缺口、分類、候選或阻塞、離線檢查與計畫交付），實際可重建性UNVERIFIED，Phase4 Ready（只代表有足夠輸入開始規劃核定，不代表提前完成或授權實作），KM DEV Not Ready。Block／Unknown未改標解決，沒有業務程式修改、Build／Run／Pull／Compose啟停、正式DB／Runtime／網路／Secret改動、Push／Merge／部署。完成文件安全檢查與本地Commit後工作樹乾淨；精確SHA由包含本段的commit取得並在最終回報。本次停止，不進Phase4。
+
+## 2026-11-30：Phase 2 最終收尾與 Phase 3 Readiness（歷史 Gate）
 
 LLM 說明與結論：本次 Before SHA `88ab7e97cd64aaa1dc8572407afc73251e5551c0`，指定 Workspace／branch／remote／主機吻合、工作樹乾淨。已實際讀取 Phase 1 權威規範及既有 Phase 2 文件。原 26 份私有證據 SHA256 全數校驗成功，保留原檔／索引，沒有重新完整盤點、重跑程式 hash 或 collections；補證置於原受控私有位置的獨立收尾區，不提交敏感 metadata 或 Secret。
 
