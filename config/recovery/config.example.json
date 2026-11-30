@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "environment": "synthetic",
+  "environment_id": "unconfigured-example",
+  "source_resource_ids": [],
+  "backup_root": null,
+  "resources": [
+    {
+      "id": "database_scope",
+      "kind": "postgresql",
+      "version": "16.14",
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source": {
+        "service": "OWNER_TO_CONFIGURE",
+        "service_file": null,
+        "service_file_sha256": null
+      }
+    },
+    {
+      "id": "role_scope",
+      "kind": "postgresql_globals",
+      "version": "16.14",
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source": {
+        "service": "OWNER_TO_CONFIGURE",
+        "service_file": null,
+        "service_file_sha256": null
+      }
+    },
+    {
+      "id": "numeric_scope",
+      "kind": "timescaledb",
+      "version": "16.6",
+      "extension_version": "2.17.2",
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source": {
+        "service": "OWNER_TO_CONFIGURE",
+        "service_file": null,
+        "service_file_sha256": null
+      }
+    },
+    {
+      "id": "vector_scope",
+      "kind": "qdrant",
+      "version": "1.16.2",
+      "collection": "OWNER_TO_CONFIGURE",
+      "deployment_mode": "UNKNOWN",
+      "source_snapshot_capacity_verified": false,
+      "source_capacity_evidence_sha256": null,
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source": {
+        "url": null,
+        "api_key_file": null,
+        "allow_plain_http": false
+      }
+    },
+    {
+      "id": "offline_graph_scope",
+      "kind": "neo4j_offline",
+      "version": "2026.03.1",
+      "edition": "community",
+      "source_offline": false,
+      "database": "OWNER_TO_CONFIGURE",
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source": {
+        "home": null
+      }
+    },
+    {
+      "id": "reviewed_files_scope",
+      "kind": "files",
+      "version": "OWNER_REVIEWED_BASELINE",
+      "estimated_bytes": null,
+      "timeout_s": 600,
+      "source_root": null,
+      "files": [],
+      "archive_max_members": 2048,
+      "archive_max_unpacked_bytes": null
+    }
+  ],
+  "limits": {
+    "reserve_factor": 3,
+    "min_free_bytes": 21474836480,
+    "max_load_per_cpu": 0.7,
+    "min_memory_bytes": 2147483648,
+    "max_artifact_bytes": 1099511627776,
+    "max_read_bytes_per_s": 8388608
+  },
+  "encryption": {
+    "recipients": [],
+    "identity_file": null
+  },
+  "approval_trust": {
+    "public_key_file": null,
+    "public_key_sha256": null
+  },
+  "restore_target": {
+    "environment": "isolated_restore",
+    "environment_id": null,
+    "staging_root": null,
+    "target_resource_ids": [],
+    "isolation_evidence_sha256": null,
+    "resources": {},
+    "independent_runtime": false,
+    "independent_network": false,
+    "independent_volumes": false,
+    "independent_database": false,
+    "independent_credentials": false,
+    "no_formal_ports": false,
+    "egress_blocked": false,
+    "workers_disabled": false,
+    "no_formal_identity": false,
+    "target_empty": false
+  },
+  "retention_policy_proposal": {
+    "daily": 7,
+    "weekly": 4,
+    "monthly": 12,
+    "delete_enabled": false
+  },
+  "offsite_destination": null
+}

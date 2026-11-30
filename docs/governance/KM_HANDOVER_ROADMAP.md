@@ -8,7 +8,7 @@
 | Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
 | Phase 2 | 正式系統完整盤點 | PARTIAL；最終收尾完成，個別證據保留受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
 | Phase 3 | 版控與可重建部署 | 本地準備 PASS；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
-| Phase 4 | 備份與還原 | Ready，未開始；需另核定實作授權 | 核定 RPO／RTO、跨庫一致性備份、隔離實際還原及完整性驗證 |
+| Phase 4 | 備份與還原 | PARTIAL：工具／合成測試完成，正式備份與實際還原未執行 | 核定容量／授權／異地與隔離環境，實際單庫還原／跨庫／DR 驗收仍 UNVERIFIED |
 | Phase 5 | 建立真正的 KM DEV | 未開始 | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據 |
 | Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
@@ -38,3 +38,10 @@ Phase 4 才建立備份／異地／隔離還原；Phase 5 才建立真正 DEV；
 [候選來源基準](../inventory/phase3/KM_PHASE3_SOURCE_BASELINE.md) 與 [驗收](../inventory/phase3/KM_PHASE3_ACCEPTANCE.md) 已交付：六份文件、公開模板／契約、私有來源保全與四組八槽候選／39＋19 矩陣。保全疑似敏感檔、缺 Dockerfile／精確設定等阻塞明列，實際 Build／Run／Restore／Rollback 均 NOT_RUN。
 
 Phase 4 Ready 只表示來源、依賴、持久化與風險資訊足以開始備份還原規劃與核定，不要求提前完成 Phase 4；未執行或授權其實作。本次已停止，不進 Phase 4。KM DEV Not Ready，Phase 5／6／7 順序不變；正式 Runtime／DB／網路／Secret 與遠端 Git 均未變更。
+
+
+## 2026-11-30 Phase 4 本地實作與驗收（目前有效）
+
+[Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md)：PARTIAL；已接續中斷成果，完成備份／還原工具、安全 Gate、去敏模板、58 項合成／Mock 測試（含真實 age／tar 合成檔案回圈）、六份文件與私有證據索引、本地 Commit。不重做 Phase 2／3 完整盤點，不改原始證據。正式 dump／Qdrant Snapshot／Neo4j 管理登入／異地／實際 DB 還原未執行；DR UNVERIFIED，未啟正式排程。
+
+Phase 5 Not Ready 指實際建立 DEV Runtime：原 Phase 3 的 7 個缺 Dockerfile／4 個輸入缺件、私有來源與敏感審查、完整容量／隔離證據等必要前置仍未滿足。後續可另行做安全本地 DEV 草案與合成資料準備，不代表可建共享容器或部署。KM DEV Not Ready。RPO／RTO、保存與金鑰復原只屬未核准提案；Owner 最小核准清單集中在驗收文件。本次停止，不進 Phase 5；Phase 0–7 原序完整保留。

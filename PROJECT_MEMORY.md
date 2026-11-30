@@ -1,6 +1,27 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：Phase 3 版控與候選部署來源準備（目前適用）
+## 2026-11-30：Phase 4 備份與還原（目前適用）
+
+最終判定：**Phase 4 PARTIAL；災難復原 UNVERIFIED；Phase 5 實際 Runtime Not Ready；KM DEV Not Ready。** 本次依使用者要求接續中斷成果，Before SHA bc2b88a51a1b07ba49530faa1d2933df802294e3，保留未提交工具、沿用 Phase 2／3 私有證據，不重新完整盤點。Commit SHA 由包含本段的本地提交識別，最終回報提供；無 Push／Merge／部署。本次完成後停止，不進 Phase 5。
+
+已交付 tools/km_recovery 的 Preflight、預設 Dry Run、Ed25519 簽章／scope／manifest 授權、容量／負載／RAM／版本與隔離 Gate、低負載鎖定執行、age 串流加密、SHA／UTC 元件窗口／manifest、失敗保留舊備份、retention 只規劃、PG／Timescale／Qdrant／Neo4j 離線轉接器、安全檔案封裝及還原、離線 inventory／跨庫對帳。config/recovery 為不可直接執行的去敏模板，沒有正式 Secret／部署設定。globals 原始角色 SQL 不執行，僅驗 Owner 預置角色；Secret／TLS 另路受控保全，未讀取或備份。
+
+驗證：獨立 unittest 58 項通過、0 失敗／錯誤／略過，ResourceWarning 視為錯誤；真實 age／tar 合成檔案加密、checksum、隔離目錄還原回圈通過。DB 命令只 Mock，不能宣稱實際 DB 還原或整體 DR。Python 3.12.3／age 1.3.1／cryptography 41.0.7，既有 lock 50.0.2 未重裝驗證。另對原有 39 個 KM running 容器唯讀核對 ID／image／state／啟動時間／重啟數一致，未重做完整盤點或觸發真實業務 Smoke。
+
+版本方案：PG16 custom full DB＋globals no-role-passwords；Timescale 2.17.2 保留 hypertable／aggregate／jobs、相同 extension、pre_restore→單執行緒 restore→停用 jobs→post_restore；Qdrant 1.16.2 每 collection Snapshot 需獨立來源狀態變更授權、容量及 single-node 證據，還原僅空隔離 collection；Neo4j 2026.03.1 Community 只能核准離線來源 dump／load，不停正式服務，管理登入仍 BLOCKED。Neo4j 實際 binary／data-dir 隔離未測，簽章隔離聲明也不是網路／volume 的技術隔離證明。
+
+容量：唯讀取得八 SQL 實例大小與主機資源 metadata，但 27 Volume 無讀權、完整 Graph／Vector 與來源 Snapshot／還原空間未知；正式容量 Gate BLOCKED。RPO 24 小時與單服務 RTO 4／8 小時僅未核准演練目標，Neo4j 依離線來源／窗口另定，全系統 UNKNOWN；7 daily／4 weekly／12 monthly 與 3-2-1 為提案，沒有正式排程、異地目的地或金鑰復原驗收。
+
+公開交付檢查完成：16 個授權檔案、30 個本地連結、8 類敏感模式與人工審閱；1 個 example.invalid 合成負向案例已分類，未解決敏感命中 0。未配置模板如預期 BLOCKED，固定八階段順序及 whitespace 檢查通過。
+
+六份文件入口 docs/inventory/phase4/KM_PHASE4_ACCEPTANCE.md，含政策／矩陣／備份／還原／DR 計畫；同步更新 Roadmap 與原 Risk Register，不重建治理規範、不改歷史 47 項 manifest。原 P0 候選及 Phase 3 的 7 缺 Dockerfile／4 輸入缺件／27 內容未見 Git／2 UNKNOWN／14 敏感程式觀測（3 唯一內容）／15 部署來源排除／4 候選未重建／私有版控方案保留。
+
+剩餘事項集中請 Owner 核定：精確範圍及最小權限 credential references、完整容量／低負載窗口／Qdrant Snapshot 額外核准、Neo4j 核准離線副本或管理者結果、簽章信任與獨立加密金鑰／Secret 保全、企業異地目的地與保存、真正隔離還原資源與 no-worker／no-CSIT-egress 證據、來源缺件／敏感 reviewer 與私有版控。正式備份／Snapshot／異地／實際 DB 還原全部 NOT_RUN／UNVERIFIED，不因上述未授權而停止安全工具與文件工作。
+
+允許後續另行做本地 DEV 配置與合成資料準備，實際建立 DEV Runtime 必須先解決來源、容量與隔離前置，不得只因工具測試通過而稱 Phase 5 Ready。正式 Runtime／DB／Secret／Compose／網路未修改，無共享 Engine 容器建立、停止、重啟或重建，未操作非 KM 系統。本次完成後停止。
+
+
+## 2026-11-30：Phase 3 版控與候選部署來源準備（歷史 Gate）
 
 LLM 說明與結論：Before SHA `8e0c7736a78dd6c03fb6edefea012ea694a8de8e`；Workspace／主機／branch／remote 與任務一致，起始乾淨。已讀治理／Phase 2 文件及校驗原 26 份與收尾私有證據，未覆寫、未重做完整盤點。新的原始碼保全、來源 hash／mode／時間、候選 baseline、39 running／19 stopped 矩陣、完整環境候選及靜態結果均保留於新 owner-only 私有區，實際路徑只在受控交付回報，PUBLIC Git 只納入去敏文件與模板／契約。
 
@@ -270,3 +291,9 @@ Source commit：`556643b6f04083b3fd2cd1eded295fa26a0cc429`，分支 `feature/equ
 - 備份與還原:`~/.km-control/dup-intake-deploy-20261125/`(api/worker-inspect-before.json、建置內容)、`images.env.before-dup-intake-20261125`。還原:`cp ~/.km-control/csit-mode/images.env.before-dup-intake-20261125 ~/.km-control/csit-mode/images.env && ~/.km-control/csit-mode/csit-mode.sh reapply`(回到 API 9d5805d-callback-409-detail、worker dup-report-20261125)。
 - 範圍:只在 KM DEV,不碰正式 KM、CSIT、Shared Identity;契約、回應、資料表結構都沒改。
 - 對照上一段:「未做」清單中的「收件時日誌警告」現已完成(僅 v2 路徑);回報 CSIT 與資料庫欄位仍未做。
+
+## 2026-11-30 Phase 4 接續執行檢查點（尚未提交）
+
+目前仍在 Patty 獨立 Workspace 與 patty/first-task，HEAD 為 bc2b88a51a1b07ba49530faa1d2933df802294e3。保留中斷前 tools/km_recovery、tests/recovery、config/recovery 的有效成果，未覆蓋既有業務程式。已完成版本方案、低負載唯讀容量 metadata、備份／還原工具核心、安全 Gate 與 age 合成檔案回圈；接續確認最終測試、完成六份 Phase 4 文件、Risk／Roadmap／記憶與本地 Commit。沿用 Phase 2／3 私有證據，不重新完整盤點。
+
+正式備份、Qdrant Snapshot、Neo4j 管理登入、異地傳送、實際資料庫隔離還原均未執行或標為 PASS。未知完整容量、隔離證據與 Owner 核准只阻擋依賴它們的執行，不停止本地安全工具與文件工作。預期最終 Phase 4 PARTIAL、DR UNVERIFIED、KM DEV Not Ready；待驗證後記錄最後結果。本次不進入 Phase 5、不 Push／Merge／部署、不停止重啟或修改正式服務。

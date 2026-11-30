@@ -39,3 +39,12 @@ Phase 3 處理來源保全、版本一致性與 Compose 候選重建；Phase 4 �
 原 P0 候選 1、P1 6、P2 4、P3 2 共 13 項不變，沒有因候選或語法通過而解除。來源保全遇到的 3 個唯一程式疑似敏感內容、15 個部署來源排除，以及 7 個缺 Dockerfile、4 筆 COPY／ADD 輸入缺件／未知啟動契約，歸入 P1-01／P1-02 的具體準備缺口；不另建重複風險或把未還原設定填成猜測。
 
 [Phase 3 驗收](../phase3/KM_PHASE3_ACCEPTANCE.md)：本地準備 PASS、實際可重建性 UNVERIFIED、Phase 4 Ready（來源／依賴／volume／風險足以開始規劃與核定），不代表正式備份／還原已授權或完成。敏感檔、原 context／image lineage、health／env、私有版本控制及業務差異須 Owner 指定 reviewer；原 Neo4j／P0／Firewall／權限／備份與 Agent 風險仍保留。
+
+
+## Phase 4 本地實作檢查點（2026-11-30）
+
+原 13 項風險與歷史 manifest 分類不變，沒有關閉 P0 候選或 Neo4j／Firewall／權限／來源缺件。P1-03／P3-02 已補備份還原工具、安全 Gate、容量不足／授權／隔離負向測試、加密合成檔案回圈、RPO／RTO 與保存提案，但正式備份／異地／實際 DB 還原／跨庫與金鑰復原仍未驗證，不能認定已具災難復原能力。
+
+完整 Graph／Vector／27 Volume 大小與來源 Snapshot／還原容量未知，正式容量 Gate 阻擋；SQL 大小可得不代表全系統足夠。隔離布林欄位與 Owner 簽章是聲明檢查，不是實際 Network／Volume 隔離的自動證明。P2-01 的真正 DEV 尚未建立；P2-03 的 Neo4j 管理授權仍 BLOCKED，不讀密碼、不停正式服務取 dump。
+
+P1-01／P1-02 繼續保留 7 個缺 Dockerfile、4 筆 COPY／ADD 缺件、27 項內容未見可達 Git、2 項 UNKNOWN、14 項程式觀測因敏感停複製（3 唯一內容）、15 項部署來源排除、4 候選未重建及私有版控未核定。[Phase 4 驗收](../phase4/KM_PHASE4_ACCEPTANCE.md) PARTIAL，災難復原 UNVERIFIED，Phase 5 實際 Runtime Not Ready；可安全本地準備不等於執行授權。本次不啟排程、不做正式操作、不進 Phase 5。

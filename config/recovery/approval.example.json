@@ -1,0 +1,10 @@
+{
+  "claims": {
+    "operation": "backup",
+    "config_sha256": "OWNER_TO_SUPPLY",
+    "approved_by": "OWNER_TO_SUPPLY",
+    "expires_at_epoch": 0,
+    "actions": []
+  },
+  "signature": "OWNER_TO_SUPPLY_ED25519_SIGNATURE"
+}
