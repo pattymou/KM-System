@@ -1,0 +1,104 @@
+# KM Phase 4 APP-05 隔離還原環境配置（km-restore-iso）
+# 安全保證：獨立 Project、internal: true 網路（阻擋對外 egress）、獨立空 Volume、
+# 獨立帳密、零主機 Port、零 Worker/Callback、零 GPU、明確 CPU/RAM 上限。
+
+name: km-restore-iso
+
+x-km-restore-guard:
+  environment: isolated_restore
+  uses_production_volumes: false
+  formal_ports_published: false
+  egress_blocked: true
+  workers_disabled: true
+  gpu_allocation_allowed: false
+
+services:
+  restore_postgres:
+    image: postgres:16-alpine
+    container_name: km-restore-iso-postgres
+    environment:
+      POSTGRES_DB: ${KM_RESTORE_PG_DB:-km_restore_iso_control}
+      POSTGRES_USER: ${KM_RESTORE_PG_USER:-km_restore_iso_user}
+      POSTGRES_PASSWORD: ${KM_RESTORE_PG_PASSWORD:?必須提供隔離還原專用 PG 密碼}
+    volumes:
+      - km_restore_iso_pg_data:/var/lib/postgresql/data
+    networks:
+      - km_restore_iso_internal
+    cpus: 0.5
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KM_RESTORE_PG_USER:-km_restore_iso_user} -d ${KM_RESTORE_PG_DB:-km_restore_iso_control}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: "no"
+
+  restore_timescaledb:
+    image: timescale/timescaledb:2.17.2-pg16
+    container_name: km-restore-iso-timescaledb
+    environment:
+      POSTGRES_DB: ${KM_RESTORE_TS_DB:-km_restore_iso_timeseries}
+      POSTGRES_USER: ${KM_RESTORE_TS_USER:-km_restore_iso_ts_user}
+      POSTGRES_PASSWORD: ${KM_RESTORE_TS_PASSWORD:?必須提供隔離還原專用 Timescale 密碼}
+    volumes:
+      - km_restore_iso_ts_data:/var/lib/postgresql/data
+    networks:
+      - km_restore_iso_internal
+    cpus: 0.75
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KM_RESTORE_TS_USER:-km_restore_iso_ts_user} -d ${KM_RESTORE_TS_DB:-km_restore_iso_timeseries}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: "no"
+
+  restore_qdrant:
+    image: qdrant/qdrant:v1.16.2
+    container_name: km-restore-iso-qdrant
+    environment:
+      QDRANT__SERVICE__API_KEY: ${KM_RESTORE_QDRANT_API_KEY:?必須提供隔離還原專用 Qdrant API Key}
+    volumes:
+      - km_restore_iso_qdrant_data:/qdrant/storage
+    networks:
+      - km_restore_iso_internal
+    cpus: 0.75
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: "no"
+
+  restore_neo4j:
+    image: neo4j:2026.03.1
+    container_name: km-restore-iso-neo4j
+    environment:
+      NEO4J_AUTH: "neo4j/${KM_RESTORE_NEO4J_PASSWORD:?必須提供隔離還原專用 Neo4j 密碼}"
+      NEO4J_server_memory_heap_initial__size: "256m"
+      NEO4J_server_memory_heap_max__size: "512m"
+      NEO4J_server_memory_pagecache_size: "256m"
+    volumes:
+      - km_restore_iso_neo4j_data:/data
+    networks:
+      - km_restore_iso_internal
+    cpus: 1.0
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474/ >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    restart: "no"
+
+networks:
+  km_restore_iso_internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  km_restore_iso_pg_data:
+  km_restore_iso_ts_data:
+  km_restore_iso_qdrant_data:
+  km_restore_iso_neo4j_data:

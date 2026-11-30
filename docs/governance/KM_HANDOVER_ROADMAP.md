@@ -8,8 +8,8 @@
 | Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
 | Phase 2 | 正式系統完整盤點 | PARTIAL；最終收尾完成，個別證據保留受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
 | Phase 3 | 版控與可重建部署 | 本地準備 PASS（缺件已同步縮斂）；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
-| Phase 4 | 備份與還原 | PARTIAL：容量確認與可執行方案完成，正式備份與實際還原待核准 | 核定範圍／金鑰／異地／Neo4j 窗口與隔離還原實測，DR 仍 UNVERIFIED |
-| Phase 5 | 建立真正的 KM DEV | 本地前置 PASS；Runtime Readiness Not Ready | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據；實際 Runtime 建置待核准 |
+| Phase 4 | 備份與還原 | PARTIAL：容量 Gate 修正、Neo4j 盤點、四大引擎合成隔離實測 PASS；正式備份與正式還原待簽章／窗口 | 取得 Owner 金鑰／簽章／認證／異地與 Neo4j 窗口完成正式核心備份與隔離還原，DR 仍 UNVERIFIED |
+| Phase 5 | 建立真正的 KM DEV | 本地前置 PASS；Runtime 實作 BLOCKED（待 APP-03／05／06 前置） | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據；嚴守 Gate 不提前啟動 |
 | Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
 
@@ -51,3 +51,7 @@ Phase 5 Not Ready 指實際建立 DEV Runtime：原 Phase 3 的 7 個缺 Dockerf
 [Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**災難復原 UNVERIFIED**，但已完成 27 Volume 與 8 SQL 實測容量確認、儲存與認證條件盤點、各資料庫可執行備份與 `km-restore-iso` 隔離還原方案（Neo4j Community 維持 BLOCKED）、Phase 3 缺件同步處理（4 COPY 缺件修復、7 缺 Dockerfile 根因閉環、2 UNKNOWN 歸屬確認、27 項業務差異留私有待審、4 候選 Compose 補證 7/8 healthcheck）及 P0 候選防火牆補證（UFW `ENABLED=no`／`nftables` 停用）。
 
 [Phase 5 本地前置](../inventory/phase5/KM_DEV_LOCAL_PREP.md)：**本地準備 PASS；Runtime Readiness Not Ready（KM DEV Not Ready）**。已完成獨立 `km-dev-isolated` Compose 候選、Secret 契約、Port 衝突檢查、6 CPU／10 GiB RAM／0 GPU 資源預算、合成測試資料、離線 CSIT Stub 及正式連線／Worker 阻擋 Gate（新增 13 項測試＋原有 58 項全 PASS＋離線 `compose config` PASS）；未啟動任何 DEV 容器或操作共享 Engine。全部待決事項已集中為 **APP-01 至 APP-07** 可直接決策之 Owner 核准清單。本次完成後停止，Phase 0–7 原序完整保留。
+
+## 2026-11-30 APP-01 至 APP-07 接續執行（目前有效）
+
+依 Owner 核准決議由 Gemini／Antigravity 實機載入共同治理規範並接續執行：[Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**DR UNVERIFIED**；已完成 APP-01 Test Qdrant 8 呼叫端依賴與最小影響方案、APP-02 情境 B 與 79–80 GiB 無重複計算容量 Safety Gate 修正、APP-03 正式 DA40 Qdrant `/cluster` `disabled` 驗證與 Owner 離線金鑰／簽章單次操作包、APP-04 兩個 Neo4j 實例授權唯讀盤點補齊與同版 `2026.03.1` 離線 Runbook、APP-05 `km-restore-iso` 四大真實資料庫引擎合成隔離還原全 PASS（演練後零殘留清理）、APP-06 [私有版控與來源審查](../inventory/phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md) 與 APP-07 非繞過 Gate 安全準備（59 recovery ＋ 14 dev_prep 測試全 PASS）。因 APP-03／05／06 必要前置尚待 Owner 親自操作與裁定，嚴守 Gate 未提前建立 `km-dev-isolated`，**Phase 5 本地準備 PASS／Runtime BLOCKED／KM DEV Not Ready**；39 個正式容器前後指紋完全一致，不進 Phase 6。

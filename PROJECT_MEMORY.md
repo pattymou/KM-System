@@ -1,6 +1,18 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace 與 Phase 5 本地前置準備（Runtime 尚未建立）。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：Phase 4 收尾暨 Phase 5 本地前置準備（目前適用）
+## 2026-11-30：Owner 核准決議（APP-01 至 APP-07）接續執行（目前適用）
+
+最終判定：**Phase 4 PARTIAL；Phase 5 本地準備 PASS／Runtime 實作 BLOCKED；Disaster Recovery UNVERIFIED；KM DEV Not Ready；P0-01 維持 P0 候選。** Before SHA `85c332654ac8044d29c130e0564e48d7df3f2cf2`，Commit SHA 由包含本段的本地提交識別並於最終回報提供；Gemini／Antigravity 已實機讀取並載入 `GEMINI.md`、`AGENTS.md` 與共同權威規範；39 個正式容器前後指紋 100% 一致，無 Push／Merge／正式部署／正式服務異動。
+
+1. **APP-01（Test Qdrant P0-01）**：盤點 8 個測試／輔助呼叫端（5 個經內網直連、3 個經 `host.docker.internal:6335` 連線，8 個均無 API Key；正式 DA40 與非 KM 系統零依賴）。產出兩階段最小影響方案（方案 1 內網化或方案 2 綁定 `127.0.0.1`＋Docker bridge gateway；第二階段同步啟用 API Key）與 Rollback 計畫；因須重建既有容器且未獲上游 Firewall／NAT 證據，未擅自執行，維持 P0 候選。
+2. **APP-02（情境 B 與容量 Gate 修正）**：核定正式核心優先（排除 `km_load_seed`、歷史 CI、非必要實驗與非 KM），本機 7 份、異地 7D／4W／12M 初期政策、RPO 24h、RTO 4h／8h 規劃目標。修正 65 GiB 誤算為無重複計算之 **79–80 GiB**（`30 GiB + 7~8 GiB Snapshot + 22 GiB 還原 + 20 GiB 單次最低保留`）；修補 `tools/km_recovery/core.py` 容量 Gate 並補測試（59 PASS）。
+3. **APP-03（首次正式核心備份前置）**：唯讀實測正式 DA40 Qdrant `/cluster` 回傳 `disabled`（`single_node_verified`）；備妥受控私有備份草案、`PGSERVICEFILE` 最小權限範本與 Owner 可信獨立電腦一次完成之 Ed25519／age 金鑰建立及簽章操作包；未取得 Owner 離線簽章前絕不繞過 Gate，首次正式備份維持 BLOCKED。
+4. **APP-04（Neo4j 授權唯讀盤點＋維護窗方案）**：以 `Access-Mode: READ` 補齊 Phase 2 兩實例缺漏（正式 DA40：6,335 nodes、22,502 rels、15 indexes、13 constraints；Test：1,170,050 壓測 nodes、1,170,000 rels、36 indexes、27 constraints；零密碼輸出或保存）。完成 6 依賴服務、10–15 分鐘低峰維護窗與同版 `2026.03.1` 離線 Runbook（含實測確認之 `--user 7474:7474 --entrypoint neo4j-admin` 與 `database_lock` 要點）；未獲實際窗口前不停止正式 Neo4j。
+5. **APP-05（`km-restore-iso` 隔離還原實測）**：建立 `deploy/restore-isolated/docker-compose.restore.yml` 並依授權於共享 Docker Engine 啟動 4 容器隔離環境（`internal: true`、0 主機 Port、3 CPU／4 GiB RAM／0 GPU、本地快取映像零 pull），以合成資料完成 PG16、TimescaleDB 2.17.2、Qdrant 1.16.2（含 API Key 401 驗證與 Snapshot 上傳還原）、Neo4j 2026.03.1 離線 dump/load 與跨庫 `reconcile` CLI 全套 **PASS**，演練完已 `down -v` 清理零殘留；正式資料還原仍待 APP-03 完成（DR UNVERIFIED）。
+6. **APP-06（私有版控與來源技術安全審查）**：交付 `docs/inventory/phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md`，將 27 項未見 Git（分 G1–G4 四組）、2 項 ACL 實驗差異、3 個敏感停止複製 `src/main.py` 與 15 排除部署檔完成技術安全分類，並提出 Private Repo 七大遷移評估；未變更原有 PUBLIC Repo 或上傳程式。
+7. **APP-07（KM DEV 前置 Gate 核對）**：完成 Build Context、Port 零衝突、資源餘裕、CSIT Stub 實機 loopback HTTP 測試（14 PASS）與 SSH Tunnel 存取規劃；因 APP-03／05／06 必要前置未齊，嚴守安全 Gate 未提前建立 `km-dev-isolated`，不進 Phase 6。
+
+## 2026-11-30：Phase 4 收尾暨 Phase 5 本地前置準備（歷史檢查點）
 
 最終判定：**Phase 4 PARTIAL；災難復原 UNVERIFIED；Phase 5 本地準備 PASS；Phase 5 Runtime Readiness Not Ready（KM DEV Not Ready）；P0-01 保留 P0 候選（升級警示）。** Before SHA `852a0c6ce8a8f2bbf4358ace05ecea07a6bfbf14`，Commit SHA 由包含本段的本地提交識別並於最終回報提供；無 Push／Merge／正式部署／容器啟停／共享 Engine Build 或 Run。
 

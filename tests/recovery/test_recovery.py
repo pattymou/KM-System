@@ -556,6 +556,36 @@ class AdapterTests(Fixture):
         engine.restore(self.c, p, execute=True, approval=self.approval("restore", manifest=p / "manifest.json"))
         self.assertEqual((target / "sample.txt").read_text(), "synthetic source")
 
+    def test_capacity_gate_accounts_for_same_fs_qdrant_snapshot_without_double_counting(self):
+        cfg = copy.deepcopy(self.c)
+        cfg["resources"] = [
+            {
+                "id": "prod_qdrant",
+                "kind": "qdrant",
+                "version": "1.16.2",
+                "collection": "synth_col",
+                "deployment_mode": "single_node_verified",
+                "source_snapshot_capacity_verified": True,
+                "source_capacity_evidence_sha256": "a" * 64,
+                "source_snapshot_same_filesystem": True,
+                "estimated_bytes": 10 * 1024**3,
+                "timeout_s": 60,
+                "source": {"url": "https://restore.invalid"},
+            }
+        ]
+        cfg["limits"]["reserve_factor"] = 3
+        cfg["limits"]["min_free_bytes"] = 20 * 1024**3
+        cfg["limits"]["source_snapshot_overhead_factor"] = 1.2
+        # 預期：3*10 GiB (backup_work) + 1.2*10 GiB (snapshot) + 20 GiB (min_free) = 62 GiB，不重複計入 min_free
+        expected = int(30 * 1024**3 + 12 * 1024**3 + 20 * 1024**3)
+        res = preflight(cfg, probe=lambda _: {**GOOD, "free_bytes": expected})
+        self.assertEqual(res["required_free_bytes"], expected)
+        self.assertEqual(res["capacity_breakdown"]["backup_work_bytes"], 30 * 1024**3)
+        self.assertEqual(res["capacity_breakdown"]["source_snapshot_bytes"], 12 * 1024**3)
+        self.assertEqual(res["capacity_breakdown"]["min_free_bytes"], 20 * 1024**3)
+        with self.assertRaisesRegex(GateError, "CAPACITY_INSUFFICIENT"):
+            preflight(cfg, probe=lambda _: {**GOOD, "free_bytes": expected - 1})
+
 
 if __name__ == "__main__":
     unittest.main()

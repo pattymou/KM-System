@@ -142,12 +142,26 @@ def preflight(c, operation="backup", probe=metrics):
         root = private_path(target["staging_root"], directory=True)
     m = probe(root)
     limit = c["limits"]
-    need = int(sum(r["estimated_bytes"] for r in c["resources"]) * limit["reserve_factor"] + limit["min_free_bytes"])
+    backup_work_bytes = int(sum(r["estimated_bytes"] for r in c["resources"]) * limit["reserve_factor"])
+    snapshot_overhead_bytes = 0
+    if operation == "backup":
+        snap_factor = float(limit.get("source_snapshot_overhead_factor", 1.2))
+        require(snap_factor > 0, "LIMIT_REQUIRED")
+        for r in c["resources"]:
+            if r["kind"] == "qdrant" and r.get("source_snapshot_same_filesystem", False):
+                snapshot_overhead_bytes += int(r["estimated_bytes"] * snap_factor)
+    min_free_bytes = int(limit["min_free_bytes"])
+    need = backup_work_bytes + snapshot_overhead_bytes + min_free_bytes
     require(m.get("free_bytes", -1) >= need, "CAPACITY_INSUFFICIENT")
     require(m.get("load_per_cpu") is not None and m["load_per_cpu"] <= limit["max_load_per_cpu"], "LOAD_TOO_HIGH")
     require(m.get("available_memory_bytes") is not None and m["available_memory_bytes"] >= limit["min_memory_bytes"], "MEMORY_INSUFFICIENT")
     return {"status": "PREFLIGHT_PASS", "operation": operation, "environment_id": c["environment_id"],
             "resource_count": len(c["resources"]), "required_free_bytes": need,
+            "capacity_breakdown": {
+                "backup_work_bytes": backup_work_bytes,
+                "source_snapshot_bytes": snapshot_overhead_bytes,
+                "min_free_bytes": min_free_bytes,
+            },
             "consistency": "NON_ATOMIC_COMPONENT_WINDOWS", "target": target}
 
 

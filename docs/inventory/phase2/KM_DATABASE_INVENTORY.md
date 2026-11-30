@@ -46,3 +46,15 @@ Source 以事件／文件／版本／SHA256、lineage、storage references 及 n
 補齊的最小 Owner 事項二擇一：明確核准由指定既有管理身分，僅執行預先列明的 metadata／聚合清單；或由既有獲授權管理者執行並提供含時間與環境識別的去敏結果。清單限 DB 名稱、label／type、主要節點及關係 count、SHOW INDEXES／CONSTRAINTS、必要 lineage 欄位結構；設短逾時與結果上限，不回傳文件／客戶屬性。只讀 transaction／client mode 是額外防護，不能取代授權。不得新建帳號、改權限、重設密碼或將 Secret 置於命令列／log。
 
 此 BLOCKED 阻止 Graph 明細宣稱完成，不阻止不連資料庫的 Phase 3 本地來源保全與候選部署文件準備。後續跨庫語義／CSIT 一致性仍歸 Phase 7。
+
+## 2026-11-30 APP-04 授權補證：兩個 Neo4j 實例唯讀盤點完成
+
+證據 ID：`APP04-NEO4J-READONLY-INVENTORY`。依 Owner APP-04 明確核准，以既有合法身分於 `Access-Mode: READ` 模式執行預列之唯讀 metadata 與聚合查詢（未建立帳號、未修改權限、未重設密碼、未輸出或保存任何密碼、未寫入資料），成功補齊 Phase 2 Neo4j 缺漏項目：
+
+| 槽位（2026.03.1 Community） | Databases | Node 總數 | Relationship 總數 | Labels（已註冊／非空） | Rel Types | Indexes（ONLINE） | Constraints | 主要內容特性 |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| 正式 Graph（DA40） | `neo4j`（default, online）、`system`（online） | **6,335** | **22,502** | 15／13 | 23 | **15** | **13**（均 UNIQUENESS） | 正式知識圖譜（WiFi 專區概念／文件、TestCase、TestResult、Product、Firmware、CSIT／KM 實體關聯） |
+| Test Graph | `neo4j`（default, online）、`system`（online） | **1,170,050** | **1,170,000** | 28／3 | 3 | **36** | **27** | 實測全數為壓力測試合成節點／關係（`LoadTestEntity` 600,000、`LoadTestRelation` 570,000、`LoadTestHot` 50） |
+
+- 正式 Graph 依賴容器已確認為 6 個正式相關服務（Web、Search／Ingest Workers、CSIT Integration API／Worker、上傳輔助服務），皆配置 `apoc` plugin。
+- 本次補證解除 Phase 2「Neo4j DB 明細 BLOCKED」缺口；跨庫語義一致性實測仍待 APP-03／05 正式備份還原對帳與 Phase 7 雙方 E2E。

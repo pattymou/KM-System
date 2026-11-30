@@ -86,3 +86,92 @@ python3 -B -m tools.km_recovery retention-plan --config "$KM_RECOVERY_CONFIG" --
 - **本機與異地保存**：
   - 本機暫存與近期備份置於專用 0700 受控目錄（建議僅本機留存最近 7 份每日完整備份，以保護 `/` 磁碟使用率低於 80%）。
   - **異地備份**：本機目前無 KM 專用 NAS 或外接異地掛載；建議由 Owner 核配企業 NAS 獨立 KM 共享（最小權限帳號、與他系統隔離）或受控企業物件儲存作為第二介質／異地站點，完成傳輸加密、目的端 SHA256 回條與 7D／4W／12M 保存，達標 3-2-1 後再檢討自動化排程。
+
+## APP-03 Owner 獨立可信電腦一次完成金鑰建立與授權簽章操作包
+
+以下操作須由 **Owner 親自於可信任獨立電腦執行**（私鑰嚴禁上傳至執行主機、Git 或聊天室）：
+
+```bash
+# 1. 產生 KM 正式備份專用 age 加密金鑰對（私鑰離線雙保管人保存，僅將 age1... 公鑰交付執行機）
+age-keygen -o km-prod-backup-age-private.key
+chmod 600 km-prod-backup-age-private.key
+age-keygen -y km-prod-backup-age-private.key > km-prod-backup-age-recipient.txt
+
+# 2. 產生 Owner Ed25519 授權簽章金鑰對（僅將公鑰與其 SHA256 交付執行機）
+openssl genpkey -algorithm ED25519 -out km-owner-approval-private.pem
+chmod 600 km-owner-approval-private.pem
+openssl pkey -in km-owner-approval-private.pem -pubout -out km-owner-approval-public.pem
+sha256sum km-owner-approval-public.pem
+
+# 3. 核對執行機回報之 canonical config_sha256 後，離線簽發效期 <= 24 小時之 approval.json
+# （actions 含 Qdrant 時必須包含 "source_snapshot"；含 Neo4j 離線來源時包含 "offline_source"）
+python3 - <<'PY'
+import base64, json, time
+from pathlib import Path
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+claims = {
+    "operation": "backup",
+    "config_sha256": "<貼上核對一致的_64碼_CONFIG_SHA256>",
+    "approved_by": "<OWNER_IDENTIFIER>",
+    "expires_at_epoch": int(time.time()) + 8 * 3600,
+    "actions": ["backup_core", "source_snapshot"],
+}
+canonical = json.dumps(claims, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+priv = load_pem_private_key(Path("km-owner-approval-private.pem").read_bytes(), password=None)
+sig = base64.b64encode(priv.sign(canonical)).decode("ascii")
+Path("approval-backup.json").write_text(json.dumps({"claims": claims, "signature": sig}, ensure_ascii=False, indent=2))
+print("已產生 approval-backup.json，請僅將公鑰、age recipient 與 approval-backup.json 交付執行機。")
+PY
+```
+
+### 受控 `PGSERVICEFILE` 最小權限設定範本（存於執行機 Git 外 0700 目錄，權限 0600）
+
+```ini
+# 僅配置正式核心 3 實例之最小唯讀備份角色（不入 Git、不設於環境變數或命令列）
+[km_prod_control]
+host=<受控內網或核准位址>
+port=5432
+dbname=km_control
+user=<OWNER_READONLY_BACKUP_ROLE>
+passfile=<受控0600_pgpass路徑>
+
+[km_prod_reports_da40]
+host=<受控內網或核准位址>
+port=5432
+dbname=kb_reports_da40
+user=<OWNER_READONLY_BACKUP_ROLE>
+passfile=<受控0600_pgpass路徑>
+
+[km_prod_timeseries_da40]
+host=<受控內網或核准位址>
+port=5432
+dbname=kb_timeseries_da40
+user=<OWNER_READONLY_BACKUP_ROLE>
+passfile=<受控0600_pgpass路徑>
+```
+
+## APP-04 正式 Neo4j 2026.03.1 Community 低峰維護窗口離線備份完整 Runbook
+
+**狀態：方案與指令已於隔離環境實測驗證；正式停機執行維持 BLOCKED，待 Owner 指定具體維護日期與窗口授權。不升級 Neo4j 版本。**
+
+1. **正式依賴與停機影響分析**：
+   - 正式 Neo4j（553.8 MB、6,335 nodes、22,502 rels、15 indexes、13 constraints）服務 6 個正式相關容器（DA40 Web、Search／Ingest Workers、CSIT Integration API／Worker、DA40 Upload）。
+   - 停機期間：依賴知識圖譜查詢與文件寫入圖譜之請求將暫時失敗或重試；PostgreSQL／TimescaleDB／Qdrant 與靜態入口不受影響。
+   - **預估維護窗口**：**10–15 分鐘**（553.8 MB 實測離線 dump 約 <30 秒，餘為停機前 in-flight 歸零檢查、加密驗證與恢復後 Smoke）。
+2. **停機前置安全檢查**：確認 CSIT 與 Ingest 進行中工作（in-flight）為 `0`，記錄 `Before` 容器指紋與磁碟空間餘裕。
+3. **離線備份核心指令（已於 APP-05 隔離環境實測驗證，採同版 `neo4j:2026.03.1`）**：
+   ```bash
+   # 僅於 Owner 核定維護窗停止單一正式 Neo4j 容器後執行：
+   docker run --rm --network none \
+     --user 7474:7474 --entrypoint neo4j-admin \
+     -v <核定正式Neo4j資料Volume>:/data \
+     neo4j:2026.03.1 \
+     database dump neo4j --to-stdout \
+     | age -r "$(cat <受控age_recipient檔>)" -o "<受控0600加密輸出.dump.age>"
+   ```
+   *(關鍵實測要點：(1) 必須使用 `--user 7474:7474 --entrypoint neo4j-admin` 繞過官方 entrypoint 對 `/data` 的 `chown`；(2) Neo4j 2026.03.1 `database dump` 須寫入 `/data/databases/neo4j/database_lock` 取得離線鎖，掛 `:ro` 會被 Neo4j 拒絕，因此必須先確認容器完全停止再以非 root 掛載 `/data` 執行。)*
+4. **完整性檢查**：計算 `.dump.age` 之 SHA256 寫入 manifest；於 `km-restore-iso` 隔離環境執行離線 `neo4j-admin database load` 與唯讀計數核對（6,335 nodes / 22,502 rels / 15 indexes / 13 constraints）。
+5. **服務恢復、Rollback 與恢復後 Smoke**：
+   - 立即啟動原正式 Neo4j 容器（`neo4j-admin database dump` 僅取得並釋放 `database_lock` 而不修改圖資料，**重啟即原狀 Rollback**）。
+   - 驗證容器狀態 `healthy`、主入口 `/health` 回 200、以 `Access-Mode: READ` 確認 `SHOW DATABASES` `online` 與節點／關係數不變、6 個依賴容器無新增錯誤日誌。

@@ -52,3 +52,22 @@ P0 是按潛在重大資料風險保守排定的候選優先級；已確認的�
   - 正式核心資料服務（正式 Qdrant、正式 TimescaleDB、正式 Neo4j、Control DB、Report Registry 與其他 5 個 SQL 實例）均**無主機 Port Publishing**；Test Neo4j 僅綁定 loopback 且啟用驗證（匿名 401）；PostgreSQL 主要實例維持非 loopback `scram-sha-256`（`ssl=off`）。
   - Docker Network 隔離：四個既有 KM 相關網路均為 `internal: false`，且控制網路同時存在正式與測試／實驗容器共網，未達最小權限網路切分。
 - **最新判定**：**維持 P0 候選（升級警示：主機防火牆預設關閉，Test Qdrant 全介面無讀 Key 暴露於區網／同網段介面已確認；網際網路外網暴露仍 UNKNOWN）**。已列入 [Phase 4 驗收](../phase4/KM_PHASE4_ACCEPTANCE.md) 集中式 Owner 核准清單 **APP-01** 優先處置，本次未修改任何網路或容器設定。
+
+## 2026-11-30 APP-01 深度依賴分析與最小影響處置方案（尚未重建容器）
+
+證據 ID：`APP01-QDRANT-DEPS`。依 Owner APP-01 授權完成 Test Qdrant 實例之呼叫端、網路依賴、API Key 衝擊與 Rollback 完整評估（未擅自重建容器、未修改正式網路或非 KM 系統）：
+
+1. **實際呼叫端與連線方式盤點（共 8 個測試／輔助容器；0 個正式 DA40 或非 KM 容器依賴）**：
+   - **經 Docker 內網直連（5 個）**：3 個 ACL 測試容器與 2 個 CSIT 測試容器經 Docker 內網直接連至容器名稱 `:6333`。
+   - **經主機橋接埠連線（3 個關鍵依賴）**：Test Web、Cross-Bridge Test 與 Test Upload 透過 `host.docker.internal` 連至主機發布埠（6335）。**風險關鍵**：若直接將埠改綁 `127.0.0.1`，容器內 `host.docker.internal`（解析至 Docker bridge gateway）將無法連線，導致該 3 個容器服務中斷。
+   - **API Key 現況**：8 個合法呼叫端目前均**未配置 Qdrant API Key 環境變數**；單獨於 Qdrant 端開啟 API Key 將立刻造成全數 401/403 中斷。
+   - **正式 DA40 與非 KM 影響**：正式 DA40 全數連至獨立正式 Qdrant 內網服務，與本實例零依賴；SAM／Zeus／AnythingLLM／sub2api 亦無任何依賴。
+2. **建議最小影響兩階段處置方案（待 Owner 核准重建既有測試容器）**：
+   - **第一階段（消除 `0.0.0.0`／`[::]` 暴露，零呼叫端改碼）**：
+     - **方案 1（推薦、治本）**：將 Test Qdrant 同時接入既有 Test 內部網路並將該 3 個容器之 `QDRANT_URL` 改為內網服務名 `:6333`，隨後移除主機 `0.0.0.0` 埠發布（僅留 `127.0.0.1` 供本機管理工具使用或完全關閉主機埠）。
+     - **方案 2（最快最小變動）**：保留現有 Test 容器不動，僅將 Test Qdrant 的 Compose `ports` 從通配改為綁定 `127.0.0.1` 與 Docker default bridge gateway，立刻切斷區網／Tailscale 網卡監聽，同時維持 `host.docker.internal` 連線正常。
+   - **第二階段（啟用 Qdrant API Key）**：同步於受控環境檔配置專用測試 API Key，先讓 8 個呼叫端支援並掛載 `QDRANT_API_KEY`，再與 Test Qdrant 同步重建套用。
+3. **設定保全與 Rollback 方案**：
+   - 變更前於受控 0700 目錄備份原 Compose 檔與 `docker inspect` 快照（SHA256 留證）；**不動既有持久化 Volume**。
+   - 若變更後任一 Test 服務 health 或向量讀取失敗，立即以備份之原 Compose 執行 `up -d` 還原並核對原容器埠與 health 恢復。
+4. **外網暴露狀態**：因上游企業 Firewall／NAT 與提權 kernel 規則仍未取得，**不得宣稱外網暴露已排除**；P0-01 維持 **P0 候選（待執行重建與上游防火牆證據閉環）**。

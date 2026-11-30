@@ -66,3 +66,21 @@ inventory JSON 為 kind、expected、actual；欄位名稱與型別以契約為�
 | Port 與 Worker | 禁止發布正式 Port；僅在演練期間由操作者受控內部檢核，**零 Worker／Beat／Callback 服務** | `no_formal_ports: true`、`workers_disabled: true` |
 | 空間與 Staging | 獨立 0700 staging 目錄（與 `backup_root` 分離），依情境預留 22–77 GiB（解密 1×＋隔離 DB 1.2×） | `staging_root` 非重疊與空間 Gate |
 | 驗收收斂 | 還原後以唯讀查詢輸出 inventory 與 lineage JSON，執行 `validate-inventory` 與 `reconcile`，量測實測 RTO | 區分 `RESTORE_APPLIED_UNVERIFIED` 與單庫／跨庫 PASS |
+
+## 2026-11-30 APP-05 隔離還原環境實測紀錄（合成資料）
+
+配置檔：[docker-compose.restore.yml](../../../deploy/restore-isolated/docker-compose.restore.yml)、環境範本：[restore.env.example](../../../deploy/restore-isolated/restore.env.example)。證據 ID：`APP05-ISOLATED-RESTORE-SYNTHETIC-DRILL`。
+
+依 Owner APP-05 授權，於共享 Docker Engine 建立專用 `km-restore-iso`（使用本地已快取映像，零 pull，3.0 CPU／4.0 GiB RAM／0 GPU），以 100% 合成資料完成四大資料庫引擎真實加密備份→隔離還原演練，演練結束後已以 `down -v` 完整清理（零殘留容器／網路／Volume）：
+
+| 實測項目 | 結果 | 實測證據與耗時 |
+|---|---|---|
+| 隔離環境啟動與健康檢查 | **PASS** | 4/4 容器 `healthy`（16.77s） |
+| 網路／Port／DNS／Egress 隔離 | **PASS** | `km_restore_iso_internal` `Internal=true`、0 主機 Port、正式容器 DNS 解析阻擋、外部 egress 阻擋 |
+| PostgreSQL 16 實機備份→加密→還原 | **PASS** | `pg_dump -Fc`＋`pg_dumpall --globals-only --no-role-passwords` → `age` 加密／SHA256 → 解密 `pg_restore` 至空庫，2 筆資料與 3 個索引還原一致（0.55s） |
+| TimescaleDB 2.17.2 實機還原 | **PASS** | `timescaledb_pre_restore()` → 單執行緒 `pg_restore`（無 `-j`）→ `timescaledb_post_restore()`，extension `2.17.2`、1 hypertable、2 筆時序資料一致（0.71s） |
+| Qdrant 1.16.2 API Key＋Snapshot 還原 | **PASS** | 未帶 Key 遭拒（HTTP 401）、`/cluster` `disabled`、Snapshot 下載→`age` 加密→空 collection (404) `snapshots/upload?priority=snapshot` 還原 2 向量點一致（0.60s） |
+| Neo4j 2026.03.1 離線 dump→load 還原 | **PASS** | 同版容器 `--user 7474:7474 --entrypoint neo4j-admin --network none` 離線 dump→`age` 加密→清空隔離資料後離線 load，2 節點／1 關係／1 約束一致（29.24s）；實測確認 `database_lock` 須非 root 讀寫掛載已停止容器之 `/data` |
+| 跨庫 `reconcile` 工具驗證 | **PASS** | 6-store 合成 lineage 對帳回傳 `MATCH`（退出碼 0） |
+
+**嚴格分層判定**：隔離環境建立與四大引擎合成資料實測 **PASS**；因 APP-03 正式核心備份尚未取得 Owner 離線簽章而未執行，**正式資料實際還原與整體災難復原（DR）仍維持 `UNVERIFIED`**。

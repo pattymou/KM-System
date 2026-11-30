@@ -110,3 +110,34 @@ Before SHA：`852a0c6ce8a8f2bbf4358ace05ecea07a6bfbf14`；證據 ID：`P4-CLOSEO
 
 - [Phase 5 本地前置文件](../phase5/KM_DEV_LOCAL_PREP.md)／[DEV Compose 候選](../../../deploy/dev-isolated/docker-compose.dev.yml)／[DEV Env 契約](../../../deploy/dev-isolated/dev.env.example)／[離線 CSIT Stub](../../../deploy/dev-isolated/csit_stub.py)
 - [DEV 前置 Guard](../../../tools/km_dev_prep/guard.py)／[離線檢查 CLI](../../../tools/km_dev_prep/validate.py)／[13 項 DEV 前置測試](../../../tests/dev_prep/test_dev_prep.py)
+
+---
+
+## 2026-11-30 APP-01 至 APP-07 接續執行驗收紀錄
+
+Before SHA：`85c332654ac8044d29c130e0564e48d7df3f2cf2`；證據 ID：`APP01-07-EXEC`。執行者：Gemini／Antigravity（已實際讀取並載入 `GEMINI.md`、`AGENTS.md`、共同權威規範與 `PROJECT_MEMORY.md`）。
+
+**整體判定**：**Phase 4 `PARTIAL`；Phase 5 本地準備 `PASS`／Phase 5 Runtime 實作 `BLOCKED`（前置未齊，未繞過 Gate）；災難復原 `UNVERIFIED`；KM DEV `Not Ready`。**
+
+| 項目 | 狀態 | 本次完成內容與剩餘阻擋 |
+|---|---|---|
+| **APP-01（Qdrant P0-01）** | **分析與方案 PASS；變更待核准** | 盤點 8 個測試／輔助呼叫端（含 3 個經 `host.docker.internal:6335` 連線之關鍵依賴、8 個均無 API Key；0 正式 DA40／非 KM 依賴）；完成兩階段最小影響方案與 Rollback；未擅自重建容器；上游 Firewall 未知，維持 P0 候選 |
+| **APP-02（正式備份範圍與容量修正）** | **PASS（政策與 Gate 修正）** | 鎖定情境 B（正式核心優先，排除 `km_load_seed` 等）、本機 7 份、異地 7D／4W／12M 初期政策、RPO 24h、RTO 4h／8h 規劃目標；修正前次 65 GiB 誤算為無重複計算之 **79–80 GiB**（含 20 GiB 保留）；更新 [core.py](../../../tools/km_recovery/core.py) 容量 Safety Gate 並新增測試（59 PASS） |
+| **APP-03（首次正式核心備份）** | **前置 PASS；執行 BLOCKED** | 完成正式 DA40 Qdrant `/cluster` 實測 `disabled`（`single_node_verified`）、受控私有備份草案、最小權限 `PGSERVICEFILE` 範本與 Owner 獨立可信電腦一次完成之 Ed25519／age 金鑰與簽章操作包；待 Owner 提供公鑰／簽章／age 收件人／`PGSERVICEFILE` 後執行 |
+| **APP-04（Neo4j 備份與唯讀盤點）** | **唯讀盤點 PASS；停機備份 BLOCKED** | 依授權以 `Access-Mode: READ` 補齊 Phase 2 兩個 Neo4j 缺漏（正式 6,335 nodes／22,502 rels／15 indexes／13 constraints；Test 1,170,050 load-test nodes）；完成 6 依賴服務、10–15 分鐘維護窗與同版 `2026.03.1` 離線 Runbook；待 Owner 指定實際維護窗口 |
+| **APP-05（隔離還原 `km-restore-iso`）** | **合成實測 PASS；正式還原 BLOCKED** | 建立 [docker-compose.restore.yml](../../../deploy/restore-isolated/docker-compose.restore.yml) 並於共享 Engine 實測四大真實資料庫引擎（PG16、Timescale 2.17.2、Qdrant 1.16.2、Neo4j 2026.03.1）完整隔離＋加密＋還原＋對帳全 PASS，演練後清理零殘留；正式資料還原待 APP-03 完成 |
+| **APP-06（私有版控與來源審查）** | **技術審查與遷移評估 PASS；決策待 Owner** | 交付 [KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md](../phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md)，完成 27 項（4 組）＋2 項 ACL＋3 敏感 `src/main.py`＋15 部署排除檔技術安全分類與 Private Repo 七大評估；未更動原有 PUBLIC Repo 或上傳程式 |
+| **APP-07（建立真正 KM DEV）** | **安全準備 PASS；Runtime BLOCKED** | 完成 Build Context、39 容器指紋、Port 零衝突、資源餘裕、CSIT Stub 實機 loopback HTTP 測試（14 PASS）與 SSH Tunnel 規劃；因 APP-03／05／06 必要前置未齊，嚴守安全 Gate 未提前啟動 `km-dev-isolated` |
+
+### 最小必要 Owner 人工操作清單
+
+1. **離線金鑰與簽章（APP-03）**：於可信獨立電腦執行 [KM_BACKUP_RUNBOOK.md](KM_BACKUP_RUNBOOK.md) 之單次腳本，產生 KM 專用 age 金鑰對（雙保管人保存私鑰）與 Ed25519 簽章金鑰對，將公鑰、age recipient、最小權限 0600 `PGSERVICEFILE` 與針對核定 config 之 `approval-backup.json`（含 `source_snapshot`）交付執行機。
+2. **APP-01 變更核准與上游防火牆證據**：核准 Test Qdrant 採方案 1（內網化）或方案 2（僅綁 `127.0.0.1`＋Docker bridge gateway）重建容器，並請網路管理者提供提權 kernel 與上游 Firewall／NAT 規則證據。
+3. **Neo4j 維護窗口（APP-04）**：指定正式 Neo4j 10–15 分鐘低峰停機維護時間與執行授權。
+4. **異地儲存目的地（APP-02／03）**：提供 KM 專屬企業 NAS 共享或物件儲存目的地、最小權限認證與容量配額（初期估算 230 GiB 以上）。
+5. **Private Repository 歸屬與業務來源拍板（APP-06）**：確認公司／核准帳號 Private Repo 位址、Git 歷史策略（A／B），以及 G2／G3／G4／ACL 差異與 3 個敏感 `src/main.py` 之業務安全裁定。
+
+### 新增公開交付入口
+
+- [隔離還原 Compose](../../../deploy/restore-isolated/docker-compose.restore.yml)／[隔離還原 Env 範本](../../../deploy/restore-isolated/restore.env.example)
+- [私有版控與來源審查報告](../phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md)／[14 項 DEV 前置測試](../../../tests/dev_prep/test_dev_prep.py)／[59 項 Recovery 測試](../../../tests/recovery/test_recovery.py)

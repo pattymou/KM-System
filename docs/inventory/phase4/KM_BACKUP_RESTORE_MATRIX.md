@@ -61,8 +61,15 @@ Qdrant 使用 [Snapshot 機制](https://qdrant.tech/documentation/snapshots/) �
 
 | 備份範圍情境 | 保守原始基準 B | Qdrant 來源 Snapshot 暫存 | 單次備份 3× Gate＋20 GiB 保留 | 隔離還原（解密＋目標 DB） | 單站 23 份保留（7D/4W/12M） | 本機空間安全結論 |
 |---|---:|---:|---:|---:|---:|---|
-| 情境 A：全量（含 Test 320 萬點壓測 collection） | ~35 GiB | ~26–31 GiB | ~125 GiB | ~77 GiB | ~805 GiB | 單次備份＋還原空間充裕；**本機長期存 23 份將逼近 90% 上限（風險高）** |
-| 情境 B：正式核心優先（DA40＋Control＋程式設定，Test 壓測 collection 另議） | ~10 GiB | ~7–8 GiB | ~50 GiB | ~22 GiB | ~230 GiB | 單次與長期皆極充裕（單次＋還原僅佔可用空間 ~7%） |
+| 情境 A：全量（含 Test 320 萬點壓測 collection，初期不納入） | ~35 GiB | ~26–31 GiB | ~125 GiB | ~77 GiB | ~805 GiB | 單次＋還原峰值 ~228–233 GiB；本機存 23 份逼近 90% 上限（風險高） |
+| **情境 B（Owner 核定）：正式核心優先**（正式 DA40＋Control＋程式／Git／Phase 3 私有來源；排除 `km_load_seed`、歷史 CI、非必要實驗與非 KM） | **~10 GiB** | **~7–8 GiB** | **~50 GiB**（含 20 GiB 最低系統保留） | **~22 GiB**（10 GiB 解密＋12 GiB 隔離目標） | **~230 GiB**（異地 7D/4W/12M；本機留 7 份 ~70 GiB） | **三項同機保守峰值合計 79–80 GiB**（修正前次 65 GiB 誤算；不含重複 20 GiB 保留）；加上本機 7 份共 ~150 GiB，相對可用 1.1 TB 空間充裕 |
 
-- 拓撲補證：Test Qdrant 已透過唯讀 `GET /cluster` 實測回傳 `status=disabled`（`single_node_verified`）；正式 Qdrant 未對主機發布 Port，將於 Owner 核准備份前置窗口透過受控內部唯讀 `GET /cluster` 完成對帳。
-- 本次補證解除「27 Volume 容量未知」的資料缺口，但**正式容量 Gate 仍需 Owner 核定備份範圍（情境 A／B）、本機與異地目的地、受控認證參照及簽章授權後方可放行執行**。
+### Owner APP-02 核定政策與無重複計算驗證（2026-11-30）
+
+- **核定範圍**：情境 B（正式核心優先）；本機保留最近 7 份每日加密備份；異地保存初期政策採 7D／4W／12M（待目的地與配額核定後啟用）；RPO 目標 24 小時；RTO 暫採既有 4／8 小時**規劃目標**（非實測承諾）。
+- **無重複計算容量拆解（同機單一 NVMe `/`）**：
+  - 純作業暫存與資料需求：`3×B_prod (30 GiB)` ＋ `Qdrant 同機來源 Snapshot (7–8 GiB)` ＋ `隔離還原解密與目標 DB (22 GiB)` ＝ **59–60 GiB**。
+  - 單次計入系統最低安全保留（不重複計算）：`+ 20 GiB (min_free_bytes)` ＝ **79–80 GiB 保守峰值需求**。
+  - Safety Gate 修正：[core.py](../../../tools/km_recovery/core.py) 已更新 `preflight()`，對 `source_snapshot_same_filesystem=true` 之 Qdrant 資源顯式計入 `source_snapshot_bytes` 並輸出 `capacity_breakdown`，確保單次計入 `min_free_bytes`、絕不漏算或重複計算。
+- **拓撲補證完成**：Test Qdrant 與 **正式 DA40 Qdrant** 均已透過唯讀 `GET /cluster` 實測回傳 `status=disabled`（`single_node_verified`）。
+- 正式容量與拓撲技術條件已就緒，**實際正式備份執行仍待 Owner 提供 Ed25519 簽章、KM 專用 age 收件人與最小權限認證參照**。

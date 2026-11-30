@@ -57,3 +57,14 @@ P1-01／P1-02 繼續保留 7 個缺 Dockerfile、4 筆 COPY／ADD 缺件、27 �
 - **P1-01／P1-02（Phase 3 缺件縮斂）**：4 筆 COPY `data/` 缺件已於獨立 Workspace 根目錄 `Dockerfile` 安全修復；7 缺 Dockerfile 確認全為外部副本脫離原 context；2 項 UNKNOWN 確認歸屬本機 ACL 實驗分支（`feature/zone-acl-experiment-20261121`）；27 項業務差異、3 敏感停止複製檔、15 排除部署檔與私有版控方案持續保留至 **APP-06**；4 候選 Compose 補證 7/8 無密鑰 healthcheck，實際可重建性維持 UNVERIFIED。
 - **P1-03／P3-02（Phase 4 容量解除 UNKNOWN，DR 維持 UNVERIFIED）**：已透過低負載唯讀方式補齊全部 27 Volume 實測容量（~33.06 GB）與 8 SQL 邏輯大小（~1.85 GB），完成各庫可執行備份／隔離還原方案與空間模型；正式備份、異地（無 KM 專用 NAS 掛載）、Neo4j Community 離線維護窗（維持 BLOCKED）與隔離還原實測集中列為 **APP-02 至 APP-05**。
 - **P2-01／P2-02（Phase 5 本地準備 PASS，Runtime Not Ready）**：已交付獨立 `km-dev-isolated` Compose 候選、Secret 契約、零衝突 Port 配置、6 CPU／10 GiB RAM／0 GPU 資源預算、合成測試資料、離線 CSIT Stub 及正式連線／Worker 阻擋 Gate（13 項測試 PASS）；實際建立 DEV Runtime 仍待 **APP-07** 與 Phase 4 前置完成。
+
+## APP-01 至 APP-07 接續執行檢查點（2026-11-30）
+
+證據 ID：`APP01-07-EXEC`。原 13 項風險編號維持不變：
+
+- **P0-01（維持 P0 候選）**：APP-01 完成 Test Qdrant 8 個呼叫端依賴分析（含 3 個 `host.docker.internal:6335` 依賴與全數無 API Key）及兩階段最小影響＋Rollback 方案；未擅自重建容器、未取得上游 Firewall／NAT 證據，外網暴露仍 UNKNOWN。
+- **P1-01／P1-02（APP-06 技術安全審查完成）**：交付 [KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md](../phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md)，完成 27＋2＋3＋15 項目技術分類與 Private Repo 遷移評估，待 Owner 拍板業務取捨與 Repo 歸屬。
+- **P1-03／P3-02（APP-02/03/04/05 重大進展，DR 維持 UNVERIFIED）**：核定情境 B 與 79–80 GiB 無重複計算容量模型並修正 Safety Gate；正式 DA40 Qdrant `/cluster` 實測 `disabled`；`km-restore-iso` 完成四大真實資料庫引擎合成隔離還原實測 PASS（清理零殘留）；正式首次備份、Neo4j 停機維護窗、異地儲存與正式資料還原仍待 Owner 人工操作與授權。
+- **P2-03（部分解除）**：依 APP-04 授權完成正式與 Test Neo4j 唯讀盤點（Database／Node／Rel／Label／Type／Index／Constraint 補齊）；跨庫正式對帳與個人權限驗收仍保留。
+- **P2-04（部分更新）**：本次 Gemini／Antigravity 已實機讀取並載入 `GEMINI.md`、`AGENTS.md` 與共同權威規範；其他未實機測試工具及 OS／CI 技術強制權限仍留 UNVERIFIED。
+- **P2-01（Phase 5 Runtime 嚴守 Gate）**：APP-07 非繞過 Gate 安全準備完成（14 項測試 PASS 含 CSIT Stub 實機 loopback HTTP 測試），因 APP-03／05／06 必要前置未齊，未提前建立 `km-dev-isolated`，KM DEV 維持 Not Ready。

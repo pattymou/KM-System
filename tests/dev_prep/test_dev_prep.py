@@ -168,6 +168,37 @@ class DevPrepGuardTests(unittest.TestCase):
         self.assertEqual(code, 202)
         self.assertEqual(json.loads(cbody)["total_callbacks"], 1)
 
+    def test_csit_stub_real_loopback_http_roundtrip(self) -> None:
+        import importlib.util
+        import threading
+        import urllib.request
+
+        spec = importlib.util.spec_from_file_location("csit_stub_http", DEV_DIR / "csit_stub.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        state = mod.StubState(expected_token="dev-loopback-token", fixtures_dir=DEV_DIR / "synthetic_fixtures")
+        server = mod.make_server("127.0.0.1", 0, state)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as r:
+                self.assertEqual(r.status, 200)
+                self.assertFalse(json.loads(r.read().decode())["external_egress"])
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/v1/documents/00000000-0000-4000-8000-000000000102/download",
+                headers={"Authorization": "Bearer dev-loopback-token"},
+            )
+            with urllib.request.urlopen(req, timeout=3) as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn(b"Synthetic WiFi Throughput Report", r.read())
+        finally:
+            server.shutdown()
+            server.server_close()
+            t.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()
