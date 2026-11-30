@@ -1,8 +1,8 @@
 # KM Phase 2 盤點總覽（公開去敏版）
 
-盤點時間窗（UTC）：2026-11-30T04:12:38.170022+00:00 至 2026-11-30T04:33:26.258544+00:00。各表各列採用此時間窗；精確採樣時間、原始名稱、路徑、網路與 metadata 在私有證據。判定不代表修復或功能驗收。
+盤點時間窗（UTC）：2026-11-30T04:12:38.170022+00:00 至 2026-11-30T04:33:26.258544+00:00。原始盤點表各列採用此時間窗；後加收尾小節以該節標示時間為準；精確採樣時間、原始名稱、路徑、網路與 metadata 在私有證據。判定不代表修復或功能驗收。
 
-**結論：PARTIAL；Phase 3 Not Ready；KM DEV Not Ready。** 已完成可安全執行的來源、Runtime、SQL／向量 metadata、網路、監控及工作區盤點；關鍵 Neo4j Schema／筆數、root／異地備份、外部網路邊界與個人權限驗收仍缺證據。沒有進行修復、部署或功能操作。
+**收尾結論：Phase 2 PARTIAL；Phase 3 Ready（僅安全本地準備）；KM DEV Not Ready。** 原始盤點曾判 Not Ready，已依本次 Owner 明定的 Gate 範圍重新評估；詳見末節與驗收紀錄。 已完成可安全執行的來源、Runtime、SQL／向量 metadata、網路、監控及工作區盤點；關鍵 Neo4j Schema／筆數、root／異地備份、外部網路邊界與個人權限驗收仍缺證據。沒有進行修復、部署或功能操作。
 
 ## 基準、交接來源及方法
 
@@ -43,3 +43,13 @@
 | P2-FINAL | 結束時容器 identity／啟動時間與原始工作樹比對、證據檔 SHA256 索引 | [驗收紀錄](KM_PHASE2_ACCEPTANCE.md) |
 
 其餘交付：[整合現況](KM_CSIT_INTEGRATION_INVENTORY.md)、[六張架構圖](KM_CURRENT_ARCHITECTURE.md)、[風險登錄](KM_RISK_REGISTER.md)。證據清單只是可追溯索引，沒有把原始敏感資料或 Secret 放進公開 Git。
+
+## 最終收尾與 Phase 3 Readiness
+
+收尾補證時間（UTC）：2026-11-30T05:54:14.594671+00:00。沿用並校驗原 26 份私有證據，不重做完整盤點；新證據 ID：P2-CLOSEOUT。
+
+基準 SHA：`88ab7e97cd64aaa1dc8572407afc73251e5551c0`。原 26 份私有證據 SHA256 全數吻合，原索引未覆寫；只在同一受控位置的獨立收尾區新增 metadata／授權判讀／Gate 證據，不複製原始 Secret。原完整盤點、程式 hash、collection／資料筆數與歷史 manifest 分類未重跑。
+
+補證重點：Neo4j 不是缺帳號／設定，而是既有 Community 高權限身分尚無本次使用核准；P0 候選保留，外網可達未證實；目前 GitHub／Docker 技術權限可證明，個人 SSH／KM 管理授權仍未驗收；root／異地備份未得證據並歸 Phase 4。Codex 本次已讀權威規範，其他 Agent 仍 UNVERIFIED。
+
+缺檔與差異本身是 Phase 3 的工作輸入，不必先修好才能開始本地準備。七項 Gate 及可執行範圍見 [Phase 2 驗收](KM_PHASE2_ACCEPTANCE.md)。本次完成收尾文件及本地 commit 後停止，不開始來源保全、重建實作或其他 Phase 3 工作。

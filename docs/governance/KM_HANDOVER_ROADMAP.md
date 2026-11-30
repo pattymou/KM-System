@@ -6,8 +6,8 @@
 |---|---|---|---|
 | Phase 0 | 獨立開發環境建立 | 已完成（Owner 指定；本次核對 Workspace／Git） | 僅獨立 Workspace，不能推導 Runtime 隔離；先前 Smoke 的 TLS 限制仍保留 |
 | Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
-| Phase 2 | 正式系統完整盤點 | PARTIAL，已完成可安全範圍；關鍵補證受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
-| Phase 3 | 版控與可重建部署 | 未開始 | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
+| Phase 2 | 正式系統完整盤點 | PARTIAL；最終收尾完成，個別證據保留受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
+| Phase 3 | 版控與可重建部署 | 未開始；Ready 僅限安全本地準備 | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
 | Phase 4 | 備份與還原 | 未開始 | 核定 RPO／RTO、跨庫一致性備份、隔離實際還原及完整性驗證 |
 | Phase 5 | 建立真正的 KM DEV | 未開始 | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據 |
 | Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
@@ -21,6 +21,14 @@ Phase 2 Ready 只表示治理文件已可支援下一次受控盤點，不表示
 
 後續任務驗收紀錄至少涵蓋：任務／Phase、授權範圍、Before／After SHA、變更檔案、根因與決策、驗證與限制、環境副作用、敏感掃描、未解決事項、下一階段狀態。不可將 historical PASS 沿用為現在 Runtime PASS。
 
-## 2026-11-30 Phase 2 檢查點
+## 2026-11-30 Phase 2 初始盤點檢查點（歷史判定）
 
 [Phase 2 驗收](../inventory/phase2/KM_PHASE2_ACCEPTANCE.md) 為 PARTIAL；[盤點索引](../inventory/phase2/KM_PHASE2_INVENTORY.md) 與私有證據保留三方比對。Neo4j 明細、root／異地備份、外部網路與個人權限仍缺關鍵證據，Phase 3 Not Ready；未進入 Phase 3。KM DEV Not Ready，真正 DEV 固定在 Phase 5。P0 候選需 Owner 緊急核定，未進行修復。
+
+## 2026-11-30 Phase 2 最終收尾（目前有效）
+
+[驗收 Gate](../inventory/phase2/KM_PHASE2_ACCEPTANCE.md) 已依 Owner 指定範圍重評：Phase 2 PARTIAL，**Phase 3 Ready 僅限安全本地來源保全、版本對帳及候選 Compose／部署來源準備**；沒有會阻擋此限定範圍的關鍵未知。Neo4j 高權限授權／明細與個別權限證據仍受阻，不改標完成。
+
+Phase 4 才建立備份／異地／隔離還原；Phase 5 才建立真正 DEV；Phase 6 處理自動化／監控／部署 Gate 與其他 Agent 驗收；Phase 7 做雙方 E2E。上述未實作不一律阻擋本地 Phase 3。P0 候選未解除，網路／Runtime 動作仍須 Owner 裁定與另行授權。
+
+本次已停止，**未進入 Phase 3**；Ready 不授權正式部署、容器重建／重啟、DB／網路／Secret 變更或 Push／Merge。KM DEV Not Ready。

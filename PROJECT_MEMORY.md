@@ -1,6 +1,22 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：KM 接手 Phase 2 正式系統完整盤點（目前適用）
+## 2026-11-30：Phase 2 最終收尾與 Phase 3 Readiness（目前適用）
+
+LLM 說明與結論：本次 Before SHA `88ab7e97cd64aaa1dc8572407afc73251e5551c0`，指定 Workspace／branch／remote／主機吻合、工作樹乾淨。已實際讀取 Phase 1 權威規範及既有 Phase 2 文件。原 26 份私有證據 SHA256 全數校驗成功，保留原檔／索引，沒有重新完整盤點、重跑程式 hash 或 collections；補證置於原受控私有位置的獨立收尾區，不提交敏感 metadata 或 Secret。
+
+Neo4j 已重新閱讀兩份原始交接的管理章節，確認帳號、受控密碼來源、環境與管理方式均有記載，不是缺少連線設定。既有實測為 Community Edition，官方文件說明使用者具有管理權限；沒有本次使用高權限身分的明確核准／受限唯讀機制。故未讀密碼／未登入，Database／Label／Type／筆數／Index／Constraint 仍 BLOCKED。最小 Owner 事項是核准指定既有身分僅執行預列的唯讀 metadata／聚合查詢，或由現有獲授權管理者提供帶時間及環境識別的去敏結果；不需新帳號、改權限或重設密碼。
+
+P0 候選重新評估後仍保留，未確認目前外網暴露或外洩。少數資料服務 identity／image／start／ports 與原證據相符，補網路成員與認證規則。Qdrant 受測 metadata 讀取路徑未強制 key；完整啟動設定／寫入路徑不宣稱已驗。PostgreSQL local／loopback trust 與非 loopback SCRAM 分開確認；Neo4j 匿名遭拒沿用既有證據。Firewall 有效規則仍無讀權，沒有外部掃描／跨系統探測／修改網路。
+
+目前 OS／SSH 會話、GitHub 認證身分 admin 能力與 Docker socket 存取已記錄，但不等於 Patty 個人 key、KM 應用 admin 或任意變更授權。root／異地備份仍無完整證據；建立備份、正式備份、異地／隔離還原歸 Phase 4，不要求 Phase 2 提前完成。Codex 本次讀規範有證據，其他 Agent 仍 UNVERIFIED，後續 Phase 6 驗收，不重建治理文件。
+
+Phase 3 七項 Gate 已對原證據逐項確認：4 份 Compose／8 容器映射、1872 程式觀測與靜態差異清單、nginx 歷史／runtime 差異、47 項 manifest 分類及原證據、來源位置／hash可供保全準備、P0 重評、限定安全範圍。缺件與版本差異是 Phase 3 的輸入，不必先修好才可開始本地準備。沒有會直接阻擋限定範圍的關鍵未知。
+
+最終判定：**Phase 2 PARTIAL；Phase 3 Ready（僅安全本地準備）；KM DEV Not Ready。** 可在後續另行啟動的 Phase 3 做本地／私有來源保全與敏感審查、版本對帳、候選 Compose／override／相依矩陣及離線占位設定靜態檢查、重建／回復計畫與核定範圍本地 commit；不允許正式部署、共享 Engine 實際 build／run／create、容器重建／重啟、正式 DB／網路／Secret 變更或 Push／Merge。需要未知權限的動作另經 Owner 授權，Ready 不是風險接受或擴權。
+
+已更新既有盤點分冊、Risk Register、Acceptance、Roadmap 與本記憶，保留初始 Not Ready 為歷史判定並明確新 Gate 優先。風險仍為 P0 候選 1、P1 6、P2 4、P3 2，未修復。僅修改文件，完成敏感掃描／連結／狀態／Gate／固定階段檢查與本地 commit；精確 SHA 由包含本段的提交查得並於最終對話回報。本次完成後停止，未進 Phase 3；未修改正式服務／資料／權限，未執行備份還原或任何部署。
+
+## 2026-11-30：KM 接手 Phase 2 正式系統完整盤點（歷史檢查點）
 
 LLM 說明與結論：Before SHA `82b5b41639ed3990d9cd29007f264b7cdf51ae9c`；實際 Workspace、主機、remote、branch 與 Owner 指定相符，工作樹乾淨。已讀全部 Phase 1 治理與兩份指定原始 DOCX（審訂版及資料服務手冊），來源 hash／段落存於 Repository 外已確認 owner-only 的受控位置；沒有保存或輸出 Secret／正式文件或向量內容。PUBLIC Git 只交付角色圖與去敏摘要，私有證據的確切位置只在受控交付對話回報。
 
