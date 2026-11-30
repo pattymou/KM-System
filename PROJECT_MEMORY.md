@@ -1,6 +1,22 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：KM 接手 Phase 1 治理制度建立（目前適用）
+## 2026-11-30：KM 接手 Phase 2 正式系統完整盤點（目前適用）
+
+LLM 說明與結論：Before SHA `82b5b41639ed3990d9cd29007f264b7cdf51ae9c`；實際 Workspace、主機、remote、branch 與 Owner 指定相符，工作樹乾淨。已讀全部 Phase 1 治理與兩份指定原始 DOCX（審訂版及資料服務手冊），來源 hash／段落存於 Repository 外已確認 owner-only 的受控位置；沒有保存或輸出 Secret／正式文件或向量內容。PUBLIC Git 只交付角色圖與去敏摘要，私有證據的確切位置只在受控交付對話回報。
+
+本次完成 GitHub 即時 refs／main／PUBLIC／workflow／保護、58 個 KM 容器 metadata、18 個服務選定程式目錄與靜態資源、8 個 SQL 實例強制 READ ONLY metadata、兩個 Qdrant metadata、兩個 Neo4j 版本／匿名拒絕、pgAdmin ping、兩層 nginx／TLS／續期 timer、排程／同主機 snapshot 與 Agent／Workspace 靜態盤點。沒有修改或重啟服務、操作 Compose、寫入 DB、觸發攝入／刪除／分析／callback、執行具初始化副作用測試、操作非 KM 系統或 Push／Merge／部署。少數容器內標準工具僅用於直接核定唯讀查詢與目錄識別，沒有建立或擴權 broker／collector。
+
+主要事實：4 個 Compose 唯一缺檔仍影響 8 個 running 容器；39 running 中 15 healthy、24 無 healthcheck，另有 19 歷史 exited。1872 個 container×file 程式觀測為 1254 相同、613 raw 不同、5 相對路徑缺檔；613 內 174 僅換行。選定程式範圍有 14 個唯一內容在 LF／CRLF 比對後仍未見可達本地 Git；257 個選定靜態資源有 132 個內容未見可達歷史。這些是有範圍限制的觀測，不等於全系統所有程式數。API 真正工作目錄與基底 legacy 目錄不同，已分開識別。
+
+Manifest 47 項保留：來源 44 歷史既有＋3 Phase 1 文件；Runtime 關係 10 不同／6 在觀測範圍相符／31 UNKNOWN，兩維不可混加，未改 manifest。47 項均可追溯最近 main change commit。GitHub main 仍為 `d5712f8…`，PUBLIC，main protected=false，rulesets 空；129 個即時遠端 branch，11 active workflows／main 4 檔。nginx 提交 fdb224b 仍不在目前遠端 branches，runtime 正規化換行後與它相符；現行 repo 除 Phase 1 外另有此本地獨有提交。舊 repo cached refs 的 61 commits／5 stash 未刷新，不能當成即時 GitHub 結果。
+
+TLS 網域預設驗證通過，到期 2026-12-30；IP 方式失敗原因為 SAN 名稱不符。續期 timer active、最近 service success。已立即回報 P0 候選：資料服務存取控制與網路邊界組合；外部可達／Firewall UNKNOWN，未掃描或修復。其餘 P1 6、P2 4、P3 2，共 13 風險。備份只證明同主機 snapshot／部分 metadata 存在，root／異地／隔離還原仍缺證據；daily health 與 quality watch cron 仍停用。RPO／RTO 是交接建議，未取得正式核准。
+
+兩個 Neo4j DB 明細因沒有核准唯讀登入方式 BLOCKED；未讀取正式密碼。SQL／Qdrant metadata 不證明跨庫無孤兒或雙方 E2E 正確。Codex 本次明確讀取治理；Gemini／Antigravity 實機載入 UNVERIFIED。Workspace 仍不是新 KM DEV；TEST_DATABASE_URL fixture 會套用 migration，已靜態定位，未執行。
+
+最終結果：Phase 2 PARTIAL；已完成所有目前可安全盤點項目並交付 11 份去敏文件、六張 Mermaid 圖、逐項驗收與本地 Commit；Commit SHA 由包含本段的提交取得並於最終對話回報。Phase 3 Not Ready（關鍵補證及 Owner 裁定待完成），KM DEV Not Ready；本次停止，不進 Phase 3，不修復 Runtime。入口：`docs/inventory/phase2/KM_PHASE2_INVENTORY.md`，詳見驗收與風險登錄。
+
+## 2026-11-30：KM 接手 Phase 1 治理制度建立（歷史檢查點）
 
 LLM 說明與結論：本次是 KM 專屬 Workspace 的文件治理任務，不是 CSIT 開發或舊 OIDC Phase 1。開始核對主機、Workspace、Git root／remote／branch 與 Owner 指定一致；Before SHA 為 `d5712f807786d76d01911d0782e91e26b774a1d7`，branch `patty/first-task`，工作樹乾淨。GitHub 唯讀 metadata 確認 PUBLIC。本次明確授權僅治理文件修改及本地 Commit，不含 Push、Merge 或部署。
 

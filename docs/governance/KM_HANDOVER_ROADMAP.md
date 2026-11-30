@@ -5,8 +5,8 @@
 | 階段 | 固定名稱 | 狀態 | 驗收與進入下一階段條件 |
 |---|---|---|---|
 | Phase 0 | 獨立開發環境建立 | 已完成（Owner 指定；本次核對 Workspace／Git） | 僅獨立 Workspace，不能推導 Runtime 隔離；先前 Smoke 的 TLS 限制仍保留 |
-| Phase 1 | 建立 KM 開發管理規範 | 本次任務，結果見驗收紀錄 | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
-| Phase 2 | 正式系統完整盤點 | 未開始 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
+| Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
+| Phase 2 | 正式系統完整盤點 | PARTIAL，已完成可安全範圍；關鍵補證受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
 | Phase 3 | 版控與可重建部署 | 未開始 | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
 | Phase 4 | 備份與還原 | 未開始 | 核定 RPO／RTO、跨庫一致性備份、隔離實際還原及完整性驗證 |
 | Phase 5 | 建立真正的 KM DEV | 未開始 | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據 |
@@ -20,3 +20,7 @@ Phase 2 Ready 只表示治理文件已可支援下一次受控盤點，不表示
 根目錄 PROJECT_MEMORY.md 保存去敏進度與本次結論；最新適用聲明優先於附帶的歷史時間線。每次新任務重驗便宜且會變動的 Git／環境事實。架構與政策決策保存在決策登錄；執行結果保存在任務驗收紀錄，原始敏感 evidence 只留 repo 外受控位置。
 
 後續任務驗收紀錄至少涵蓋：任務／Phase、授權範圍、Before／After SHA、變更檔案、根因與決策、驗證與限制、環境副作用、敏感掃描、未解決事項、下一階段狀態。不可將 historical PASS 沿用為現在 Runtime PASS。
+
+## 2026-11-30 Phase 2 檢查點
+
+[Phase 2 驗收](../inventory/phase2/KM_PHASE2_ACCEPTANCE.md) 為 PARTIAL；[盤點索引](../inventory/phase2/KM_PHASE2_INVENTORY.md) 與私有證據保留三方比對。Neo4j 明細、root／異地備份、外部網路與個人權限仍缺關鍵證據，Phase 3 Not Ready；未進入 Phase 3。KM DEV Not Ready，真正 DEV 固定在 Phase 5。P0 候選需 Owner 緊急核定，未進行修復。
