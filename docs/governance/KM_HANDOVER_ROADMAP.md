@@ -55,3 +55,5 @@ Phase 5 Not Ready 指實際建立 DEV Runtime：原 Phase 3 的 7 個缺 Dockerf
 ## 2026-11-30 APP-01 至 APP-07 接續執行（目前有效）
 
 依 Owner 核准決議由 Gemini／Antigravity 實機載入共同治理規範並接續執行：[Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**DR UNVERIFIED**；已完成 APP-01 Test Qdrant 8 呼叫端依賴與最小影響方案、APP-02 情境 B 與 79–80 GiB 無重複計算容量 Safety Gate 修正、APP-03 正式 DA40 Qdrant `/cluster` `disabled` 驗證與 Owner 離線金鑰／簽章單次操作包、APP-04 兩個 Neo4j 實例授權唯讀盤點補齊與同版 `2026.03.1` 離線 Runbook、APP-05 `km-restore-iso` 四大真實資料庫引擎合成隔離還原全 PASS（演練後零殘留清理）、APP-06 [私有版控與來源審查](../inventory/phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md) 與 APP-07 非繞過 Gate 安全準備（59 recovery ＋ 14 dev_prep 測試全 PASS）。因 APP-03／05／06 必要前置尚待 Owner 親自操作與裁定，嚴守 Gate 未提前建立 `km-dev-isolated`，**Phase 5 本地準備 PASS／Runtime BLOCKED／KM DEV Not Ready**；39 個正式容器前後指紋完全一致，不進 Phase 6。
+
+2026-11-30 後續（Owner 授權簡化決議）：`tools/km_recovery` 新增 `controlled_policy` 受控備份授權與 `0600` JSONL 稽核日誌作為離線 Ed25519 手動簽章之替代控制（免個人電腦工具，保留全數安全 Gate 與既有 `ed25519_signed` 模式），測試升至 **64 recovery＋14 dev_prep 全 PASS**。人工前置收斂為解密金鑰獨立保管位置、KM 專用 NAS 位置與 Neo4j 維護窗口三項；正式環境未修改。

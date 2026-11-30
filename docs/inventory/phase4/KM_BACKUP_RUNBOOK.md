@@ -175,3 +175,16 @@ passfile=<受控0600_pgpass路徑>
 5. **服務恢復、Rollback 與恢復後 Smoke**：
    - 立即啟動原正式 Neo4j 容器（`neo4j-admin database dump` 僅取得並釋放 `database_lock` 而不修改圖資料，**重啟即原狀 Rollback**）。
    - 驗證容器狀態 `healthy`、主入口 `/health` 回 200、以 `Access-Mode: READ` 確認 `SHOW DATABASES` `online` 與節點／關係數不變、6 個依賴容器無新增錯誤日誌。
+
+## 受控政策授權模式（`controlled_policy`，預設長期自動運行方案）
+
+依 2026-11-30 Owner 決議簡化維運流程，工具預設優先支援 **`controlled_policy`** 替代控制機制（原有 `ed25519_signed` 模式完整保留為進階選配），**無需 Owner 於個人電腦安裝任何工具，亦不要求每次備份手動離線簽章**：
+
+- **去敏範本**：[config/recovery/policy.example.json](../../../config/recovery/policy.example.json)（未配置狀態必回 `BLOCKED`）。
+- **五重替代控制 Gate（不降低任何安全邊界）**：
+  1. **檔案權限與完整性鎖定**：`policy_file` 須為 Git 外受控 `0600` 檔（owner-only、無 symlink），SHA256 須與 `config.approval_trust.policy_sha256` 一致；`config_sha256` 以無循環之 `config_scope_sha256` 鎖定所有資源、路徑、容量、加密與隔離目標。
+  2. **環境識別與最小權限白名單**：強制比對 `environment`、`environment_id`、`allowed_operations`、`allowed_resource_ids` 與 `allowed_actions`（Qdrant 仍必驗 `source_snapshot` 與 `single_node_verified`；Neo4j 仍必驗 `offline_source`；還原仍必驗 10 項隔離 Gate 與單次 `manifest_sha256`）。
+  3. **主機與執行帳號綁定**：強制比對 `allowed_hostname` 與 `allowed_uid`，防止設定誤搬移至他機或遭非授權帳號執行。
+  4. **長期定期審閱效期**：`review_expires_at_epoch` 最長 365 天，支援每日自動排程而不致永久失控，到期自動拒絕並要求複審。
+  5. **強制結構化稽核紀錄**：每次核准或拒絕均以 `0600` append-only 寫入 `audit_log_file`（JSONL，記錄 UTC 時間、操作、環境、主機、UID、核准者、政策與設定 SHA、資源清單與結果，不含任何密鑰或密碼）。
+- **加密與解密金鑰簡化保管**：執行機僅保留公開 `age1...` recipient（`encryption.identity_file: null`）；解密私鑰於建立後移交至獨立於備份資料與正式主機之企業受控保管位置（例如企業密碼庫或獨立安全儲存），隨即從正式主機刪除，不寫入 Git；還原演練時才短暫掛載至 `/dev/shm` 並於結束後立即刪除。

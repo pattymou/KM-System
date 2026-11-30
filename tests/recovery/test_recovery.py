@@ -587,5 +587,131 @@ class AdapterTests(Fixture):
             preflight(cfg, probe=lambda _: {**GOOD, "free_bytes": expected - 1})
 
 
+class ControlledPolicyAuthorizationTests(Fixture):
+    def _setup_policy(self, *, actions=None, ops=None, host=None, uid=None, env_id=None, expires_offset=86400 * 90, allowed_ids=None):
+        import socket
+        from tools.km_recovery.core import config_scope_sha256
+
+        cfg = copy.deepcopy(self.c)
+        pol_path = self.root / "controlled-policy.json"
+        audit_path = self.root / "recovery-audit.jsonl"
+        cfg["approval_trust"] = {
+            "mode": "controlled_policy",
+            "policy_file": str(pol_path),
+            "audit_log_file": str(audit_path),
+        }
+        scope_sha = config_scope_sha256(cfg)
+        policy = {
+            "schema_version": 1,
+            "mode": "controlled_policy",
+            "approved_by": "km-owner",
+            "approved_at_utc": "2026-11-30T00:00:00Z",
+            "environment": cfg["environment"],
+            "environment_id": env_id or cfg["environment_id"],
+            "allowed_hostname": host or socket.gethostname(),
+            "allowed_uid": os.getuid() if uid is None else uid,
+            "allowed_operations": ops or ["backup", "restore"],
+            "allowed_resource_ids": allowed_ids if allowed_ids is not None else [r["id"] for r in cfg["resources"]],
+            "allowed_actions": actions if actions is not None else ["backup_core", "restore_isolated"],
+            "config_sha256": scope_sha,
+            "review_expires_at_epoch": int(time.time()) + expires_offset,
+        }
+        pol_path.write_text(json.dumps(policy, ensure_ascii=False), encoding="utf-8")
+        pol_path.chmod(0o600)
+        cfg["approval_trust"]["policy_sha256"] = digest_file(pol_path)
+        return cfg, pol_path, audit_path
+
+    def test_controlled_policy_backup_and_restore_roundtrip_with_audit_log(self):
+        cfg, pol_path, audit_path = self._setup_policy()
+        target = self.root / "recovered-policy"
+        target.mkdir(mode=0o700)
+        cfg["restore_target"]["resources"]["sample"] = {"version": "fixture-v1", "directory": str(target)}
+        # 更新 config 後重綁 scope_sha 與 policy_sha
+        from tools.km_recovery.core import config_scope_sha256
+        pol = json.loads(pol_path.read_text())
+        pol["config_sha256"] = config_scope_sha256(cfg)
+        pol_path.write_text(json.dumps(pol, ensure_ascii=False), encoding="utf-8")
+        cfg["approval_trust"]["policy_sha256"] = digest_file(pol_path)
+
+        engine = Engine(Backend(), FakeCipher(), lambda _: GOOD)
+        res = engine.backup(cfg, execute=True, approval=pol_path)
+        backup_dir = Path(res["path"])
+        manifest_sha = digest_file(backup_dir / "manifest.json")
+
+        # 還原需獨立指定 manifest_sha256
+        restore_ap = self.root / "restore-run.json"
+        restore_ap.write_text(json.dumps({"policy_sha256": cfg["approval_trust"]["policy_sha256"], "manifest_sha256": manifest_sha}), encoding="utf-8")
+        restore_ap.chmod(0o600)
+        engine.restore(cfg, backup_dir, execute=True, approval=restore_ap)
+        self.assertEqual((target / "sample.txt").read_text(), "synthetic source")
+
+        lines = [json.loads(l) for l in audit_path.read_text().splitlines() if l.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual([x["outcome"] for x in lines], ["APPROVED", "APPROVED"])
+        self.assertEqual([x["operation"] for x in lines], ["backup", "restore"])
+
+    def test_controlled_policy_rejects_tampered_policy_and_logs_denial(self):
+        cfg, pol_path, audit_path = self._setup_policy()
+        pol_path.write_text(pol_path.read_text() + " ", encoding="utf-8")
+        with self.assertRaisesRegex(GateError, "APPROVAL_POLICY_MISMATCH"):
+            authorize(cfg, "backup", pol_path)
+        entries = [json.loads(l) for l in audit_path.read_text().splitlines() if l.strip()]
+        self.assertEqual(entries[-1]["outcome"], "DENIED")
+        self.assertEqual(entries[-1]["error_code"], "APPROVAL_POLICY_MISMATCH")
+
+    def test_controlled_policy_rejects_host_uid_and_env_mismatch(self):
+        cfg_h, pol_h, _ = self._setup_policy(host="other-host.invalid")
+        with self.assertRaisesRegex(GateError, "APPROVAL_HOST_MISMATCH"):
+            authorize(cfg_h, "backup", pol_h)
+
+        cfg_u, pol_u, _ = self._setup_policy(uid=os.getuid() + 99999)
+        with self.assertRaisesRegex(GateError, "APPROVAL_UID_MISMATCH"):
+            authorize(cfg_u, "backup", pol_u)
+
+        cfg_e, pol_e, _ = self._setup_policy(env_id="wrong-env")
+        with self.assertRaisesRegex(GateError, "APPROVAL_ENVIRONMENT_MISMATCH"):
+            authorize(cfg_e, "backup", pol_e)
+
+    def test_controlled_policy_rejects_unlisted_resource_and_expired_review(self):
+        cfg_s, pol_s, _ = self._setup_policy(allowed_ids=["other_only"])
+        with self.assertRaisesRegex(GateError, "APPROVAL_SCOPE_MISMATCH"):
+            authorize(cfg_s, "backup", pol_s)
+
+        cfg_x, pol_x, _ = self._setup_policy(expires_offset=-10)
+        with self.assertRaisesRegex(GateError, "APPROVAL_EXPIRED"):
+            authorize(cfg_x, "backup", pol_x)
+
+        cfg_too_long, pol_tl, _ = self._setup_policy(expires_offset=400 * 86400)
+        with self.assertRaisesRegex(GateError, "APPROVAL_EXPIRED"):
+            authorize(cfg_too_long, "backup", pol_tl)
+
+    def test_controlled_policy_keeps_qdrant_snapshot_and_restore_manifest_gates(self):
+        cfg, pol_path, _ = self._setup_policy(actions=["backup_core"])
+        cfg["resources"][0] = {
+            "id": "sample",
+            "kind": "qdrant",
+            "version": "1.16.2",
+            "collection": "col1",
+            "deployment_mode": "single_node_verified",
+            "source_snapshot_capacity_verified": True,
+            "source_capacity_evidence_sha256": "a" * 64,
+            "estimated_bytes": 1024,
+            "timeout_s": 10,
+            "source": {"url": "https://restore.invalid"},
+        }
+        from tools.km_recovery.core import config_scope_sha256
+        pol = json.loads(pol_path.read_text())
+        pol["config_sha256"] = config_scope_sha256(cfg)
+        pol_path.write_text(json.dumps(pol, ensure_ascii=False), encoding="utf-8")
+        cfg["approval_trust"]["policy_sha256"] = digest_file(pol_path)
+        with self.assertRaisesRegex(GateError, "SNAPSHOT_APPROVAL_REQUIRED"):
+            authorize(cfg, "backup", pol_path)
+
+        # restore without manifest_sha256 still rejected
+        cfg_r, pol_r, _ = self._setup_policy()
+        with self.assertRaisesRegex(GateError, "BACKUP_APPROVAL_MISMATCH"):
+            authorize(cfg_r, "restore", pol_r, manifest_sha="b" * 64)
+
+
 if __name__ == "__main__":
     unittest.main()

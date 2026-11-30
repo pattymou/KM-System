@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import time
 import uuid
@@ -182,9 +183,97 @@ def restore_gate(c):
     return t
 
 
+def _append_audit(audit_log_path, record):
+    require(isinstance(audit_log_path, (str, Path)) and bool(str(audit_log_path)), "AUDIT_LOG_REQUIRED")
+    p = Path(audit_log_path)
+    require(p.is_absolute(), "AUDIT_LOG_REQUIRED")
+    require(not any(x.is_symlink() for x in [p, *p.parents]), "SYMLINK_REJECTED")
+    private_path(p.parent, directory=True)
+    if p.exists():
+        private_path(p, directory=False)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "ab") as f:
+        f.write(canonical(redact(record)) + b"\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _check_operation_actions(c, operation, actions, manifest_sha, approved_manifest_sha):
+    if operation == "restore":
+        require(manifest_sha and approved_manifest_sha == manifest_sha, "BACKUP_APPROVAL_MISMATCH")
+        require("restore_isolated" in actions, "RESTORE_APPROVAL_REQUIRED")
+    if operation == "backup":
+        for r in c["resources"]:
+            if r["kind"] == "qdrant":
+                require("source_snapshot" in actions, "SNAPSHOT_APPROVAL_REQUIRED")
+                require(r.get("source_snapshot_capacity_verified") is True, "SOURCE_CAPACITY_UNKNOWN")
+                require(re.fullmatch(r"[0-9a-f]{64}", r.get("source_capacity_evidence_sha256", "")), "SOURCE_CAPACITY_EVIDENCE_REQUIRED")
+                require(r.get("deployment_mode") == "single_node_verified", "QDRANT_TOPOLOGY_UNVERIFIED")
+            if r["kind"] == "neo4j_offline":
+                require("offline_source" in actions and r.get("source_offline") is True, "NEO4J_LIVE_SOURCE_REJECTED")
+
+
+def config_scope_sha256(c):
+    """計算受控政策綁定用之 canonical config SHA256（排除 policy_sha256 避免循環依賴）。"""
+    stripped = json.loads(json.dumps(c))
+    if isinstance(stripped.get("approval_trust"), dict):
+        stripped["approval_trust"].pop("policy_sha256", None)
+    return hashlib.sha256(canonical(stripped)).hexdigest()
+
+
 def authorize(c, operation, approval_path, manifest_sha=None):
     require(approval_path is not None, "OWNER_APPROVAL_REQUIRED")
     trust = c.get("approval_trust", {})
+    mode = trust.get("mode", "ed25519_signed")
+    cfg_sha = hashlib.sha256(canonical(c)).hexdigest()
+
+    if mode == "controlled_policy":
+        scope_sha = config_scope_sha256(c)
+        audit_path = trust.get("audit_log_file")
+        base_audit = {
+            "timestamp_utc": utc(),
+            "mode": "controlled_policy",
+            "operation": operation,
+            "environment": c.get("environment"),
+            "environment_id": c.get("environment_id"),
+            "hostname": socket.gethostname(),
+            "uid": os.getuid(),
+            "config_sha256": scope_sha,
+            "resource_ids": [r["id"] for r in c.get("resources", [])],
+        }
+        try:
+            pol_path = private_path(trust.get("policy_file"))
+            pol_sha = digest_file(pol_path)
+            require(pol_sha == trust.get("policy_sha256"), "APPROVAL_POLICY_MISMATCH")
+            policy = json.loads(pol_path.read_text())
+            ap_path = private_path(approval_path)
+            ap = json.loads(ap_path.read_text())
+            if ap_path != pol_path:
+                require(ap.get("policy_sha256") == pol_sha, "APPROVAL_POLICY_MISMATCH")
+            require(policy.get("mode") == "controlled_policy" and policy.get("approved_by"), "APPROVAL_OPERATION")
+            require(policy.get("environment") == c["environment"] and policy.get("environment_id") == c["environment_id"], "APPROVAL_ENVIRONMENT_MISMATCH")
+            require(policy.get("allowed_hostname") == socket.gethostname(), "APPROVAL_HOST_MISMATCH")
+            require(policy.get("allowed_uid") == os.getuid(), "APPROVAL_UID_MISMATCH")
+            require(operation in policy.get("allowed_operations", []), "APPROVAL_OPERATION")
+            allowed_ids = set(policy.get("allowed_resource_ids", []))
+            require(allowed_ids and {r["id"] for r in c["resources"]}.issubset(allowed_ids), "APPROVAL_SCOPE_MISMATCH")
+            require(policy.get("config_sha256") == scope_sha, "APPROVAL_SCOPE_MISMATCH")
+            review_exp = policy.get("review_expires_at_epoch")
+            require(isinstance(review_exp, (int, float)) and time.time() < review_exp <= time.time() + 365 * 86400, "APPROVAL_EXPIRED")
+            actions = policy.get("allowed_actions", [])
+            approved_manifest = ap.get("manifest_sha256") if ap_path != pol_path else policy.get("manifest_sha256")
+            _check_operation_actions(c, operation, actions, manifest_sha, approved_manifest)
+            _append_audit(audit_path, {**base_audit, "approved_by": policy["approved_by"], "policy_sha256": pol_sha, "outcome": "APPROVED"})
+            return policy
+        except GateError as exc:
+            if audit_path:
+                try:
+                    _append_audit(audit_path, {**base_audit, "outcome": "DENIED", "error_code": exc.code})
+                except GateError:
+                    pass
+            raise
+
+    require(mode == "ed25519_signed", "APPROVAL_MODE_INVALID")
     pub = private_path(trust.get("public_key_file"))
     require(digest_file(pub) == trust.get("public_key_sha256"), "APPROVAL_KEY_MISMATCH")
     a = json.loads(private_path(approval_path).read_text())
@@ -197,22 +286,11 @@ def authorize(c, operation, approval_path, manifest_sha=None):
         key.verify(base64.b64decode(a["signature"], validate=True), canonical(claims))
     except Exception:
         raise GateError("APPROVAL_SIGNATURE_INVALID") from None
-    require(claims.get("config_sha256") == hashlib.sha256(canonical(c)).hexdigest(), "APPROVAL_SCOPE_MISMATCH")
+    require(claims.get("config_sha256") == cfg_sha, "APPROVAL_SCOPE_MISMATCH")
     require(claims.get("operation") == operation and claims.get("approved_by"), "APPROVAL_OPERATION")
     expiry = claims.get("expires_at_epoch")
     require(isinstance(expiry, (int, float)) and time.time() < expiry <= time.time() + 86400, "APPROVAL_EXPIRED")
-    if operation == "restore":
-        require(manifest_sha and claims.get("manifest_sha256") == manifest_sha, "BACKUP_APPROVAL_MISMATCH")
-        require("restore_isolated" in claims.get("actions", []), "RESTORE_APPROVAL_REQUIRED")
-    if operation == "backup":
-        for r in c["resources"]:
-            if r["kind"] == "qdrant":
-                require("source_snapshot" in claims.get("actions", []), "SNAPSHOT_APPROVAL_REQUIRED")
-                require(r.get("source_snapshot_capacity_verified") is True, "SOURCE_CAPACITY_UNKNOWN")
-                require(re.fullmatch(r"[0-9a-f]{64}", r.get("source_capacity_evidence_sha256", "")), "SOURCE_CAPACITY_EVIDENCE_REQUIRED")
-                require(r.get("deployment_mode") == "single_node_verified", "QDRANT_TOPOLOGY_UNVERIFIED")
-            if r["kind"] == "neo4j_offline":
-                require("offline_source" in claims.get("actions", []) and r.get("source_offline") is True, "NEO4J_LIVE_SOURCE_REJECTED")
+    _check_operation_actions(c, operation, claims.get("actions", []), manifest_sha, claims.get("manifest_sha256"))
     return claims
 
 

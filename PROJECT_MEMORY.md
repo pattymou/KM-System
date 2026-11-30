@@ -1,6 +1,10 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace 與 Phase 5 本地前置準備（Runtime 尚未建立）。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：Owner 核准決議（APP-01 至 APP-07）接續執行（目前適用）
+## 2026-11-30：備份授權簡化（`controlled_policy` 替代控制）（目前適用）
+
+Before SHA `3a852ba07e13b42d525e60403ee523395b7058bd`；Commit SHA 由包含本段的本地提交識別。依 Owner 決議移除個人電腦工具安裝與每次手動離線 Ed25519 簽章摩擦，在 `tools/km_recovery/core.py` 新增 **`controlled_policy` 受控政策授權模式**（完整保留既有 `ed25519_signed` 模式與全部容量／負載／來源識別／Qdrant `source_snapshot`／Neo4j 離線／10 項還原隔離 Gate）：以 `0600` policy SHA 鎖定、無循環 `config_scope_sha256`、`allowed_hostname`／`allowed_uid`／環境識別綁定、`allowed_resource_ids` 白名單、最長 365 天審閱效期與 `O_APPEND 0600` JSONL 稽核日誌取代每次手動簽章；新增去敏範本 `config/recovery/policy.example.json`。驗證：`tests/recovery` **64 PASS**、`tests/dev_prep` **14 PASS**（合計 78 PASS）、39 正式容器指紋 100% 一致、0 敏感命中。Phase 4 維持 PARTIAL、DR UNVERIFIED、KM DEV Not Ready；人工前置收斂為解密金鑰獨立保管位置、KM 專用 NAS 位置與 Neo4j 維護窗口三項，無 Push／Merge／正式異動。
+
+## 2026-11-30：Owner 核准決議（APP-01 至 APP-07）接續執行（歷史檢查點）
 
 最終判定：**Phase 4 PARTIAL；Phase 5 本地準備 PASS／Runtime 實作 BLOCKED；Disaster Recovery UNVERIFIED；KM DEV Not Ready；P0-01 維持 P0 候選。** Before SHA `85c332654ac8044d29c130e0564e48d7df3f2cf2`，Commit SHA 由包含本段的本地提交識別並於最終回報提供；Gemini／Antigravity 已實機讀取並載入 `GEMINI.md`、`AGENTS.md` 與共同權威規範；39 個正式容器前後指紋 100% 一致，無 Push／Merge／正式部署／正式服務異動。
 

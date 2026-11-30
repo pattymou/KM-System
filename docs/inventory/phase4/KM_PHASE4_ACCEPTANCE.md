@@ -141,3 +141,12 @@ Before SHA：`85c332654ac8044d29c130e0564e48d7df3f2cf2`；證據 ID：`APP01-07-
 
 - [隔離還原 Compose](../../../deploy/restore-isolated/docker-compose.restore.yml)／[隔離還原 Env 範本](../../../deploy/restore-isolated/restore.env.example)
 - [私有版控與來源審查報告](../phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md)／[14 項 DEV 前置測試](../../../tests/dev_prep/test_dev_prep.py)／[59 項 Recovery 測試](../../../tests/recovery/test_recovery.py)
+
+---
+
+## 2026-11-30 備份授權簡化決議與替代控制驗收
+
+Before SHA：`3a852ba07e13b42d525e60403ee523395b7058bd`。依 Owner 決議移除個人電腦工具安裝與每次手動離線 Ed25519 簽章摩擦，改於 [tools/km_recovery/core.py](../../../tools/km_recovery/core.py) 新增 **`controlled_policy` 受控備份授權模式**（完整保留既有 `ed25519_signed` 模式與所有容量、負載、來源識別、Qdrant `source_snapshot`、Neo4j 離線及 10 項還原隔離 Gate）：
+
+- **替代控制驗收**：新增 5 組正負單元測試（`tests/recovery` 升至 **64 PASS**，`tests/dev_prep` **14 PASS**，合計 **78 PASS**），實證覆蓋受控政策檔 SHA 鎖定、主機名／UID／環境識別綁定、資源白名單、365 天審閱效期、`O_APPEND 0600` JSONL 稽核紀錄（核准與拒絕皆留痕）、Qdrant `source_snapshot` 與還原 `manifest_sha256` 鎖定；新增去敏範本 [policy.example.json](../../../config/recovery/policy.example.json)。
+- **簡化後僅餘 3 項人工提供事項**：(1) 獨立於正式主機與備份資料的 `age` 解密私鑰保管位置；(2) KM 專屬獨立 NAS 共享位置與最小權限帳號（初期 300 GiB）；(3) 正式 Neo4j 30 分鐘低峰停機維護窗口（及是否一併核准 APP-01 `kb-qdrant` 方案 1 重建與 APP-06 Private Repo 歸屬）。正式環境 39 容器指紋無任何異動。

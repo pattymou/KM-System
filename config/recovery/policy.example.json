@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "mode": "controlled_policy",
+  "approved_by": "OWNER_TO_SUPPLY",
+  "approved_at_utc": "OWNER_TO_SUPPLY",
+  "environment": "production",
+  "environment_id": "OWNER_TO_CONFIGURE",
+  "allowed_hostname": "OWNER_TO_CONFIGURE",
+  "allowed_uid": -1,
+  "allowed_operations": ["backup"],
+  "allowed_resource_ids": [],
+  "allowed_actions": [],
+  "config_sha256": "OWNER_TO_SUPPLY",
+  "review_expires_at_epoch": 0
+}
