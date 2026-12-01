@@ -1,6 +1,20 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-01：Owner 簡化決議與獨立 DEV 實作（目前適用）
+## 2026-12-01：固定私有 HTTPS 入口（目前適用）
+
+Before SHA a3689532fdd156a0fef755022d521664c1898d38，patty/first-task，起始乾淨；本次 Commit 以包含本段提交識別。Owner 暫不啟用 Tailscale Serve、不建立 Windows 遠端權限，要求沿用既有 Tailnet／TLS，不公開 Internet、不改 Firewall／正式服務。**獨立私有 HTTPS 伺服器已啟動；ATP／Owner 自行跨機驗收，未測項目不標 PASS。** 原合成資料 DEV 基準維持，無 Push／Merge。
+
+已建立 deploy/dev-isolated/ingress，獨立 nginx Project／容器；HTTPS 28443 僅綁既有 Tailscale IP，HTTP 28081 僅同機。沿用既有有效 KM 憑證／唯讀目錄，不讀出私鑰；既有憑證輪替由容器內 watcher 只 reload 自身 nginx，不動正式 nginx。代理至 Web 的 TLS／hostname／公開憑證驗證開啟，不用 insecure bypass。沿用 namespace guard 僅允許 dev_web，主程序移除 NET_ADMIN，正式五目標與 Stub TCP 阻擋；無新 DB／Stub Port。資源 0.15 CPU／96 MiB。固定 callback 只修改受控 DEV Web 公開 origin 並重載該容器，沒有重新 Build Web 或建立資料服務。
+
+既有憑證網域的公共 DNS 指公開 IP，而私有入口只聽 Tailnet IP。不能直接用 IP URL 再忽略 hostname 警告。採 Edge／Chrome 專用使用者設定與桌面捷徑，只在該設定使用 host-resolver-rules 將憑證名稱映射既有 Tailscale IP；不改系統 hosts／DNS／TLS 信任、不裝工具／匯入 CA、不需管理者或每次 SSH Tunnel。通用 PowerShell 輔助檔參數化且先測既有 Tailnet 路徑，無路徑就停止，不創建路由或 ACL。Owner 可在內建 PowerShell 互動建立捷徑，不要求更改 ExecutionPolicy。腳本未在 ATP 實跑，不標 Windows PASS。
+
+驗證：26 項 DEV／入口單元測試 PASS、nginx -t、curl 嚴格憑證鏈與 hostname；Chromium 使用相同名稱映射、ignoreHTTPSErrors=false，連到 Tailscale 私有 IP，固定網域登入／一次性 callback／DEV 身分／登出後 401、page error 0、非預期 failed request 0（導頁取消另列）。曾定位 Chromium 將已登出頁從快取顯示 200，但 Cookie 已清且 API 401，已在代理加 no-store／移除 ETag 與 Last-Modified，再以真實瀏覽器重驗；沒有降低認證標準。此為 DGX 端實際私有介面測試，不代表 ATP 或 Owner 電腦已實測。
+
+Tailscale Serve 工具起初回覆未啟用且需管理者登入；Owner 明確拒絕後已取消等待行程，Serve 設定仍空，無 Funnel。ATP 名稱不可由 DGX 解析、現有 SSH Config 無可用別名、Owner 瀏覽器 connector 無連線；不再要求新增權限，Owner 自行開網址驗收。若 ATP 無既有 Tailnet 路徑，需 Owner 確認／登入既有 Tailscale，不能在不擴權下憑空建立路徑；不假定 ATP 必定可達。實際網址、節點位址、憑證與 DEV 認證路徑只在私有證據／受控回報，不入公開 Git。帳號沿用 km-dev-owner，密碼在原 0600 私有檔，不顯示或送往其他系統。
+
+入口 image revision／nginx config／guard／watcher 實際 SHA 與本地提交核對；Web 程式 image revision 保持原 Runtime 基準，不偽稱業務來源改版。正式 58 個 KM 容器及原 DEV 資料／Stub 服務指紋維持，只有本次必要 DEV Web origin 重載與新入口變更。後續若 Web IP 改變，受控重建代理重新解析白名單與 upstream；不永久設定 Container IP。最新精確結果見既有 Phase 5 文件及私有索引。
+
+## 2026-12-01：Owner 簡化決議與獨立 DEV 實作（合成資料 Runtime 基準）
 
 Before SHA 2d113027ff8e111aee793b41b06da51bc7995103，patty/first-task，起始工作樹乾淨；Commit SHA 以包含本段的本地提交識別。Owner 核准 Phase 4／5 在隔離下並行：**Phase 4 PARTIAL；Phase 5 僅合成資料 DEV PASS／Ready；正式資料還原 Not Ready；正式部署未核准；DR UNVERIFIED。** 沿用既有證據／Compose／工具，不重做完整盤點，不進 Phase 6／7，無 Push／Merge。
 

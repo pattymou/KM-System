@@ -95,3 +95,17 @@ ssh -N -L 28080:127.0.0.1:28080 -L 28765:127.0.0.1:28765 <授權帳號>@<受控�
 DEV 登入頁 `https://127.0.0.1:28080/control-login.html`，登入後進 `https://127.0.0.1:28080/chat-v2.html`；Stub health 為 `http://127.0.0.1:28765/health`。Web 使用 DEV 專用 self-signed 憑證，瀏覽器可能顯示憑證提示；沒有降低 Secure Cookie 或正式 TLS 要求。DEV 登入資料僅存 Git 外 0600 檔，實際位置在受控交付回報，不公開密碼。
 
 網路選型依 [Docker Bridge 官方規範](https://docs.docker.com/engine/network/drivers/bridge/) 並以本機實測裁定；isolated 資料網路不能直接承擔入口發布，因此另加只受理入口的 DEV namespace guard，不修改主機 Firewall 或既有容器。後續容器 IP 變更須透過 Compose 受控重建 Web／Stub 重新解析白名單並重驗，不永久設定 Container IP。
+
+## 2026-12-01 獨立 Tailscale 私有 HTTPS 入口（目前有效）
+
+**伺服器側私有 HTTPS 已啟動；ATP／Owner 端依本次決議自行驗收，尚未標 PASS。** Owner 明確暫不啟用 Tailscale Serve，不新增 Windows 遠端權限；Serve 等待行程已取消，設定仍為空，沒有啟用 Funnel／修改 Tailnet ACL、DNS 或既有 Firewall。
+
+獨立 `deploy/dev-isolated/ingress/` 使用既有有效 KM 憑證，只將 HTTPS 28443 綁既有 Tailscale IPv4；HTTP 28081 僅 loopback 健康檢查。網域／憑證路徑及 IP 皆為私有參數，不提交公開 Git。既有 nginx 不動、資料層／Stub 不加 Port；0.15 CPU／96 MiB 仍在目前 DEV 餘裕內。只為固定登入 callback 更新 DEV Web 的公開 origin 並重載該容器，映像／資料服務未重建。
+
+前端與代理上游皆驗 TLS；上游釘選 DEV 公開憑證及 localhost identity，不使用 insecure bypass。既有 KM 憑證目錄唯讀掛載，代理內只針對自身 nginx 監看憑證輪替並驗設定後 reload，不操作正式 nginx。namespace guard 僅放行 DEV Web，正式五目標與 Stub 連線阻擋，主程序無 NET_ADMIN。保留 Control Auth、DEV 身分、Secure／HttpOnly Cookie，新增 no-store 防止 Chromium 登出後從快取顯示舊頁；API 仍維持未授權 401。
+
+既有憑證網域的公共 DNS 指向公開 IP，不能把 IP 網址當作有效憑證名稱。最小權限使用方式為：以已安裝 Edge／Chrome 的**獨立使用者設定與桌面捷徑**，只將該憑證名稱映射至既有 Tailscale IP；不改系統 hosts／DNS、不匯入 CA、不關閉憑證驗證、不安裝工具、不需管理者或每次 SSH Tunnel。通用輔助檔 [new-browser-shortcut.ps1](../../../deploy/dev-isolated/ingress/new-browser-shortcut.ps1) 會先測既有 Tailscale TCP 路徑，沒有路徑就明確停止，不建立路由／Firewall。Windows 腳本尚未於 ATP 實跑，勿冒稱已驗證；可由 Owner 在內建 PowerShell 互動建立等效捷徑，不要求變更腳本執行政策。
+
+伺服器驗證：嚴格 curl 憑證鏈／hostname、實際連至 Tailscale IP 的 Chromium（ignoreHTTPSErrors=false）、固定網域登入→callback→DEV me→登出後 401、page error 0、非預期 failed request 0（導頁取消另列）；以相同 host-resolver-rules 測試 Owner 捷徑的解析方式，不是 ATP 跨機結果。另有 26 項 DEV／入口測試、nginx -t、Port 綁定／來源 SHA／容器指紋紀錄。原 DEV Web 程式 SHA 沿用合成資料 Runtime 基準；入口 image revision 對應本次提交，兩者不混稱。
+
+實際網址與一次性捷徑參數在受控交付回報。若 ATP 已具既有 Tailnet 路徑，之後直接點桌面捷徑開固定 HTTPS；若沒有，服務端不能在不擴權的條件下替 ATP 建立路徑，需 Owner 確認／登入既有 Tailscale，不能猜測已可達。沒有要求新遠端權限或安裝工具，亦未修改公司公共 DNS／正式服務。登入帳號及密碼沿用既有 DEV，密碼只留原 0600 私有檔。
