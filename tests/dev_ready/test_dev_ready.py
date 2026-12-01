@@ -183,6 +183,25 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertIn('DEV_DEPLOYMENT_LOCKED',r.stdout)
 
 class ComposeScopeTests(unittest.TestCase):
+    def test_stopped_target_does_not_block_journal_recovery(self):
+        from tools.km_dev_ready.docker import DockerBackend
+        b=DockerBackend.__new__(DockerBackend)
+        b.cmd=lambda *args, **kw: self.fail('停止容器不得執行 docker exec')
+        b.assert_process_safety({'Name':'/km-dev-iso-web','State':{'Running':False}},allow_stopped=True)
+
+    def test_stopped_target_is_rejected_without_recovery(self):
+        from tools.km_dev_ready.docker import DockerBackend
+        b=DockerBackend.__new__(DockerBackend)
+        with self.assertRaisesRegex(GateError,'DEV_PROCESS_NOT_RUNNING'):
+            b.assert_process_safety({'Name':'/km-dev-iso-web','State':{'Running':False}})
+
+    def test_recovery_does_not_skip_live_capability_validation(self):
+        from tools.km_dev_ready.docker import DockerBackend
+        b=DockerBackend.__new__(DockerBackend)
+        b.cmd=lambda *args, **kw: '1000'
+        with self.assertRaisesRegex(GateError,'NET_ADMIN_NOT_DROPPED'):
+            b.assert_process_safety({'Name':'/km-dev-iso-web','State':{'Running':True}},allow_stopped=True)
+
     def test_web_render_and_deploy_use_same_explicit_profile(self):
         from tools.km_dev_ready.docker import DockerBackend
         b=DockerBackend.__new__(DockerBackend)

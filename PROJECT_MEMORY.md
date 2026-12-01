@@ -4,7 +4,7 @@
 
 **Phase 6 PASS；KM DEV Ready 僅限既有合成資料隔離 DEV。** Before SHA `096aa36da8f6ee6c3284d35b177d728a83011da5`，Workspace／patty/first-task 起始乾淨。首輪完整部署 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c` 已實際成功，117 項測試（recovery 67、dev_prep 26、dev_ready 24）、真實 Build／安全 Gate／本地 Commit／部署／Health／嚴格 HTTPS 表單登入與登出／Runtime source manifest 與 API SHA 均 PASS。本段收尾文件也透過同一流程提交並部署；最終 SHA 以包含本段的提交與 Git 外 result.json／Runtime 對帳，不在文件內自我嵌入尚未產生的 SHA。
 
-共用入口 `python3 -B -m tools.km_dev_ready run --message "任務說明" --files <全部本次變更>`，詳細使用及設定契約見既有測試發布政策。Codex／Gemini 入口仍指同一權威規範，每次完成開發必須使用此流程，不可僅 Commit 就宣稱 DEV Ready。功能修改須增加相關安全測試套件，核心三套件不可省略。此輪未變更業務功能。工作樹／主機／分支／Remote／Docker Engine／固定 Project 核對、跨工作樹單一鎖、完整私有來源 manifest、Compose profiles／掛載／資源／Port／認證 Gate、測試後來源防漂移與明確暫存檔案均會拒絕不符條件。首次實跑曾於部署前發現 Compose profile 未帶入，已修正共用命令並補兩項回歸測試，沒有放寬 Gate。
+共用入口 `python3 -B -m tools.km_dev_ready run --message "任務說明" --files <全部本次變更>`，詳細使用及設定契約見既有測試發布政策。Codex／Gemini 入口仍指同一權威規範，每次完成開發必須使用此流程，不可僅 Commit 就宣稱 DEV Ready。功能修改須增加相關安全測試套件，核心三套件不可省略。此輪未變更業務功能。工作樹／主機／分支／Remote／Docker Engine／固定 Project 核對、跨工作樹單一鎖、完整私有來源 manifest、Compose profiles／掛載／資源／Port／認證 Gate、測試後來源防漂移與明確暫存檔案均會拒絕不符條件。首次實跑曾於部署前發現 Compose profile 未帶入，已修正共用命令並補兩項回歸測試，沒有放寬 Gate。收尾另補「有未完成 journal 且 Web 已停止」之恢復前置路徑；仍查靜態隔離邊界，恢復後必驗實際 PID 1 capability。新增 3 項回歸測試，最終套件合計 120 項（67＋26＋27），再次跑完整流程及真實故障回復。
 
 **實際 Rollback PASS**：建置專用故障映像並僅替換 DEV Web，驗得容器 `exited`／exit 78；健康失敗自動回復先前可用 Web／入口映像與凍結設定，重驗 Health、登入／登出、API Commit、來源、資料／帳密及隔離後 PASS。不是 Mock 取代演練。journal 在異動前持久化，失敗後不能標 Ready；遇 SIGKILL／主機中斷須下次 recover／run 根據 journal 先恢復，不宣稱能在斷電當下復原。回復範圍是映像與部署設定，**不自動回復或降版資料庫**；本次 migration_mode=none，Schema 任務必須另核准相容策略。
 

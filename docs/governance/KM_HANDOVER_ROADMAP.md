@@ -10,7 +10,7 @@
 | Phase 3 | 版控與可重建部署 | 本地準備 PASS（缺件已同步縮斂）；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
 | Phase 4 | 備份與還原 | PARTIAL：工具已補信任分離 Gate；正式備份待金鑰／受保護執行身分／KM NAS | 與僅合成資料 Phase 5 可並行；Neo4j 停機另核准，不阻擋 DEV |
 | Phase 5 | 建立真正的 KM DEV | 合成資料 DEV PASS／Ready；正式資料還原／正式部署未核准 | 正式資料還原與正式部署仍未核准；不得視為相同 Gate |
-| Phase 6 | 自動化測試及部署 | PASS（僅合成資料隔離 DEV） | 117 測試、實際 Build／本地 Commit／部署／嚴格 HTTPS 登入 Smoke／Runtime SHA；故障 exit 78 與自動回復重驗 PASS；非正式部署或完整業務 E2E |
+| Phase 6 | 自動化測試及部署 | PASS（僅合成資料隔離 DEV） | 120 測試、實際 Build／本地 Commit／部署／嚴格 HTTPS 登入 Smoke／Runtime SHA；故障 exit 78 與自動回復重驗 PASS；非正式部署或完整業務 E2E |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
 
 Phase 2 Ready 只表示治理文件已可支援下一次受控盤點，不表示已執行 Phase 2，也不等於 DEV Ready 或部署授權。任何階段未通過，顯性記錄阻塞，不變更驗收定義。
@@ -68,6 +68,6 @@ NAS 限既有公司設備之獨立 KM_Backup 與 KM 專用認證；不得借其�
 
 ## 2026-12-01 Phase 6 實際驗收（目前有效）
 
-共用 `tools.km_dev_ready` 已完成真實流程與故障映像回復驗收；117 項測試全 PASS。限定 Web／獨立入口，跨工作樹鎖、錯誤環境拒絕、來源衝突／Build／安全 Gate、journal／自動回復與真實瀏覽器 Smoke；Commit、image identity、Runtime manifest 與 API SHA 對帳，65 個受保護容器、帳密及資料狀態不變。每次開發完成必跑，所有 Agent 依同一權威規範。結果與限制見 PROJECT_MEMORY 及 [既有 DEV 文件](../inventory/phase5/KM_DEV_LOCAL_PREP.md) 最新節；最終文件亦由同流程發布。
+共用 `tools.km_dev_ready` 已完成真實流程與故障映像回復驗收；120 項測試全 PASS。限定 Web／獨立入口，跨工作樹鎖、錯誤環境拒絕、來源衝突／Build／安全 Gate、journal／自動回復與真實瀏覽器 Smoke；Commit、image identity、Runtime manifest 與 API SHA 對帳，65 個受保護容器、帳密及資料狀態不變。每次開發完成必跑，所有 Agent 依同一權威規範。結果與限制見 PROJECT_MEMORY 及 [既有 DEV 文件](../inventory/phase5/KM_DEV_LOCAL_PREP.md) 最新節；最終文件亦由同流程發布。
 
 Phase 4 PARTIAL／DR UNVERIFIED 與 NAS／金鑰等待決並行，Phase 5 合成資料 DEV Ready；正式資料還原與正式部署仍未核准。Phase 7 未開始。Rollback 限映像／設定，不自動降版 DB；依賴／私有來源衝突與 Schema 修改必須先審查，不降低安全 Gate。

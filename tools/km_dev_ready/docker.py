@@ -112,7 +112,9 @@ class DockerBackend:
             require(labels.get('com.docker.compose.project') == project and labels.get('com.docker.compose.service') == service, 'RUNTIME_TARGET_MISMATCH')
         self.start_head = self.head()
         self.protected, self.inputs = self.fingerprints(), self.input_hashes()
-        self.assert_runtime_safety()
+        journal = self.state / 'active.json'
+        recovering = journal.exists() and json.loads(private_path(journal).read_text()).get('status') in ('MUTATING', 'ROLLBACK_FAILED')
+        self.assert_runtime_safety(allow_stopped=recovering)
         atomic_json(self.state / 'preflight.json', {'status': 'PASS', 'head': self.head(), 'protected_container_count': len(self.protected), 'inputs_sha256': self.inputs})
 
     def tests(self):
@@ -343,7 +345,17 @@ class DockerBackend:
         self.write_overrides(bad); atomic_json(root / 'release.json', bad)
         return bad
 
-    def assert_runtime_safety(self):
+    def assert_process_safety(self, d, allow_stopped=False):
+        # 只有持久化未完成 journal 才可先查靜態邊界再恢復停止的 DEV。
+        # 正常部署與恢復後驗收仍必須檢查實際 PID 1 capability。
+        if not d['State']['Running']:
+            require(allow_stopped, 'DEV_PROCESS_NOT_RUNNING')
+            return
+        name = d['Name'].lstrip('/')
+        flags = int(self.cmd(['docker', 'exec', name, 'python3', '-c', "from pathlib import Path;print(next(l for l in Path('/proc/1/status').read_text().splitlines() if l.startswith('CapBnd:')).split()[1])"]).strip(), 16)
+        require(not flags & (1 << 12), 'NET_ADMIN_NOT_DROPPED')
+
+    def assert_runtime_safety(self, allow_stopped=False):
         total_cpu, total_mem = 0, 0
         for project in ('km-dev-isolated', 'km-dev-ingress'):
             ids = self.cmd(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).split()
@@ -362,8 +374,7 @@ class DockerBackend:
                     require(h['ReadonlyRootfs'] and 'ALL' in h['CapDrop'], 'ROOTFS_OR_CAPABILITIES')
                     actual = [{k: m.get(k) for k in ('Type', 'Name', 'Source', 'Destination', 'RW')} for m in d['Mounts']]
                     require(sorted(actual, key=lambda x: x['Destination']) == sorted(self.c['mounts'][name], key=lambda x: x['Destination']), 'FORMAL_OR_CHANGED_MOUNT')
-                    flags = int(self.cmd(['docker', 'exec', name, 'python3', '-c', "from pathlib import Path;print(next(l for l in Path('/proc/1/status').read_text().splitlines() if l.startswith('CapBnd:')).split()[1])"]).strip(), 16)
-                    require(not flags & (1 << 12), 'NET_ADMIN_NOT_DROPPED')
+                    self.assert_process_safety(d, allow_stopped=allow_stopped)
         require(total_cpu <= 6 and total_mem <= 10 * 1024**3, 'RESOURCE_BUDGET_EXCEEDED')
 
     def data_state(self):

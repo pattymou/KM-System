@@ -112,7 +112,7 @@ DEV 登入頁 `https://127.0.0.1:28080/control-login.html`，登入後進 `https
 
 ## 2026-12-01 Phase 6 DEV Ready 流程（實際驗收 PASS）
 
-Owner 回報 Windows 專用捷徑已完成；沿用既有固定私有 HTTPS、帳密、SQLite／資料庫、網路與 Volume。共用 `tools.km_dev_ready` 已實際完成 117 項測試（67 recovery＋26 dev_prep＋24 dev_ready）、Build／安全 Gate／本地 Commit／DEV 部署／Health／真實表單登入與登出／Commit–image–Runtime manifest–API SHA 對帳。首輪 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c`；包含本段之最終 Commit 也必須同流程部署後才回報 Ready，精確對帳留受控 result.json。
+Owner 回報 Windows 專用捷徑已完成；沿用既有固定私有 HTTPS、帳密、SQLite／資料庫、網路與 Volume。共用 `tools.km_dev_ready` 已實際完成 120 項測試（67 recovery＋26 dev_prep＋27 dev_ready）、Build／安全 Gate／本地 Commit／DEV 部署／Health／真實表單登入與登出／Commit–image–Runtime manifest–API SHA 對帳。首輪 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c`；包含本段之最終 Commit 也必須同流程部署後才回報 Ready，精確對帳留受控 result.json。
 
 專用故障映像實際啟動並以 exit 78 結束，流程驗得健康失敗後自動回復可用映像／凍結設定，重驗 Health、嚴格 HTTPS／登入／登出、來源 SHA、資料與隔離，Rollback PASS。單一部署鎖／錯誤環境／來源漂移／私有來源衝突／回復失敗等拒絕路徑另有單元測試。journal 供中斷後 recover，不宣稱斷電即時復原；映像回復不涉及 DB 降版或資料還原，migration_mode=none。
 
