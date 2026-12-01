@@ -240,3 +240,21 @@ class ComposeScopeTests(unittest.TestCase):
         command=b.compose(r,'ingress')
         self.assertIn('km-dev-ingress',command)
         self.assertNotIn('dev-synthetic',command)
+
+
+class ReviewedOverrideTests(unittest.TestCase):
+    def test_pinned_helper_only_and_drift_rejected(self):
+        import hashlib
+        from tools.km_dev_ready.core import apply_reviewed_overrides
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'src').mkdir();p=root/'src/oidc_control.py';p.write_bytes(b'old')
+            pin={'src/oidc_control.py':{'original_sha256':hashlib.sha256(b'old').hexdigest(),'candidate_sha256':hashlib.sha256(b'new').hexdigest()}}
+            with self.assertRaisesRegex(GateError,'REVIEWED_RUNTIME_CANDIDATE_DRIFT'):
+                apply_reviewed_overrides(root,pin,lambda _:b'unreviewed')
+            self.assertEqual(p.read_bytes(),b'old')
+            apply_reviewed_overrides(root,pin,lambda _:b'new')
+            self.assertEqual(p.read_bytes(),b'new')
+            with self.assertRaisesRegex(GateError,'REVIEWED_RUNTIME_BASE_DRIFT'):
+                apply_reviewed_overrides(root,pin,lambda _:b'new')
+            with self.assertRaisesRegex(GateError,'RUNTIME_OVERRIDE_SCOPE'):
+                apply_reviewed_overrides(root,{'src/other.py':{}},lambda _:b'new')

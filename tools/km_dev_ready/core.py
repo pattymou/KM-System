@@ -104,6 +104,17 @@ def overlay_source(base, changed, original, candidate, destination):
             p.write_bytes(after); p.chmod(0o600)
 
 
+def apply_reviewed_overrides(root, overrides, candidate):
+    """只套用逐一核對原始／候選 SHA 的 OIDC helper，不修改核准來源包。"""
+    require(not overrides or set(overrides) == {'src/oidc_control.py'}, 'RUNTIME_OVERRIDE_SCOPE')
+    for name, approved in overrides.items():
+        target = Path(root) / name
+        data = candidate(name)
+        require(digest_file(target) == approved['original_sha256'], 'REVIEWED_RUNTIME_BASE_DRIFT')
+        require(data is not None and hashlib.sha256(data).hexdigest() == approved['candidate_sha256'], 'REVIEWED_RUNTIME_CANDIDATE_DRIFT')
+        target.write_bytes(data)
+
+
 class Pipeline:
     def __init__(self, backend, state):
         self.b, self.state = backend, Path(state)

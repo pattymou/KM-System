@@ -18,7 +18,7 @@ from app.core.release_metadata import validate_release_identity
 from tools.km_recovery.adapters import Runner
 from tools.km_recovery.core import GateError, require, private_path, digest_file, metrics
 from tools.km_dev_prep.guard import parse_env_contract, validate_env_contract, validate_dev_compose
-from .core import atomic_json, scan_added, overlay_source, MUTABLE
+from .core import atomic_json, scan_added, overlay_source, apply_reviewed_overrides, MUTABLE
 
 WEB = 'km-dev-iso-web'
 INGRESS = 'km-dev-iso-ingress'
@@ -184,6 +184,7 @@ class DockerBackend:
         require(not any(n.startswith(('requirements', 'pyproject.toml', 'poetry.lock', 'uv.lock')) for n in changed), 'DEPENDENCY_REBASE_REVIEW_REQUIRED')
         runtime_changes = [n for n in changed if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/')) or (n.startswith('config/') and not n.startswith(('config/recovery/', 'config/dev-ready/')))]
         overlay_source(src, runtime_changes, lambda n: self.blob(self.c['approved_git_base'], n), lambda n: self.blob(tree, n), directory)
+        apply_reviewed_overrides(directory, self.c.get('reviewed_runtime_overrides', {}), lambda name: self.blob(tree, name))
         integration_root = directory / 'km_dev_integration'
         integration_root.mkdir(mode=0o700, exist_ok=True)
         if self.c.get('integration_inbound_only'):

@@ -1,5 +1,37 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
+## 2026-12-01：實際 DEV Secret 交付匯入（目前適用，3030 不動）
+
+Owner 將實際密文放在 Workspace 根目錄，已立即移至 Git 外既有 0700 受控交付目錄、檔案 0600；確認未被 Git 追蹤。實測 2250 bytes 與 Owner 指定 SHA256 完全吻合，既有專用 age 金鑰解密及 JSON 解析成功。兩個核定 Client 的 Secret 個別寫入獨立 0600 檔，明文整包未落盤、未進 Git／日誌／對話；沒有交付／索取 CSIT 自持 inbound Secret。Issuer／Token endpoint／Client ID／grant／PKCE S256／client_secret_basic／Audience／全部必要 Scope 已核對。受控匯入收據及 Secret 檔參照保存在原交付目錄，不在公開文件列出值或位置。
+
+使用真實 outbound Client 經核定 CSIT DEV LAN 與嚴格 TLS 取得 Token，既有 ClientCredentialsProvider 的 strict 驗證（簽章、Issuer、Audience、client_id、service marker、Scope、時效）PASS；Token 僅在程序記憶體，未持久化，未連正式 DB／Queue。這不是使用者互動式 OIDC 或 E2E PASS。
+
+交付的互動式 Client Redirect／Post-logout 仍使用已取消的獨立域名與 28443，與目前核定入口及預定 3030 不符；不自行改 DNS、不繞過 URI 驗證、不啟用 OIDC。需 CSIT 修正既有 Client 的 URI allowlist，且 3030 完整釋出／存取邊界確認前不切換 Launcher。預定 Redirect 為既有 KM 域名 :3030/oidc/callback，Post-logout /signed-out；28443 可作暫時測試但也須精確註冊，不能混用。
+
+Worker 已備妥實際 Secret 的受控 host/container 參照，pending 設定保持 disabled，CPU／離線模型、LLM／Vision 關閉；目前 Runtime 無模型快取，官方既有模型預設位置未找到所檢查的 safetensors 檔，仍須釘選相容安全模型 artifact、驗證依賴／最小權限及專用資料層後才可啟動，沒有任意下載／載入 pickle 或啟用正式 GPU／LLM。
+
+延續上一輪四個 staged 候選修改，三個程式／測試檔與已通過 173 項測試及 provisional Build 的 candidate tree 位元組相同，依 Owner 不重跑要求沿用證據。只發布受原始／候選 SHA pin 保護的 OIDC helper 相容修正至既有 28443 DEV，使用共用 Gate／Build／Commit／deploy／verify 元件；仍 OIDC disabled、inbound-only、Worker 未啟動，不操作 3030。最終 Commit／Runtime、Health／Local Login／拒絕／隔離結果由共用私有 result.json 與本次收據核對；回復仍沿用可用上版，不自動 DB 還原。完整 SSO／Worker／真實 E2E 維持 Not Ready，不能以單元或 Token PASS 替代。正式服務／DB／CSIT Production／既有知識資料不變，無 Push／Merge。
+
+## 2026-12-01：Secret 附件接續（等待實際檔案，未解密／匯入）
+
+本次核對主機／Workspace、HEAD 055e0a17c79f521e4763e2b44c71d51f4d2e476e、四個 staged 檔及上一輪候選證據，全部保留。三個程式／測試檔與 3030-preparation.json 的候選 tree 位元組相同；沿用 173 項測試與 BUILD_ONLY_PASS，未重跑。既有 delivery age 金鑰公鑰指紋吻合核准收件人，私鑰 0600、目錄 0700；未輸出私鑰或 Secret。既有 Worker 草案之唯讀 Secret／拒絕自建缺失路徑、唯讀 rootfs、不發布 Port、禁止正式 Queue 靜態檢查通過，不等於 Worker Runtime PASS。
+
+Owner 指定附件 km-dev-iso-secrets.json.age，預期 2250 bytes、SHA256 cab0ff7b180ba965d5af79a3d4f1148ea681afb4daedfe76e9812a32fb3697d3；這是提供的預期值，並非已實測。當次訊息無可讀附件路徑；限定查找附件／下載／受控 state／Workspace／暫存位置未找到該密文，只有先前 synthetic-delivery.age。不能把合成檔當正式交付，不能聲稱完整性已核對或 Secret 已匯入。需 Owner 重新附上密文檔，或提供現有受控絕對路徑，不需明文 Secret。
+
+3030 完整釋出與存取邊界仍未確認，維持不停止／不切換；28443 Web／入口仍 healthy 且 SHA 為基準。沒有 Commit／部署、沒有啟用 OIDC／Worker，沒有正式 DB／CSIT Production 寫入或刪除資料。其餘候選及金鑰留待附件可讀後直接接續，無需重做已完成測試／Build。
+
+## 2026-12-01：3030 接管安全前置（BLOCKED，未切換）
+
+Owner 表示 Anderson 可釋出 3030，但明確要求先確認包含 DA40／TEST 與依賴，仍有正式用途或未確認依賴不得強切。主機／Workspace／Repository／km-dev-isolated 核對相符，Before HEAD 055e0a17c79f521e4763e2b44c71d51f4d2e476e，起始乾淨。唯讀確認既有 kb-nginx 仍發布所有介面 3030，Control enabled_instances=test,da40，仍承接兩區登入／上傳／匯出／搜尋與七條 CSIT Integration 路由。當次沒有 established socket 不能證明無使用者或無自動呼叫端；沒有查個人資料或正式 DB。已集中詢問完整釋出與舊呼叫端處置範圍，確認前保留入口。
+
+既有公開憑證仍有效，公開 SAN 只有原 KM 名稱；km-dev-da40-renew.timer 有排程及最近執行時間，HTTP ACME challenge 路由仍存在。未讀取續期服務的 Secret／私鑰／Token，也未觸發續期；不能據此冒稱已實際演練自動續期。未新申請網域或憑證。
+
+現有受控交付目錄只有 synthetic-delivery.age，並非兩個 DEV Client Secret 交付包；指定附件／下載位置也未發現密文候選。已詢問受控密文與校驗／可信交付證據位置，不接受聊天明文，不假造或借用憑證。
+
+安全前置：發現核准私有 Runtime OIDC helper 尚未支援 KM_OIDC_CLIENT_SECRET_FILE，而 Git 既有 helper 已有 file-first、0600、拒絕換行／遺失時不 fallback、client_secret_basic、TLS／Issuer／PKCE 檢查。既有七項 handoff 測試通過，兩版本 OIDCSettings 欄位一致。新增逐檔原始／候選 SHA pin 的受審 override，僅允許 OIDC helper；不改原核准來源包或其他私有授權模組，任一 SHA 漂移拒絕，另補負向測試。此為候選相容修正，不代表已部署或 SSO PASS。Worker 草案仍需 Secret／安全 Gate，未啟動。本次候選已通過 173 項離線測試（67＋26＋32＋6＋12＋30）與實際 provisional Build／Compose／來源／安全 Gate，證據存既有 DEV Ready state 的 3030-preparation.json；不等同 Runtime 或 SSO 驗收。唯讀彙總亦確認原 Control 仍有啟用帳號，未讀個人資料或寫入正式 DB。原 3030 與 28443 Runtime 維持原 SHA；四個候選檔案留在本地暫存區等待前置條件，未 Commit。
+
+依本次「雙方認證及安全條件就緒後再 Commit／部署」條件，本次安全前置可測試與 Build，但完整釋出、交付包與 3030 存取邊界未釐清前不 Commit／部署／切換，不放寬登入或網路限制；28443 維持既有驗收與回復路徑。待切換核准後 CSIT 目標 Base URL 為原網域 :3030、Redirect /oidc/callback、KM Local Logout /oidc/logout、Post-logout /signed-out；RP-Initiated Logout 非本次前置。以上目前僅待對齊目標，不通知上游提前切換。正式 DB、原容器／Volume／資料、CSIT Production 與正式網路規則均不修改。
+
 ## 2026-12-01：統一 CSIT＋KM DEV（本次交付 PARTIAL）
 
 Before SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，主機／Workspace／Repository／分支與 Web／入口 Runtime 已核對相符，起始乾淨。Owner 本次核准公司 LAN 的隔離 HTTPS、獨立 Integration API／Worker 及指定 CSIT DEV 出站；取代舊 Tailnet 必要性，但不授權正式網路、3030 KM、正式 DB／服務或公共 DNS 變更。真實位址、Client 設定、age 金鑰與證據一律放 Git 外受控位置。
