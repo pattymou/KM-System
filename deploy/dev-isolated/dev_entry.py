@@ -13,12 +13,9 @@ from src import instance_isolation
 instance_isolation.VALID_INSTANCE_IDS = frozenset({"dev"})
 instance_isolation.require_instance_config()
 from app.control_main import app as control_app
-# 舊 Runtime 的 binding decorator 重複了 router prefix；只補 canonical alias，沿用原受保護 handler。
-if not any(getattr(r, "path", "") == "/api/auth/oidc/binding" for r in control_app.routes):
-    binding_handlers = [r.endpoint for r in control_app.routes if getattr(r, "name", "") == "oidc_binding_status"]
-    if len(binding_handlers) != 1:
-        raise RuntimeError("無法唯一識別受保護 binding handler")
-    control_app.add_api_route("/api/auth/oidc/binding", binding_handlers[0], methods=["GET"])
+# 舊 Runtime 重複了 router prefix；直接重用同一個受保護 handler，避免依賴 FastAPI 內部路由表結構。
+from src.control_auth_routes import oidc_binding_status
+control_app.add_api_route("/api/auth/oidc/binding", oidc_binding_status, methods=["GET"])
 from app.main import app as data_app
 from src.web_api.instance_auth_routes import InstanceAuthMiddleware
 if not any(m.cls is InstanceAuthMiddleware for m in data_app.user_middleware):

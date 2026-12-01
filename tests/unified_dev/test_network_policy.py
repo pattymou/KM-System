@@ -88,5 +88,5 @@ class OIDCEntryRouteTests(unittest.TestCase):
         script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
         self.assertIn('if (c.oidc_entry_routes)',script)
         entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
-        self.assertIn('binding_handlers[0]',entry)
-        self.assertIn('len(binding_handlers) != 1',entry)
+        self.assertIn('from src.control_auth_routes import oidc_binding_status',entry)
+        self.assertIn('oidc_binding_status, methods=["GET"]',entry)
