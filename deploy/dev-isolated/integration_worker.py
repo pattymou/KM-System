@@ -21,11 +21,14 @@ def main():
     from qdrant_client import QdrantClient
 
     class DevVectorStore(vector_store.VectorStore):
+        def __init__(self): super().__init__(model_name="/run/dev-model")
         def _configured_model_name(self): return '/run/dev-model'
         def _init_qdrant(self):
+            self.VECTOR_DIM = self.vector_dim = int(self.model.get_sentence_embedding_dimension())
             self.COLLECTION_NAME = os.environ['KM_CSIT_QDRANT_COLLECTION']
             self.client = QdrantClient(url=os.environ['QDRANT_URL'], api_key=os.environ['QDRANT_API_KEY'], timeout=30)
             self._ensure_collection()
+            Path("/tmp/km-worker-model-ready").write_text(str(self.VECTOR_DIM))
     vector_store.VectorStore = DevVectorStore
     from km_dev_integration.runtime import worker
     worker()

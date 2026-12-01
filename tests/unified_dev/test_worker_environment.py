@@ -14,3 +14,8 @@ class WorkerEnvironmentTests(unittest.TestCase):
   for k,v in [('KM_CSIT_EMBEDDING_MODEL','remote/model'),('KM_WORKER_CONSUME_FORMAL_QUEUE','true'),('KM_CSIT_DOCLIB_LLM','1')]:
    e=self.env();e[k]=v
    with self.assertRaises(RuntimeError):m.validate_environment(e)
+
+ def test_existing_constructor_and_actual_dimension_are_explicit(self):
+  source=p.read_text()
+  self.assertIn('super().__init__(model_name="/run/dev-model")',source)
+  self.assertIn('self.VECTOR_DIM = self.vector_dim = int(self.model.get_sentence_embedding_dimension())',source)

@@ -6,7 +6,7 @@
 
 已從 Anderson 既有 Worker 的模型 cache 選取完整 all-MiniLM-L6-v2 快照，只複製 JSON／詞表／safetensors 模型至獨立 DEV 受控目錄，來源與副本 SHA256 逐檔相符，不下載、不複製正式文件／資料／認證。既有 DEV image 在臨時容器（無網路、CPU 0.5、RAM 1 GiB、GPU 0、唯讀模型）使用原 V2Parser 真實解析合成 Markdown，並實際 CPU 向量化為 384 維，PASS；不是 Stub。臨時容器已移除，原 Worker／模型來源未改。
 
-沿用原 Integration Worker／VectorStore，只增加 DEV 設定 adapter：驗證專用 DB／Qdrant／collection、選取本機唯讀模型，傳入現有 DEV API Key，不再落入原 VectorStore 不帶 API Key 的預設。原 parser／embedding／pipeline／callback 邏輯不重寫。Worker Compose 指向同版 DEV image，CPU 0.5／1 GiB，專用資料 Volume、唯讀模型與既有 Secret、精確 CSIT DEV 出站，不發布 Port、不接正式 Queue／LLM／GPU。常駐啟動、source SHA 與正式隔離的實際結果以受控驗收索引記錄；不可僅以 Compose 存在宣稱成功。
+沿用原 Integration Worker／VectorStore，只增加 DEV 設定 adapter：驗證專用 DB／Qdrant／collection、選取本機唯讀模型，傳入現有 DEV API Key，不再落入原 VectorStore 不帶 API Key 的預設。原 parser／embedding／pipeline／callback 邏輯不重寫。Worker Compose 指向同版 DEV image，CPU 0.5／1 GiB，專用資料 Volume、唯讀模型與既有 Secret、精確 CSIT DEV 出站，不發布 Port、不接正式 Queue／LLM／GPU。舊私有 VectorStore 建構子使用非空預設模型，已以明確 model_name 參數指定核准離線模型，並取實際維度建立 DEV collection；先前離線載入錯誤的 Worker 已保留日誌並移除失敗容器（資料 Volume 保留），不以短暫 running 宣稱 Ready。常駐啟動、模型 ready marker、source SHA 與正式隔離的實際結果以受控驗收索引記錄；不可僅以 Compose 存在宣稱成功。
 
 首輪候選因舊私有 binding decorator 重複 router prefix 而被新增 Smoke 擋下，服務已回復健康上版；又發現舊版回復誤用新版路由測試。已補唯一原受保護 handler 的 canonical alias，不更改其身分驗證；依 release feature flag 選擇 Smoke，避免把新需求套在舊版；私有 handler 的隔離 TestClient 已證實 200／200／401。另修正 Playwright APIRequestContext 不使用 Chromium 私有 DNS 映射的差異，改用既有 browser fetch，保持嚴格 TLS，補回歸測試並先完成 recover 重驗。
 
