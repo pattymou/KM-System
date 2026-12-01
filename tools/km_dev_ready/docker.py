@@ -249,7 +249,7 @@ class DockerBackend:
         meta = validate_release_identity(source_commit=commit, release_id=name, image_digest=web_id, build_timestamp=datetime.now(timezone.utc).isoformat())
         self.env_copy(self.c['app_env'], root / 'app.env', {})
         policy = {k: self.c[k] for k in ('network_mode', 'bind_ip', 'tailscale_ip', 'approved_ingress_sources', 'approved_csit_egress') if k in self.c}
-        release = {'integration_inbound_only': bool(self.c.get('integration_inbound_only')), 'network_policy': policy, 'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
+        release = {'oidc_entry_routes': True, 'integration_inbound_only': bool(self.c.get('integration_inbound_only')), 'network_policy': policy, 'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
                    'ingress_image': ingress_id, 'web_revision': commit, 'ingress_revision': commit, 'metadata': meta,
                    'manifest_file': str(root / 'source-manifest.json'), 'manifest_sha': manifest_sha, 'approved_git_base': self.c['approved_git_base'], 'approved_manifest_sha': digest_file(self.c['approved_manifest']), 'dependency_image_id': self.c['dependency_image_id'], 'data': self.data_state(),
                    'web_base': str(frozen / 'docker-compose.dev.yml'), 'ingress_base': str(frozen / 'ingress/docker-compose.ingress.yml'),
@@ -379,7 +379,7 @@ print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
     def browser(self, release):
         run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
         policy = release.get('network_policy', self.c)
-        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only'))}
+        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes'))}
         atomic_json(run / 'browser-config.json', effective)
         env = {**self.env, 'KM_DEV_READY_CONFIG': str(run / 'browser-config.json'), 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
         try:

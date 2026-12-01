@@ -83,3 +83,10 @@ class OIDCEntryRouteTests(unittest.TestCase):
         entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
         self.assertIn('@app.get("/oidc/binding.html")',entry)
         self.assertIn('FileResponse("/app/frontend/oidc-binding.html")',entry)
+
+    def test_rollback_does_not_require_new_routes_from_previous_image(self):
+        script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
+        self.assertIn('if (c.oidc_entry_routes)',script)
+        entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
+        self.assertIn('binding_handlers[0]',entry)
+        self.assertIn('len(binding_handlers) != 1',entry)
