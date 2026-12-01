@@ -57,7 +57,7 @@ def create_app(settings, repository, validator=None, doclib=None):
         try:repository.check_schema()
         except Exception:raise HTTPException(503,'Metadata DB unavailable') from None
         # csitMode says which CSIT this KM is wired to (real | sim); set by deploy/csit-mode, never switchable at runtime
-        return {'status':'ok','integrationEnabled':settings.enabled,'csitMode':os.getenv('KM_CSIT_MODE','real')}
+        return {'status':'ok','integrationEnabled':settings.enabled,'documentIntegrationEnabled':settings.doclib_enabled,'csitMode':os.getenv('KM_CSIT_MODE','real')}
     @app.post(ROUTE,status_code=202,response_model=JobResponse)
     async def submit(request:Request):
         authorize(request,validator)

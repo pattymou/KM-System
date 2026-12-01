@@ -8,13 +8,13 @@
 
 沿用原 Integration Worker／VectorStore，只增加 DEV 設定 adapter：驗證專用 DB／Qdrant／collection、選取本機唯讀模型，傳入現有 DEV API Key，不再落入原 VectorStore 不帶 API Key 的預設。原 parser／embedding／pipeline／callback 邏輯不重寫。Worker Compose 指向同版 DEV image，CPU 0.5／1 GiB，專用資料 Volume、唯讀模型與既有 Secret、精確 CSIT DEV 出站，不發布 Port、不接正式 Queue／LLM／GPU。常駐啟動、source SHA 與正式隔離的實際結果以受控驗收索引記錄；不可僅以 Compose 存在宣稱成功。
 
-首輪候選因舊私有 binding decorator 重複 router prefix 而被新增 Smoke 擋下，服務已回復健康上版；又發現舊版回復誤用新版路由測試。已補唯一原受保護 handler 的 canonical alias，不更改其身分驗證；依 release feature flag 選擇 Smoke，避免把新需求套在舊版，補回歸測試並先完成 recover 重驗。
+首輪候選因舊私有 binding decorator 重複 router prefix 而被新增 Smoke 擋下，服務已回復健康上版；又發現舊版回復誤用新版路由測試。已補唯一原受保護 handler 的 canonical alias，不更改其身分驗證；依 release feature flag 選擇 Smoke，避免把新需求套在舊版；私有 handler 的隔離 TestClient 已證實 200／200／401。另修正 Playwright APIRequestContext 不使用 Chromium 私有 DNS 映射的差異，改用既有 browser fetch，保持嚴格 TLS，補回歸測試並先完成 recover 重驗。
 
 OIDC Secret 放入既有 DEV 唯讀 Secret 掛載，設定固定為既有網域 28443 的 /oidc/callback、/signed-out；仍 disabled，直到 CSIT 修正 Client 註冊並驗證。補齊 /signed-out 與 /oidc/binding.html 的 DEV 代理／頁面路由；頁面可載入，但 binding API 仍須身分憑證，匿名保持 401，不放寬人工綁定／Local grants。
 
 既有 Shared Identity /account/login 經核定 LAN 與嚴格 TLS 為 HTTP 200；CSIT Callback service root 為 404，不能推論 CSIT 工作台壞掉，也不能宣稱 CSIT 工作台正常。需 CSIT 端在既有實際工作台 URL 以同一 DEV 瀏覽器 Profile 驗證，僅映射 KM 域名到已核定 LAN IP，不改既有正常 Profile、系統 hosts／DNS 或 TLS 驗證。CSIT 必須修正既有 Client URI（不輪替 Secret）、以既有程式建立合成文件與設備、提供 ID／投遞事件及 Callback trace，並核對實際畫面結果。未知上游上傳／設備 API 不猜測；沿用其既有 DEV UI／測試入口。
 
-Integration API 維持驗證／拒收工作，未在未取得合成資源與來源確認前任意開啟攝入；真實登入、CSIT 上傳→KM 接收分析→結果回傳→CSIT 顯示整條 E2E 尚待雙方實測。不能以離線解析／M2M／單元 PASS 冒稱通過。新增變更測試與 DEV Ready Build／Commit／部署／Smoke 完成後以私有結果與 Runtime SHA 對帳，未受影響的 67 recovery＋26 dev_prep＋30 control 測試沿用既有證據，不無關重跑。正式 KM／DB／CSIT Production 不改，無 Push／Merge。
+Integration API 保留舊 v1 測試報告拒收；文庫 v1/v2 僅供核准 CSIT DEV Client／Audience／Scope／來源接受工作，CSIT 聯測必須自行建立且只投遞合成文件；真實登入、CSIT 上傳→KM 接收分析→結果回傳→CSIT 顯示整條 E2E 尚待雙方實測。不能以離線解析／M2M／單元 PASS 冒稱通過。新增變更測試與 DEV Ready Build／Commit／部署／Smoke 完成後以私有結果與 Runtime SHA 對帳，未受影響的 67 recovery＋26 dev_prep＋30 control 測試沿用既有證據，不無關重跑。正式 KM／DB／CSIT Production 不改，無 Push／Merge。
 
 ## 2026-12-01：實際 DEV Secret 交付匯入（目前適用，3030 不動）
 

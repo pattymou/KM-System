@@ -183,6 +183,8 @@ class DockerBackend:
         changed = self.git('diff', '--name-only', self.c['approved_git_base'], tree).splitlines()
         require(not any(n.startswith(('requirements', 'pyproject.toml', 'poetry.lock', 'uv.lock')) for n in changed), 'DEPENDENCY_REBASE_REVIEW_REQUIRED')
         runtime_changes = [n for n in changed if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/')) or (n.startswith('config/') and not n.startswith(('config/recovery/', 'config/dev-ready/')))]
+        if self.c.get('integration_inbound_only'):
+            runtime_changes = [n for n in runtime_changes if not n.startswith('src/csit_integration_v1/')]
         overlay_source(src, runtime_changes, lambda n: self.blob(self.c['approved_git_base'], n), lambda n: self.blob(tree, n), directory)
         apply_reviewed_overrides(directory, self.c.get('reviewed_runtime_overrides', {}), lambda name: self.blob(tree, name))
         integration_root = directory / 'km_dev_integration'
