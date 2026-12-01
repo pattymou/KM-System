@@ -78,6 +78,8 @@ Phase 7 狀態：**PARTIAL**（不將 Stub E2E 冒充真實跨系統 DEV E2E PAS
 
 Stub 端對端全數 PASS：既有單元／整合測試 724 PASS、真實臨時 Neo4j／TimescaleDB 寫入測試 15/15 PASS、`tools.csit_simulator.drill` 85/85 PASS、獨立四庫 RS256 Shared Identity 端對端演練（含設備跨文件綜合分析、503 重試、409 `stale_manifest` 停止、四庫同步刪除歸零與 tombstone 防復活）32/32 PASS；演練臨時容器與網路均已完全清除。真實跨系統 CSIT DEV × 隔離 KM DEV E2E 明確標示 **BLOCKED**：既有 `km-csit-integration-api` 綁定於既有 DA40 資料層與正式 LLM，不可共用其憑證或資料層；須待 CSIT 端為新隔離 KM DEV 註冊獨立 DEV Client Credentials／Audience、設定獨立 KM DEV 目標路由並獲授權開啟受控出站白名單與隔離 DEV Worker 後再行雙方聯測。本次透過共用 `tools.km_dev_ready run` 完成本地提交、DEV 部署與 Smoke 驗收，無 Push／Merge，65 個受保護容器不變。
 
-## 2026-12-01 統一 DEV 接續（驗收中）
+## 2026-12-01 統一 DEV 接續（PARTIAL）
 
 Owner 核准獨立 LAN 入口與指定 CSIT DEV 整合，不改 Phase 0–7 編號。沿用既有程式、隔離 DB 與 Phase 6 部署；inbound-only API、/32 雙重來源限制、精確 HTTPS 出站、專用 age 交付及 Worker 設定已準備。正式環境與原 PUBLIC 遠端不動。OIDC／Worker 仍待加密 Secret、內部 DNS 與雙方真實驗證，Phase 7 保持 PARTIAL；不得把個別安全前置 PASS 擴大為統一 DEV E2E PASS。
+
+本次安全交付：142 測試、實際 Build／DEV Ready 部署／嚴格 HTTPS Local Login／登出、7 API × 2 拒絕案例、獨立 metadata DB health、IdP Discovery／JWKS、入口來源 ACL 與精確出站實測 PASS。Worker 尚未啟動，OIDC 維持 disabled；缺加密 Secret、內部 DNS 及雙方真實驗證。最終收尾同流程部署並驗故障回復，精確 SHA／結果留 Git 外驗收；正式環境未改，無 Push／Merge。

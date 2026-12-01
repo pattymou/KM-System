@@ -1,6 +1,6 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-01：統一 CSIT＋KM DEV（本次接續，驗收中）
+## 2026-12-01：統一 CSIT＋KM DEV（本次交付 PARTIAL）
 
 Before SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，主機／Workspace／Repository／分支與 Web／入口 Runtime 已核對相符，起始乾淨。Owner 本次核准公司 LAN 的隔離 HTTPS、獨立 Integration API／Worker 及指定 CSIT DEV 出站；取代舊 Tailnet 必要性，但不授權正式網路、3030 KM、正式 DB／服務或公共 DNS 變更。真實位址、Client 設定、age 金鑰與證據一律放 Git 外受控位置。
 
@@ -10,7 +10,11 @@ Before SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，主機／Workspace／Rep
 
 保留 Local Login 與現有身分／帳密。OIDC 交易 Cookie 的公開 /oidc/ 路徑由代理轉送控制面，Redirect URI 以最終入口 /oidc/callback 登錄；沒有借用既有服務憑證或填入假 Secret，未啟用 OIDC。已產生僅 DEV Client Secret 加密交付用途之臨時 age 金鑰，私鑰 0600／目錄 0700，合成加解密回圈 PASS；與正式備份金鑰完全分離，沒有將私鑰提交或回報。
 
-真實跨系統 E2E 暫受三項前置限制：KM outbound 與互動式 OIDC Client Secret 尚未經 age 交付；公司內網 DNS 尚需將固定入口名稱解析至核定 LAN 位址（本機 DNS 仍指公開位址，不改公共 DNS／hosts／特殊捷徑）；真實 CSIT Launcher、身分首次人工綁定及 KM Local grant 須實際驗證。CSIT Runtime SHA 與 831/831 為 Owner 提供的上游基準，本次不冒稱重跑 CSIT 測試或取得 CSIT 部署證據。先完成其餘安全項目、Phase 6 部署與真實登入／拒絕／隔離測試，最終結果再更新；不得將 inbound-only、Stub 或伺服器名稱映射測試當成統一 SSO／真實 E2E PASS。
+真實跨系統 E2E 暫受三項前置限制：KM outbound 與互動式 OIDC Client Secret 尚未經 age 交付；公司內網 DNS 尚需將固定入口名稱解析至核定 LAN 位址（本機 DNS 仍指公開位址，不改公共 DNS／hosts／特殊捷徑）；真實 CSIT Launcher、身分首次人工綁定及 KM Local grant 須實際驗證。CSIT Runtime SHA 與 831/831 為 Owner 提供的上游基準，本次不冒稱重跑 CSIT 測試或取得 CSIT 部署證據。安全可執行部分已完成：142 項測試（recovery 67＋dev_prep 26＋dev_ready 31＋phase7_csit_dev 6＋unified_dev 12）全 PASS，首輪共用 DEV Ready 實際 Build／Commit／部署成功（`089d756ae7f8daa43851d3e367632c13d82ba393`），Web／入口／API source SHA 與 Runtime manifest 對帳 PASS。嚴格 HTTPS 真實表單登入／登出後 401、七個 Integration API 的匿名與偽造 Token 合計 14 次 401、獨立 metadata health 200、IdP Discovery／JWKS、0 page error／0 非預期 failed request 均 PASS，已目視確認三張截圖。DEV Web 只可出站核定 IdP 7443，未開給 Web 的 Callback 7444 實測阻擋；五個既有正式目標仍阻擋。
+
+未核准 DEV probe 經 Docker 發布埠與容器直接埠的 TLS／HTTP 均逾時，probe 已移除；Docker userland proxy 可能先完成 TCP 握手，不能只據 TCP connect 成功宣稱 ACL 被繞過。已核對 Nginx 實際 /32 allow／deny all 與 nginx -t，沒有改主機／正式防火牆。最終收尾文件仍用同一流程 Commit、部署並進行故障回復演練；精確最終 SHA 與回復結果由受控 result.json、rollback-rehearsal.json 及本次驗收索引對帳，不自我嵌入尚未產生的 Commit。Secret、原始設定與證據不進 Git，未 Push／Merge。
+
+**判定：Local Login／inbound-only 的隔離 DEV Ready；統一 DEV／OIDC／Worker／真實 E2E Not Ready，Phase 7 PARTIAL。** 不能將上述 PASS 擴大為 SSO／真實 E2E 完成。Worker 已交付隔離 Compose 與 disabled 設定草案，完整既有程式已納入 DEV image，但未啟動／未完成 Worker Runtime 驗收；交付 Secret 後仍須依賴、最小權限與部署 Gate，不得直接把草案改 true 當成驗收。CSIT 專用入站 Client Secret 由 CSIT 自持，KM 不索取；KM 僅需要互動式與 outbound 兩個 Client Secret 的 age 加密交付。內部 DNS、CSIT 來源實際可達、Launcher、首次 `(iss, sub)` 人工綁定／Local grant 與合成文件全鏈路尚待雙方驗證。Phase 4 正式備份仍 PARTIAL／DR UNVERIFIED，不影響本次安全 DEV 前置。
 
 ## 2026-12-01：Phase 7 CSIT × KM DEV 整合（目前適用）
 
