@@ -202,3 +202,27 @@ class DevPrepGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RuntimeAuthorizationTests(unittest.TestCase):
+    def test_owner_authorized_synthetic_compose(self):
+        result = validate_dev_compose(DEV_DIR / "docker-compose.dev.yml", runtime_authorized=True, max_mem_gib=10)
+        self.assertTrue(result.passed, result.errors)
+
+    def test_launch_without_owner_runtime_authorization_is_rejected(self):
+        self.assertFalse(validate_dev_compose(DEV_DIR / "docker-compose.dev.yml").passed)
+
+    def test_unguarded_database_cannot_join_edge(self):
+        doc = yaml.safe_load((DEV_DIR / "docker-compose.dev.yml").read_text())
+        doc["services"]["dev_control_db"]["networks"].append("km_dev_iso_edge")
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "compose.yml"
+            p.write_text(yaml.safe_dump(doc))
+            self.assertFalse(validate_dev_compose(p, runtime_authorized=True).passed)
+
+    def test_external_network_alias_is_rejected(self):
+        doc = yaml.safe_load((DEV_DIR / "docker-compose.dev.yml").read_text())
+        doc["networks"]["km_dev_iso_edge"]["external"] = True
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "compose.yml"
+            p.write_text(yaml.safe_dump(doc))
+            self.assertFalse(validate_dev_compose(p, runtime_authorized=True).passed)

@@ -188,3 +188,11 @@ passfile=<受控0600_pgpass路徑>
   4. **長期定期審閱效期**：`review_expires_at_epoch` 最長 365 天，支援每日自動排程而不致永久失控，到期自動拒絕並要求複審。
   5. **強制結構化稽核紀錄**：每次核准或拒絕均以 `0600` append-only 寫入 `audit_log_file`（JSONL，記錄 UTC 時間、操作、環境、主機、UID、核准者、政策與設定 SHA、資源清單與結果，不含任何密鑰或密碼）。
 - **加密與解密金鑰簡化保管**：執行機僅保留公開 `age1...` recipient（`encryption.identity_file: null`）；解密私鑰於建立後移交至獨立於備份資料與正式主機之企業受控保管位置（例如企業密碼庫或獨立安全儲存），隨即從正式主機刪除，不寫入 Git；還原演練時才短暫掛載至 `/dev/shm` 並於結束後立即刪除。
+
+## 2026-12-01 受控政策權限修正（目前適用）
+
+舊版同帳號 0600 policy＋config SHA pin＋O_APPEND log 並無權限分離，不能作正式備份授權安全證明。本次 controlled_policy 先拒絕可寫 Docker socket 的執行身分，並要求另一管理身分控制的固定 `/etc/km-recovery/trust.json`；root 擁有、執行者不可改檔案及任何父目錄。信任錨綁 allowed_uid、policy_file／policy_sha256、config_scope_sha256 與 audit_log_file；政策同樣 root 管理唯讀，執行者不能改 pin 另指自行簽發政策。
+
+稽核檔須 root 擁有、無 others 權限、父目錄不可替換，核心 FS_APPEND_FL 強制 append-only；不是只用 O_APPEND 或 SHA256。平台管理者一次配置專用無 Docker／sudo 的備份執行帳號與信任／稽核權限，後續沿用核准政策，不需每次人工簽章。工具不自行提權或建立 root 信任檔。目前執行會話可操作 Docker，不符合備份執行身分分離，故正式備份 fail-closed；這不阻擋 Owner 已核准的 DEV 容器操作。
+
+Owner 已同意公司 NAS 獨立 KM_Backup，但具體 KM 專用路徑／認證與核准 age 收件人／獨立私鑰保管證據尚缺。不得使用 PoC 私鑰、其他系統掛載或另在正式主機產生並保存私鑰。滿足條件後先本機加密備份亦可；目的地按 YYYY-MM-DD 分類即可，不另啟正式排程。Neo4j 停機另核准，不阻擋 DEV。

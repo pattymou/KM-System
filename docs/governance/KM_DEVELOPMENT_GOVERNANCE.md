@@ -94,3 +94,7 @@ exit=137 不得直接當 OOM；應交叉檢查 OOMKilled、memory limit、restar
 套用 Runtime 變更後須核對 image identity、source revision、policy、healthcheck、服務狀態、health endpoint 與主入口；Compose 原始碼或 unit test 不能代表已部署。狀態須連結 approved source commit、image digest／container identity、runtime validation、deployment／rollback evidence、採樣時間與核定環境。GitHub 與真實系統不一致標 MISMATCH，過期／無新證據標 STALE，未知就標 UNKNOWN；不得憑文件或手動勾選宣稱同步或 PASS。
 
 證據分「實測事實／歷史紀錄／推論／待驗證」；公開版本只含去敏摘要，原始網路、部署對照與日誌置於 repo 外受控位置，以核准的不透明 evidence ID 關聯。無法公開的結論不得藉由暴露敏感值來佐證。
+
+## 2026-12-01 Owner 決議補充
+
+接手 Phase 4／5 可在安全隔離下並行；已授權僅合成資料的 km-dev-isolated Build／Runtime，不再以正式備份／異地／正式還原全部完成作前置。實際授權與測試 Gate 依最新 Roadmap；不授權正式資料還原、正式部署或既有容器變更。CSIT 為原始文件／業務資料唯一權威，KM 不維護第二套長期原件庫，只保留技術處理結果、必要控制及無法由 CSIT 重建的外部技術資訊；既有副本先記錄、不擅刪。備份排除重複原件、壓測、歷史 CI 與非必要實驗；只用核准 KM 專用 NAS／金鑰身分，不借其他系統帳號。

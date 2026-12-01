@@ -1,197 +1,324 @@
-# KM Phase 5 獨立 DEV 候選 Compose（僅本地前置準備，尚未核准建立 Runtime）
-# 禁止在未取得 Owner Phase 5 Runtime 核准前啟動容器。
-
+# Owner 已核准僅合成資料的獨立 DEV；不授權正式資料還原或部署。
 name: km-dev-isolated
-
 x-km-dev-guard:
-  phase: phase5-local-prep
-  runtime_launch_authorized: false
+  phase: phase5-synthetic-runtime
+  runtime_launch_authorized: true
   uses_production_data: false
   gpu_allocation_allowed: false
   formal_csit_egress_allowed: false
-  note: "所有服務均綁定獨立 Project/Network/Volume/DB，Worker 預設停用，資料層使用 internal 網路阻擋對外連線。"
-
+  note: 所有服務均綁定獨立 Project/Network/Volume/DB，Worker 預設停用，資料層使用 internal 網路阻擋對外連線。
 services:
   dev_control_db:
     image: postgres:16-alpine
     container_name: km-dev-iso-control-db
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
       POSTGRES_DB: ${KM_DEV_CONTROL_DB:-km_dev_iso_control}
       POSTGRES_USER: ${KM_DEV_POSTGRES_USER:-km_dev_iso_user}
       POSTGRES_PASSWORD: ${KM_DEV_POSTGRES_PASSWORD:?必須提供 DEV 專用密碼}
     volumes:
-      - km_dev_iso_pg_control_data:/var/lib/postgresql/data
+    - km_dev_iso_pg_control_data:/var/lib/postgresql/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 0.5
     mem_limit: 512m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_CONTROL_DB:-km_dev_iso_control}"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_CONTROL_DB:-km_dev_iso_control}
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - FOWNER
   dev_report_registry:
     image: postgres:16-alpine
     container_name: km-dev-iso-report-registry
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
       POSTGRES_DB: ${KM_DEV_REPORTS_DB:-km_dev_iso_reports}
       POSTGRES_USER: ${KM_DEV_POSTGRES_USER:-km_dev_iso_user}
       POSTGRES_PASSWORD: ${KM_DEV_POSTGRES_PASSWORD:?必須提供 DEV 專用密碼}
     volumes:
-      - km_dev_iso_pg_reports_data:/var/lib/postgresql/data
+    - km_dev_iso_pg_reports_data:/var/lib/postgresql/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 0.5
     mem_limit: 512m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_REPORTS_DB:-km_dev_iso_reports}"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_REPORTS_DB:-km_dev_iso_reports}
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - FOWNER
   dev_timescaledb:
     image: timescale/timescaledb:2.17.2-pg16
     container_name: km-dev-iso-timescaledb
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
       POSTGRES_DB: ${KM_DEV_TIMESCALE_DB:-km_dev_iso_timeseries}
       POSTGRES_USER: ${KM_DEV_POSTGRES_USER:-km_dev_iso_user}
       POSTGRES_PASSWORD: ${KM_DEV_POSTGRES_PASSWORD:?必須提供 DEV 專用密碼}
     volumes:
-      - km_dev_iso_timescale_data:/var/lib/postgresql/data
+    - km_dev_iso_timescale_data:/var/lib/postgresql/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 1.0
     mem_limit: 1536m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_TIMESCALE_DB:-km_dev_iso_timeseries}"]
+      test:
+      - CMD-SHELL
+      - pg_isready -U ${KM_DEV_POSTGRES_USER:-km_dev_iso_user} -d ${KM_DEV_TIMESCALE_DB:-km_dev_iso_timeseries}
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - FOWNER
   dev_qdrant:
     image: qdrant/qdrant:v1.16.2
     container_name: km-dev-iso-qdrant
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
       QDRANT__SERVICE__API_KEY: ${KM_DEV_QDRANT_API_KEY:?必須提供 DEV 專用 Qdrant API Key}
     volumes:
-      - km_dev_iso_qdrant_data:/qdrant/storage
+    - km_dev_iso_qdrant_data:/qdrant/storage
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 1.0
     mem_limit: 2048m
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 1"]
+      test:
+      - CMD-SHELL
+      - kill -0 1
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
   dev_neo4j:
     image: neo4j:2026.03.1
     container_name: km-dev-iso-neo4j
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
-      NEO4J_AUTH: "neo4j/${KM_DEV_NEO4J_PASSWORD:?必須提供 DEV 專用 Neo4j 密碼}"
-      NEO4J_server_memory_heap_initial__size: "512m"
-      NEO4J_server_memory_heap_max__size: "1024m"
-      NEO4J_server_memory_pagecache_size: "512m"
+      NEO4J_AUTH: neo4j/${KM_DEV_NEO4J_PASSWORD:?必須提供 DEV 專用 Neo4j 密碼}
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1024m
+      NEO4J_server_memory_pagecache_size: 512m
     volumes:
-      - km_dev_iso_neo4j_data:/data
+    - km_dev_iso_neo4j_data:/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 1.0
     mem_limit: 2048m
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7474/ >/dev/null 2>&1 || exit 1"]
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1:7474/ >/dev/null 2>&1 || exit 1
       interval: 15s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - FOWNER
   dev_redis:
     image: redis:7-alpine
     container_name: km-dev-iso-redis
-    profiles: ["dev-phase5-pending-approval"]
+    profiles:
+    - dev-synthetic
     volumes:
-      - km_dev_iso_redis_data:/data
+    - km_dev_iso_redis_data:/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 0.25
     mem_limit: 256m
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+      - CMD
+      - redis-cli
+      - ping
       interval: 10s
       timeout: 3s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    cap_add:
+    - CHOWN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - FOWNER
   dev_csit_stub:
-    image: python:3.12-slim
+    image: km-dev-iso-web:synthetic-local
     container_name: km-dev-iso-csit-stub
-    profiles: ["dev-phase5-pending-approval"]
-    command: ["python3", "/opt/csit_stub/csit_stub.py", "--host", "0.0.0.0", "--port", "8765"]
+    profiles:
+    - dev-synthetic
+    command:
+    - python
+    - /app/network_guard.py
+    - python3
+    - /opt/csit_stub/csit_stub.py
+    - --host
+    - 0.0.0.0
+    - --port
+    - '8765'
+    - --fixtures
+    - /opt/csit_stub/fixtures
     environment:
-      KM_ENV: "dev_isolated"
+      KM_ENV: dev_isolated
       KM_CSIT_STUB_TOKEN: ${KM_DEV_CSIT_STUB_TOKEN:?必須提供 DEV Stub 測試 Token}
+      KM_DEV_ALLOWED_SERVICE_HOSTS: ''
     volumes:
-      - ./csit_stub.py:/opt/csit_stub/csit_stub.py:ro
-      - ./synthetic_fixtures:/opt/csit_stub/fixtures:ro
+    - ./csit_stub.py:/opt/csit_stub/csit_stub.py:ro
+    - ./synthetic_fixtures:/opt/csit_stub/fixtures:ro
     ports:
-      - "127.0.0.1:28765:8765"
+    - 127.0.0.1:28765:8765
     networks:
-      - km_dev_iso_internal
-      - km_dev_iso_edge
+    - km_dev_iso_internal
+    - km_dev_iso_edge
     cpus: 0.25
     mem_limit: 256m
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"]
+      test:
+      - CMD
+      - python3
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health',
+        timeout=3)
       interval: 10s
       timeout: 5s
       retries: 5
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    read_only: true
+    tmpfs:
+    - /tmp:size=16m
+    cap_add:
+    - DAC_OVERRIDE
+    - NET_ADMIN
+    - SETPCAP
   dev_web:
     build:
-      context: ../..
-      dockerfile: Dockerfile
-    image: km-dev-iso-web:local-candidate
+      context: ${KM_DEV_BUILD_CONTEXT:?必須指定受控來源包}
+      dockerfile: Dockerfile.dev
+      args:
+        KM_DEV_DEPENDENCY_IMAGE: ${KM_DEV_DEPENDENCY_IMAGE:?必須指定本地依賴映像 SHA}
+        KM_DEV_SOURCE_SHA: ${KM_DEV_SOURCE_SHA:?必須指定來源 SHA}
+        KM_DEV_SOURCE_MANIFEST_SHA: ${KM_DEV_SOURCE_MANIFEST_SHA:?必須指定來源清單 SHA}
+    image: km-dev-iso-web:synthetic-local
     container_name: km-dev-iso-web
-    profiles: ["dev-phase5-pending-approval"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-synthetic
     environment:
-      KM_ENV: "dev_isolated"
-      KM_BLOCK_PRODUCTION_TARGETS: "true"
-      KM_CSIT_ENABLED: "false"
-      KM_CSIT_CALLBACK_ENABLED: "false"
-      KM_CSIT_BASE_URL: "http://dev_csit_stub:8765"
-      KM_WORKER_CONSUME_FORMAL_QUEUE: "false"
-      KM_QDRANT_COLLECTION_PREFIX: "dev_iso_"
+      KM_ENV: dev_isolated
+      KM_BLOCK_PRODUCTION_TARGETS: 'true'
+      KM_CSIT_ENABLED: 'false'
+      KM_CSIT_CALLBACK_ENABLED: 'false'
+      KM_CSIT_BASE_URL: http://dev_csit_stub:8765
+      KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
+      KM_QDRANT_COLLECTION_PREFIX: dev_iso_
+      KM_DEV_ALLOWED_SERVICE_HOSTS: dev_control_db,dev_report_registry,dev_timescaledb,dev_qdrant,dev_neo4j,dev_redis,dev_csit_stub
     volumes:
-      - km_dev_iso_app_data:/app/data
+    - km_dev_iso_app_data:/app/data
+    - ${KM_DEV_TLS_DIR:?必須指定 DEV TLS}:/run/dev-tls:ro
     ports:
-      - "127.0.0.1:28080:8000"
+    - 127.0.0.1:28080:8000
     networks:
-      - km_dev_iso_internal
-      - km_dev_iso_edge
+    - km_dev_iso_internal
+    - km_dev_iso_edge
     depends_on:
       dev_control_db:
         condition: service_healthy
@@ -203,78 +330,129 @@ services:
         condition: service_healthy
       dev_csit_stub:
         condition: service_healthy
+      dev_report_registry:
+        condition: service_healthy
+      dev_neo4j:
+        condition: service_healthy
     cpus: 0.75
     mem_limit: 1536m
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      test:
+      - CMD
+      - python
+      - -c
+      - import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1:8000/health',context=ssl._create_unverified_context(),timeout=3)
       interval: 15s
       timeout: 5s
       retries: 5
-    restart: "no"
-
-  # Worker 服務一律置於 dev-workers-opt-in profile，預設不啟動以防止誤消費工作佇列
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
+    env_file:
+    - ${KM_DEV_APP_ENV_FILE:?必須指定 DEV 專用受控環境}
+    read_only: true
+    tmpfs:
+    - /tmp:size=128m
+    - /app/logs:size=32m
+    cap_add:
+    - DAC_OVERRIDE
+    - NET_ADMIN
+    - SETPCAP
   dev_celery_search_worker:
     build:
       context: ../..
       dockerfile: Dockerfile
     image: km-dev-iso-web:local-candidate
     container_name: km-dev-iso-celery-search
-    profiles: ["dev-workers-opt-in"]
-    command: ["celery", "-A", "src.web_api.tasks:celery_app", "worker", "--loglevel=info", "--concurrency=1", "-Q", "dev_iso_search"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-workers-opt-in
+    command:
+    - celery
+    - -A
+    - src.web_api.tasks:celery_app
+    - worker
+    - --loglevel=info
+    - --concurrency=1
+    - -Q
+    - dev_iso_search
     environment:
-      KM_ENV: "dev_isolated"
-      KM_BLOCK_PRODUCTION_TARGETS: "true"
-      KM_CSIT_ENABLED: "false"
-      KM_CSIT_CALLBACK_ENABLED: "false"
-      KM_WORKER_CONSUME_FORMAL_QUEUE: "false"
+      KM_ENV: dev_isolated
+      KM_BLOCK_PRODUCTION_TARGETS: 'true'
+      KM_CSIT_ENABLED: 'false'
+      KM_CSIT_CALLBACK_ENABLED: 'false'
+      KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
     volumes:
-      - km_dev_iso_app_data:/app/data
+    - km_dev_iso_app_data:/app/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 0.5
     mem_limit: 1024m
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
   dev_csit_worker:
     build:
       context: ../..
       dockerfile: deploy/csit-integration-v1/Dockerfile.worker
     image: km-dev-iso-csit-worker:local-candidate
     container_name: km-dev-iso-csit-worker
-    profiles: ["dev-workers-opt-in"]
-    env_file:
-      - ${KM_DEV_ENV_FILE:?必須指定位於 Git 之外受控目錄的 DEV env 檔案}
+    profiles:
+    - dev-workers-opt-in
     environment:
-      KM_ENV: "dev_isolated"
-      KM_BLOCK_PRODUCTION_TARGETS: "true"
-      KM_CSIT_ENABLED: "false"
-      KM_CSIT_EQUIPMENT_AGGREGATE_ENABLED: "false"
-      KM_CSIT_CALLBACK_ENABLED: "false"
-      KM_CSIT_BASE_URL: "http://dev_csit_stub:8765"
-      KM_WORKER_CONSUME_FORMAL_QUEUE: "false"
+      KM_ENV: dev_isolated
+      KM_BLOCK_PRODUCTION_TARGETS: 'true'
+      KM_CSIT_ENABLED: 'false'
+      KM_CSIT_EQUIPMENT_AGGREGATE_ENABLED: 'false'
+      KM_CSIT_CALLBACK_ENABLED: 'false'
+      KM_CSIT_BASE_URL: http://dev_csit_stub:8765
+      KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
     volumes:
-      - km_dev_iso_app_data:/var/lib/km/data
+    - km_dev_iso_app_data:/var/lib/km/data
     networks:
-      - km_dev_iso_internal
+    - km_dev_iso_internal
     cpus: 0.25
     mem_limit: 512m
-    restart: "no"
-
+    restart: 'no'
+    security_opt:
+    - no-new-privileges:true
+    cap_drop:
+    - ALL
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: '2'
 networks:
   km_dev_iso_internal:
     driver: bridge
     internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   km_dev_iso_edge:
     driver: bridge
     internal: false
-
 volumes:
-  km_dev_iso_pg_control_data:
-  km_dev_iso_pg_reports_data:
-  km_dev_iso_timescale_data:
-  km_dev_iso_qdrant_data:
-  km_dev_iso_neo4j_data:
-  km_dev_iso_redis_data:
-  km_dev_iso_app_data:
+  km_dev_iso_pg_control_data: null
+  km_dev_iso_pg_reports_data: null
+  km_dev_iso_timescale_data: null
+  km_dev_iso_qdrant_data: null
+  km_dev_iso_neo4j_data: null
+  km_dev_iso_redis_data: null
+  km_dev_iso_app_data: null

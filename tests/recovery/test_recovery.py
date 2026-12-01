@@ -588,6 +588,14 @@ class AdapterTests(Fixture):
 
 
 class ControlledPolicyAuthorizationTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        # 此類只測授權語意；OS 信任分離在獨立測試驗證，不宣稱正式政策可執行。
+        authority = patch("tools.km_recovery.core._controlled_authority")
+        authority.start()
+        self.addCleanup(authority.stop)
+
+
     def _setup_policy(self, *, actions=None, ops=None, host=None, uid=None, env_id=None, expires_offset=86400 * 90, allowed_ids=None):
         import socket
         from tools.km_recovery.core import config_scope_sha256
@@ -715,3 +723,21 @@ class ControlledPolicyAuthorizationTests(Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ProtectedAuthorityTests(Fixture):
+    def test_executor_owned_authority_is_rejected(self):
+        from tools.km_recovery.core import _protected_authority_path
+        with self.assertRaises(GateError):
+            _protected_authority_path(self.pub)
+
+    def test_missing_independent_trust_anchor_is_rejected(self):
+        from tools.km_recovery.core import _controlled_authority
+        with patch("tools.km_recovery.core.CONTROLLED_TRUST_ANCHOR", self.root / "missing"):
+            with self.assertRaises(GateError):
+                _controlled_authority(self.c, {})
+
+    def test_docker_privileged_backup_executor_is_rejected(self):
+        from tools.km_recovery.core import _controlled_authority
+        with patch("tools.km_recovery.core.os.access", return_value=True):
+            with self.assertRaisesRegex(GateError, "PRIVILEGED_EXECUTOR_REJECTED"):
+                _controlled_authority(self.c, {})

@@ -21,7 +21,7 @@ from tools.km_dev_prep.guard import (
 
 def run_all_checks(repo_root: Path) -> dict:
     dev_dir = repo_root / "deploy" / "dev-isolated"
-    compose_res = validate_dev_compose(dev_dir / "docker-compose.dev.yml")
+    compose_res = validate_dev_compose(dev_dir / "docker-compose.dev.yml", runtime_authorized=True, max_mem_gib=10)
     env_data = parse_env_contract(dev_dir / "dev.env.example")
     env_res = validate_env_contract(env_data, require_real_secrets=False)
     fixtures_res = validate_synthetic_fixtures(dev_dir / "synthetic_fixtures")

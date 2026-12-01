@@ -8,8 +8,8 @@
 | Phase 1 | 建立 KM 開發管理規範 | 已完成，本地 commit `82b5b416` | 統一入口、治理／邊界／Gate／路線圖、文件檢查、無敏感新增、本地 commit；完成後停止 |
 | Phase 2 | 正式系統完整盤點 | PARTIAL；最終收尾完成，個別證據保留受阻 | Owner 另行授權唯讀盤點；建立受控環境登錄、來源／runtime／依賴對帳、MISMATCH／STALE 清單 |
 | Phase 3 | 版控與可重建部署 | 本地準備 PASS（缺件已同步縮斂）；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
-| Phase 4 | 備份與還原 | PARTIAL：容量 Gate 修正、Neo4j 盤點、四大引擎合成隔離實測 PASS；正式備份與正式還原待簽章／窗口 | 取得 Owner 金鑰／簽章／認證／異地與 Neo4j 窗口完成正式核心備份與隔離還原，DR 仍 UNVERIFIED |
-| Phase 5 | 建立真正的 KM DEV | 本地前置 PASS；Runtime 實作 BLOCKED（待 APP-03／05／06 前置） | 獨立 DB／網路／volume／queue／storage／Secret、合成資料、明確入口與隔離證據；嚴守 Gate 不提前啟動 |
+| Phase 4 | 備份與還原 | PARTIAL：工具已補信任分離 Gate；正式備份待金鑰／受保護執行身分／KM NAS | 與僅合成資料 Phase 5 可並行；Neo4j 停機另核准，不阻擋 DEV |
+| Phase 5 | 建立真正的 KM DEV | 合成資料 DEV PASS／Ready；正式資料還原／正式部署未核准 | 正式資料還原與正式部署仍未核准；不得視為相同 Gate |
 | Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
 
@@ -33,27 +33,35 @@ Phase 4 才建立備份／異地／隔離還原；Phase 5 才建立真正 DEV；
 
 本次已停止，**未進入 Phase 3**；Ready 不授權正式部署、容器重建／重啟、DB／網路／Secret 變更或 Push／Merge。KM DEV Not Ready。
 
-## 2026-11-30 Phase 3 本地準備（目前有效）
+## 2026-11-30 Phase 3 本地準備（歷史檢查點）
 
 [候選來源基準](../inventory/phase3/KM_PHASE3_SOURCE_BASELINE.md) 與 [驗收](../inventory/phase3/KM_PHASE3_ACCEPTANCE.md) 已交付：六份文件、公開模板／契約、私有來源保全與四組八槽候選／39＋19 矩陣。保全疑似敏感檔、缺 Dockerfile／精確設定等阻塞明列，實際 Build／Run／Restore／Rollback 均 NOT_RUN。
 
 Phase 4 Ready 只表示來源、依賴、持久化與風險資訊足以開始備份還原規劃與核定，不要求提前完成 Phase 4；未執行或授權其實作。本次已停止，不進 Phase 4。KM DEV Not Ready，Phase 5／6／7 順序不變；正式 Runtime／DB／網路／Secret 與遠端 Git 均未變更。
 
 
-## 2026-11-30 Phase 4 本地實作與驗收（目前有效）
+## 2026-11-30 Phase 4 本地實作與驗收（歷史檢查點）
 
 [Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md)：PARTIAL；已接續中斷成果，完成備份／還原工具、安全 Gate、去敏模板、58 項合成／Mock 測試（含真實 age／tar 合成檔案回圈）、六份文件與私有證據索引、本地 Commit。不重做 Phase 2／3 完整盤點，不改原始證據。正式 dump／Qdrant Snapshot／Neo4j 管理登入／異地／實際 DB 還原未執行；DR UNVERIFIED，未啟正式排程。
 
 Phase 5 Not Ready 指實際建立 DEV Runtime：原 Phase 3 的 7 個缺 Dockerfile／4 個輸入缺件、私有來源與敏感審查、完整容量／隔離證據等必要前置仍未滿足。後續可另行做安全本地 DEV 草案與合成資料準備，不代表可建共享容器或部署。KM DEV Not Ready。RPO／RTO、保存與金鑰復原只屬未核准提案；Owner 最小核准清單集中在驗收文件。本次停止，不進 Phase 5；Phase 0–7 原序完整保留。
 
-## 2026-11-30 Phase 4 收尾暨 Phase 5 本地前置準備（目前有效）
+## 2026-11-30 Phase 4 收尾暨 Phase 5 本地前置準備（歷史檢查點）
 
 [Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**災難復原 UNVERIFIED**，但已完成 27 Volume 與 8 SQL 實測容量確認、儲存與認證條件盤點、各資料庫可執行備份與 `km-restore-iso` 隔離還原方案（Neo4j Community 維持 BLOCKED）、Phase 3 缺件同步處理（4 COPY 缺件修復、7 缺 Dockerfile 根因閉環、2 UNKNOWN 歸屬確認、27 項業務差異留私有待審、4 候選 Compose 補證 7/8 healthcheck）及 P0 候選防火牆補證（UFW `ENABLED=no`／`nftables` 停用）。
 
 [Phase 5 本地前置](../inventory/phase5/KM_DEV_LOCAL_PREP.md)：**本地準備 PASS；Runtime Readiness Not Ready（KM DEV Not Ready）**。已完成獨立 `km-dev-isolated` Compose 候選、Secret 契約、Port 衝突檢查、6 CPU／10 GiB RAM／0 GPU 資源預算、合成測試資料、離線 CSIT Stub 及正式連線／Worker 阻擋 Gate（新增 13 項測試＋原有 58 項全 PASS＋離線 `compose config` PASS）；未啟動任何 DEV 容器或操作共享 Engine。全部待決事項已集中為 **APP-01 至 APP-07** 可直接決策之 Owner 核准清單。本次完成後停止，Phase 0–7 原序完整保留。
 
-## 2026-11-30 APP-01 至 APP-07 接續執行（目前有效）
+## 2026-11-30 APP-01 至 APP-07 接續執行（歷史檢查點）
 
 依 Owner 核准決議由 Gemini／Antigravity 實機載入共同治理規範並接續執行：[Phase 4 驗收](../inventory/phase4/KM_PHASE4_ACCEPTANCE.md) 維持 **PARTIAL**、**DR UNVERIFIED**；已完成 APP-01 Test Qdrant 8 呼叫端依賴與最小影響方案、APP-02 情境 B 與 79–80 GiB 無重複計算容量 Safety Gate 修正、APP-03 正式 DA40 Qdrant `/cluster` `disabled` 驗證與 Owner 離線金鑰／簽章單次操作包、APP-04 兩個 Neo4j 實例授權唯讀盤點補齊與同版 `2026.03.1` 離線 Runbook、APP-05 `km-restore-iso` 四大真實資料庫引擎合成隔離還原全 PASS（演練後零殘留清理）、APP-06 [私有版控與來源審查](../inventory/phase3/KM_PRIVATE_REPO_AND_SOURCE_REVIEW.md) 與 APP-07 非繞過 Gate 安全準備（59 recovery ＋ 14 dev_prep 測試全 PASS）。因 APP-03／05／06 必要前置尚待 Owner 親自操作與裁定，嚴守 Gate 未提前建立 `km-dev-isolated`，**Phase 5 本地準備 PASS／Runtime BLOCKED／KM DEV Not Ready**；39 個正式容器前後指紋完全一致，不進 Phase 6。
 
 2026-11-30 後續（Owner 授權簡化決議）：`tools/km_recovery` 新增 `controlled_policy` 受控備份授權與 `0600` JSONL 稽核日誌作為離線 Ed25519 手動簽章之替代控制（免個人電腦工具，保留全數安全 Gate 與既有 `ed25519_signed` 模式），測試升至 **64 recovery＋14 dev_prep 全 PASS**。人工前置收斂為解密金鑰獨立保管位置、KM 專用 NAS 位置與 Neo4j 維護窗口三項；正式環境未修改。
+
+## 2026-12-01 Owner 簡化執行決議（目前有效，取代先前相依 Gate）
+
+Owner 明確核准 Phase 4／5 安全隔離並行；僅合成資料的 DEV 不再以正式全備份／異地／正式資料還原為前置。固定 Phase 編號不變。正式資料還原環境、正式 KM 部署仍是獨立核准事項。沿用既有 Compose／工具，已實際 Build／啟動獨立 DEV；登入基線採私有保全之 Runtime 來源，不以匿名 main 舊基線取代。當次實測、限制與存取方式見 [既有 Phase 5 文件](../inventory/phase5/KM_DEV_LOCAL_PREP.md) 最新節；未進 Phase 6／7。
+
+CSIT 唯一權威原始文件／業務來源；KM 不建立第二套長期原件庫，備份排除 CSIT 已存原件、壓測、歷史 CI 與非必要實驗。既有正式攝入／暫存兩根目錄的有限檔案觀測為零，不推論全系統完全沒有重複副本；未讀檔內容、未刪除。KM 僅保全處理結果／必要控制／不可重建外部技術資訊與程式部署來源。
+
+NAS 限既有公司設備之獨立 KM_Backup 與 KM 專用認證；不得借其他系統掛載／帳號。沒有核准公開加密收件人／獨立金鑰保管證據前，本機正式備份也不執行。Neo4j 停機另排。controlled_policy 保留但改為真正執行身分／root 信任錨／政策與 append-only 稽核權限分離，不以同帳號 SHA pin 宣稱安全。乾淨去敏新 Private Repository 為核定方向，舊 Git 歷史加密保全仍待金鑰；無 Push／Merge／遠端設定變更。Test Qdrant 內網化沿用 APP-01 方案，未重建既有容器，P0 候選持續列管。

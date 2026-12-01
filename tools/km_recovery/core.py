@@ -183,14 +183,52 @@ def restore_gate(c):
     return t
 
 
-def _append_audit(audit_log_path, record):
+CONTROLLED_TRUST_ANCHOR = Path("/etc/km-recovery/trust.json")
+
+
+def _protected_authority_path(value):
+    """信任來源由另一管理身分控制；執行者不能修改檔案或替換父目錄。"""
+    p = Path(value)
+    require(p.is_absolute() and p.is_file(), "PROTECTED_AUTHORITY_REQUIRED")
+    require(os.getuid() != 0, "SEPARATE_EXECUTION_IDENTITY_REQUIRED")
+    require(not any(x.is_symlink() for x in [p, *p.parents]), "SYMLINK_REJECTED")
+    require(p.stat().st_uid == 0 and not p.stat().st_mode & 0o022, "AUTHORITY_OWNER_REQUIRED")
+    require(not any(os.access(x, os.W_OK) for x in [p, *p.parents]), "EXECUTOR_CAN_MODIFY_AUTHORITY")
+    return p
+
+
+def _controlled_authority(c, trust):
+    require(not os.access("/var/run/docker.sock", os.W_OK), "PRIVILEGED_EXECUTOR_REJECTED")
+    anchor = json.loads(_protected_authority_path(CONTROLLED_TRUST_ANCHOR).read_text())
+    require(anchor.get("allowed_uid") == os.getuid(), "APPROVAL_UID_MISMATCH")
+    require(anchor.get("policy_file") == trust.get("policy_file") and anchor.get("policy_sha256") == trust.get("policy_sha256"), "TRUST_ANCHOR_MISMATCH")
+    require(anchor.get("config_scope_sha256") == config_scope_sha256(c), "TRUST_ANCHOR_SCOPE_MISMATCH")
+    require(anchor.get("audit_log_file") == trust.get("audit_log_file"), "AUDIT_ANCHOR_MISMATCH")
+    _protected_authority_path(trust["policy_file"])
+    # 稽核必須由另一管理身分持有且核心強制 append-only；不是同帳號 O_APPEND。
+    p = Path(trust["audit_log_file"])
+    require(p.is_absolute() and p.is_file() and not p.is_symlink(), "PROTECTED_AUDIT_REQUIRED")
+    require(p.stat().st_uid == 0 and not p.stat().st_mode & 0o007, "AUDIT_OWNER_REQUIRED")
+    require(not any(x.is_symlink() or os.access(x, os.W_OK) for x in p.parents), "AUDIT_PARENT_WRITABLE")
+    import array
+    fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+    try:
+        flags = array.array("I", [0])
+        fcntl.ioctl(fd, 0x80086601, flags, True)
+        require(flags[0] & 0x20, "AUDIT_APPEND_ONLY_REQUIRED")
+    finally:
+        os.close(fd)
+
+
+def _append_audit(audit_log_path, record, *, protected=False):
     require(isinstance(audit_log_path, (str, Path)) and bool(str(audit_log_path)), "AUDIT_LOG_REQUIRED")
     p = Path(audit_log_path)
     require(p.is_absolute(), "AUDIT_LOG_REQUIRED")
     require(not any(x.is_symlink() for x in [p, *p.parents]), "SYMLINK_REJECTED")
-    private_path(p.parent, directory=True)
-    if p.exists():
-        private_path(p, directory=False)
+    if not protected:
+        private_path(p.parent, directory=True)
+        if p.exists():
+            private_path(p, directory=False)
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "ab") as f:
         f.write(canonical(redact(record)) + b"\n")
@@ -228,6 +266,7 @@ def authorize(c, operation, approval_path, manifest_sha=None):
     cfg_sha = hashlib.sha256(canonical(c)).hexdigest()
 
     if mode == "controlled_policy":
+        _controlled_authority(c, trust)
         scope_sha = config_scope_sha256(c)
         audit_path = trust.get("audit_log_file")
         base_audit = {
@@ -242,11 +281,13 @@ def authorize(c, operation, approval_path, manifest_sha=None):
             "resource_ids": [r["id"] for r in c.get("resources", [])],
         }
         try:
-            pol_path = private_path(trust.get("policy_file"))
+            pol_path = Path(trust["policy_file"])
             pol_sha = digest_file(pol_path)
             require(pol_sha == trust.get("policy_sha256"), "APPROVAL_POLICY_MISMATCH")
             policy = json.loads(pol_path.read_text())
-            ap_path = private_path(approval_path)
+            ap_path = Path(approval_path)
+            if ap_path != pol_path:
+                ap_path = private_path(ap_path)
             ap = json.loads(ap_path.read_text())
             if ap_path != pol_path:
                 require(ap.get("policy_sha256") == pol_sha, "APPROVAL_POLICY_MISMATCH")
@@ -263,12 +304,12 @@ def authorize(c, operation, approval_path, manifest_sha=None):
             actions = policy.get("allowed_actions", [])
             approved_manifest = ap.get("manifest_sha256") if ap_path != pol_path else policy.get("manifest_sha256")
             _check_operation_actions(c, operation, actions, manifest_sha, approved_manifest)
-            _append_audit(audit_path, {**base_audit, "approved_by": policy["approved_by"], "policy_sha256": pol_sha, "outcome": "APPROVED"})
+            _append_audit(audit_path, {**base_audit, "approved_by": policy["approved_by"], "policy_sha256": pol_sha, "outcome": "APPROVED"}, protected=True)
             return policy
         except GateError as exc:
             if audit_path:
                 try:
-                    _append_audit(audit_path, {**base_audit, "outcome": "DENIED", "error_code": exc.code})
+                    _append_audit(audit_path, {**base_audit, "outcome": "DENIED", "error_code": exc.code}, protected=True)
                 except GateError:
                     pass
             raise

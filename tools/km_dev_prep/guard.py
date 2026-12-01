@@ -266,6 +266,7 @@ def validate_dev_compose(
     occupied_ports: Iterable[int] = KNOWN_HOST_OCCUPIED_PORTS,
     max_cpus: float = DEFAULT_MAX_DEV_CPUS,
     max_mem_gib: float = DEFAULT_MAX_DEV_MEM_GIB,
+    runtime_authorized: bool = False,
 ) -> GuardResult:
     """離線靜態驗證 KM DEV 候選 Compose：隔離、Port 衝突、Worker Gate 與資源預算。"""
     errors: list[str] = []
@@ -281,8 +282,8 @@ def validate_dev_compose(
         errors.append(f"Compose project name 必須為 {DEV_REQUIRED_PROJECT_NAME}，目前為: {proj_name}")
 
     guard_meta = doc.get("x-km-dev-guard")
-    if not isinstance(guard_meta, dict) or guard_meta.get("runtime_launch_authorized") is not False:
-        errors.append("x-km-dev-guard.runtime_launch_authorized 必須明確設為 false（Phase 5 Runtime 尚未核准）")
+    if not isinstance(guard_meta, dict) or guard_meta.get("runtime_launch_authorized") is not runtime_authorized:
+        errors.append("x-km-dev-guard.runtime_launch_authorized 必須與本次 Owner runtime_authorized 核准一致")
 
     # 檢查 networks
     networks = doc.get("networks") or {}
@@ -299,6 +300,18 @@ def validate_dev_compose(
                 errors.append(f"Network {net_name} 禁止使用 external: true（必須獨立建立）")
             if net_cfg.get("internal") is True:
                 has_internal_net = True
+    if runtime_authorized:
+        for name, cfg in networks.items():
+            if name == "km_dev_iso_edge":
+                continue
+            if not isinstance(cfg, dict) or cfg.get("internal") is not True or (cfg.get("driver_opts") or {}).get("com.docker.network.bridge.gateway_mode_ipv4") != "isolated":
+                errors.append("Runtime 資料網路必須 internal 且 gateway_mode_ipv4=isolated")
+        for name, svc in (doc.get("services") or {}).items():
+            if "km_dev_iso_edge" not in svc.get("networks", []):
+                continue
+            guarded = name in {"dev_web", "dev_csit_stub"} and svc.get("read_only") is True and "ALL" in svc.get("cap_drop", []) and {"NET_ADMIN", "SETPCAP"}.issubset(set(svc.get("cap_add", [])))
+            if not guarded:
+                errors.append(f"Service {name} 的入口網路必須使用只讀 namespace guard 並在啟動時移除 NET_ADMIN")
     if not has_internal_net:
         errors.append("必須至少包含一個 internal: true 的資料層隔離網路（阻擋對外 egress）")
 
@@ -330,6 +343,8 @@ def validate_dev_compose(
         if _contains_forbidden_formal_ref(str(svc_name)):
             errors.append(f"Service 名稱禁止參照正式命名: {svc_name}")
 
+        if svc.get("privileged") or svc.get("network_mode") or svc.get("devices") or svc.get("extra_hosts"):
+            errors.append(f"Service {svc_name} 禁止特權、host network、裝置與主機路由別名")
         cname = str(svc.get("container_name") or "")
         if cname:
             if not cname.startswith("km-dev-iso-"):

@@ -1,6 +1,23 @@
-> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace 與 Phase 5 本地前置準備（Runtime 尚未建立）。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
+> **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-11-30：備份授權簡化（`controlled_policy` 替代控制）（目前適用）
+## 2026-12-01：Owner 簡化決議與獨立 DEV 實作（目前適用）
+
+Before SHA 2d113027ff8e111aee793b41b06da51bc7995103，patty/first-task，起始工作樹乾淨；Commit SHA 以包含本段的本地提交識別。Owner 核准 Phase 4／5 在隔離下並行：**Phase 4 PARTIAL；Phase 5 僅合成資料 DEV PASS／Ready；正式資料還原 Not Ready；正式部署未核准；DR UNVERIFIED。** 沿用既有證據／Compose／工具，不重做完整盤點，不進 Phase 6／7，無 Push／Merge。
+
+實際 Build／啟動八個 km-dev-isolated 容器；兩 Worker profile 未啟動。全配置 6 CPU／10 GiB、GPU 0、Disk 20 GiB 初期預算（非硬配額），目前八服務上限 5.25 CPU／8.5 GiB。乾淨 Python base 只從既有本地 image 重用依賴，不帶入原 /app、資料或設定；受控來源包採已保全正式 Runtime 登入基線，Web SHA 與 Phase 3 證據一致，必要通用模組沿用 Workspace，來源包只保留私有區。採既有 Control Auth、獨立 signing key／DEV 帳號／grant，程序只接受 dev；Control Auth 自身 SQLite 與三個 DEV SQL 庫均獨立，不接正式 km_control。
+
+匿名 chat／me 401、DEV 登入／資料區／me 200、登出 401 實際瀏覽器通過；現有 Node Playwright／Firefox 執行 Webwright 工作契約，三張截圖已目視檢查，0 page error／failed request。Web HTTPS 127.0.0.1:28080、Stub HTTP 127.0.0.1:28765；DEV self-signed TLS、Secure Cookie 保留。資料網路 internal＋isolated gateway，Web／Stub 另有入口網路與固定 namespace egress guard，應用啟動後移除 NET_ADMIN／SETPCAP bounding capability。對五個正式目標的 TCP 實測全阻擋，沒有登入／DB 請求／寫入；不改正式或主機 Firewall。後續 DEV 服務 IP 變更須受控重建 Web／Stub 重新解析白名單並重驗，不以 Container IP 作永久設定。
+
+合成 Smoke 七組通過：PG 控制、報告、Timescale extension／hypertable／數值、Qdrant Key 401＋向量查詢、Neo4j graph、Redis namespace、CSIT Stub 下載／callback；修正 Stub 既有 fixture 掛載／預設路徑不一致，未降低驗收。85 項單元測試（recovery 67＋dev_prep 18）通過。LLM／GPU／正式 Gateway／Workers 不接入，不代表完整業務回歸或雙方 E2E PASS。Runtime source Commit／image identity／私有 source manifest SHA 另核對，不把私有 Runtime 差異冒稱公開 main 內容。
+
+備份安全根因：舊 controlled_policy 同帳號可改 policy 與 config pin，O_APPEND 不是真正權限控制。現改為固定 root 信任錨綁 policy／pin／scope／UID／audit，執行者不得改檔或父目錄、稽核須核心 append-only 且管理身分不同；可寫 Docker socket 的執行者拒絕。當前會話屬 Docker 管理者，不可充當正式備份執行身分。正式信任／稽核與無 Docker／sudo 專用身分尚未配置，沒有自行提權或偽稱確認隔離。另無有效核准 age 公開收件人／獨立私鑰保管證據及 KM 專用 NAS 認證，所以本機正式 dump／Snapshot／NAS KM_Backup 均 NOT_RUN；未借其他系統掛載、未在正式主機存正式私鑰。Neo4j 停機另排，不阻擋 DEV。
+
+CSIT 為唯一原始文件／業務權威，KM 不建第二套長期原件庫；正式攝入／暫存兩根目錄有限觀測為零檔，未推論全系統無重複、未刪原件。正式備份只納處理結果／必要控制／不可重建外部技術資訊與程式部署設定，排除 CSIT 原件副本、壓測、歷史 CI／非必要實驗。乾淨去敏新 Private Repo 為 Owner 核定方向，舊 Git 歷史加密保全待核准金鑰；沒有改 PUBLIC 設定或上傳公司來源。Test Qdrant 內網化沿用 APP-01 現成方案，既有容器未重建，P0 候選續列管。
+
+Owner 最少需提供／安排：核准 age 收件人與獨立保管管道；KM_Backup 精確 NAS 共享／KM 專用最小權限認證；由平台管理者一次配置不具 Docker／sudo 權限的備份身分與 root 信任／append-only 稽核（不需 Owner 安裝工具或逐次簽章）。Neo4j 維護窗另案。DEV 登入資料存私有 0600 檔，未在公開文件或回報顯示密碼。最新驗收／SSH tunnel 見既有 Phase 5 文件；Roadmap 與治理決議已更新，無新增大型管理文件。
+
+
+## 2026-11-30：備份授權簡化（`controlled_policy` 替代控制）（歷史檢查點）
 
 Before SHA `3a852ba07e13b42d525e60403ee523395b7058bd`；Commit SHA 由包含本段的本地提交識別。依 Owner 決議移除個人電腦工具安裝與每次手動離線 Ed25519 簽章摩擦，在 `tools/km_recovery/core.py` 新增 **`controlled_policy` 受控政策授權模式**（完整保留既有 `ed25519_signed` 模式與全部容量／負載／來源識別／Qdrant `source_snapshot`／Neo4j 離線／10 項還原隔離 Gate）：以 `0600` policy SHA 鎖定、無循環 `config_scope_sha256`、`allowed_hostname`／`allowed_uid`／環境識別綁定、`allowed_resource_ids` 白名單、最長 365 天審閱效期與 `O_APPEND 0600` JSONL 稽核日誌取代每次手動簽章；新增去敏範本 `config/recovery/policy.example.json`。驗證：`tests/recovery` **64 PASS**、`tests/dev_prep` **14 PASS**（合計 78 PASS）、39 正式容器指紋 100% 一致、0 敏感命中。Phase 4 維持 PARTIAL、DR UNVERIFIED、KM DEV Not Ready；人工前置收斂為解密金鑰獨立保管位置、KM 專用 NAS 位置與 Neo4j 維護窗口三項，無 Push／Merge／正式異動。
 

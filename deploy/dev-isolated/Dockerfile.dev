@@ -1,0 +1,19 @@
+# 僅重用已核定本地映像的 Python 依賴；不帶入 /app、資料或正式設定。
+ARG KM_DEV_DEPENDENCY_IMAGE
+FROM ${KM_DEV_DEPENDENCY_IMAGE} AS dependencies
+FROM python:3.12-slim
+COPY --from=dependencies /usr/local /usr/local
+RUN apt-get update && apt-get install -y --no-install-recommends iptables util-linux && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY app/ /app/app/
+COPY src/ /app/src/
+COPY km_credentials/ /app/km_credentials/
+COPY config/ /app/config/
+COPY frontend/ /app/frontend/
+COPY dev_entry.py /app/dev_entry.py
+COPY network_guard.py /app/network_guard.py
+ARG KM_DEV_SOURCE_SHA
+ARG KM_DEV_SOURCE_MANIFEST_SHA
+LABEL org.opencontainers.image.revision=$KM_DEV_SOURCE_SHA km.dev.source_manifest=$KM_DEV_SOURCE_MANIFEST_SHA km.environment=dev_isolated
+ENV PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+CMD ["python", "/app/network_guard.py", "uvicorn", "dev_entry:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--ssl-certfile", "/run/dev-tls/cert.pem", "--ssl-keyfile", "/run/dev-tls/key.pem", "--no-access-log"]

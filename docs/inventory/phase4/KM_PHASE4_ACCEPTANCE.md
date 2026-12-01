@@ -150,3 +150,9 @@ Before SHA：`3a852ba07e13b42d525e60403ee523395b7058bd`。依 Owner 決議移除
 
 - **替代控制驗收**：新增 5 組正負單元測試（`tests/recovery` 升至 **64 PASS**，`tests/dev_prep` **14 PASS**，合計 **78 PASS**），實證覆蓋受控政策檔 SHA 鎖定、主機名／UID／環境識別綁定、資源白名單、365 天審閱效期、`O_APPEND 0600` JSONL 稽核紀錄（核准與拒絕皆留痕）、Qdrant `source_snapshot` 與還原 `manifest_sha256` 鎖定；新增去敏範本 [policy.example.json](../../../config/recovery/policy.example.json)。
 - **簡化後僅餘 3 項人工提供事項**：(1) 獨立於正式主機與備份資料的 `age` 解密私鑰保管位置；(2) KM 專屬獨立 NAS 共享位置與最小權限帳號（初期 300 GiB）；(3) 正式 Neo4j 30 分鐘低峰停機維護窗口（及是否一併核准 APP-01 `kb-qdrant` 方案 1 重建與 APP-06 Private Repo 歸屬）。正式環境 39 容器指紋無任何異動。
+
+## 2026-12-01 並行簡化決議收尾（目前有效）
+
+Phase 4 維持 PARTIAL，正式 Neo4j／Qdrant／TimescaleDB／PostgreSQL 備份、本機正式加密產物與 NAS 備份均 NOT_RUN；無有效核准加密收件人與獨立私鑰保管、KM 專用 NAS 認證，且目前會話可操作 Docker，不可充當無擴權能力的備份執行身分。工具已補固定 root 信任錨／不可改政策與 pin／核心 append-only 稽核檢查，舊同帳號 SHA 方案不能作權限控制，詳見最新 Runbook。沒有自行提權、借帳號或存正式私鑰。
+
+依 Owner 新決議，以上不阻擋僅合成資料獨立 DEV；Phase 5 實測另見既有 Phase 5 文件，不代表正式資料還原或正式部署核准。CSIT 原件不重複長期備份；保留必要知識處理結果、控制、不可重建外部技術資訊及部署來源，排除壓測／CI／非必要實驗。正式兩個攝入／暫存根目錄有限觀測零檔，不宣稱全系統無重複原件，不刪除資料。Neo4j 維護窗另排；正式災難復原仍 UNVERIFIED。

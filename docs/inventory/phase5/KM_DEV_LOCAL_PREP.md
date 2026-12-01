@@ -4,7 +4,7 @@
 
 **分開判定：**
 - **Phase 5 本地準備：PASS**（獨立 Compose 候選、隔離命名契約、DEV Secret 契約、Port 衝突檢查、資源預算、合成測試資料、離線 CSIT Stub、安全阻擋 Gate 及離線靜態驗證均完成）。
-- **Phase 5 Runtime Readiness：Not Ready（KM DEV Not Ready）**。本次未啟動任何 DEV 容器、未在共享 Docker Engine 執行 build/pull/run、未建立正式 Phase 5 Runtime，仍待 Phase 4 正式備份還原與 Owner 核准建置／啟動授權。
+- **Phase 5 僅合成資料 Runtime：Ready（2026-12-01）**。已實際建置八服務，登入／Smoke／合成資料／Stub／正式 egress 阻擋與來源對帳通過；正式資料還原與正式部署不在本次核准內。下方 2026-11-30 的候選及未啟動敘述保留為歷史紀錄，實際配置與限制以文末最新驗收為準。
 
 ## 獨立隔離架構契約
 
@@ -64,3 +64,34 @@
     ssh -N -L 28080:127.0.0.1:28080 -L 28765:127.0.0.1:28765 <授權帳號>@<受控主機位址>
     ```
   - 預定 DEV 網頁入口：`http://127.0.0.1:28080/health` 與 `http://127.0.0.1:28080/chat-v2.html`（僅於實際完成 Phase 5 Runtime 建置、啟動、隔離與 Smoke 驗收後啟用）。
+
+## 2026-12-01 實際獨立 DEV 驗收（目前有效）
+
+Owner 已明確核准 Phase 4／5 並行，僅合成資料的 DEV 不再受 APP-03 正式備份／正式資料還原阻擋。**Phase 5 合成資料 DEV：PASS／Ready；使用正式資料的還原環境：Not Ready；正式 KM 部署：未核准。** 先前 Not Ready／未啟動為歷史紀錄，以本節實測為準。沒有將 Phase 4 改成 PASS。
+
+| 項目 | 實測結果／限制 |
+|---|---|
+| Build Context／來源 | 本地 Build 成功；從既有本地 image 只取 Python 依賴，乾淨 base 不帶 /app 或資料；受控來源包採 Phase 3 已保全 Runtime 來源，其 Web SHA 符合既有證據，不以缺實例中介層的 main 舊基線替代 |
+| 登入及實例隔離 | 沿用 Control Auth／entry session／grant 驗證；獨立 DEV 簽章與帳號，程序僅接受 dev 實例；匿名資料頁及 me 為 401，瀏覽器登入／選擇 DEV／me 200／登出後 401 通過 |
+| 執行身分及控制資料 | DEV 專用認證；Control Auth 使用自身 app volume 內獨立 SQLite，另有獨立 PG 控制測試庫；不是接入正式 km_control，也不是證明已完成正式 PostgreSQL 控制資料遷移 |
+| Runtime／Health | 八個 DEV 容器已啟動；兩個 opt-in Worker 未啟動；資料服務不發布 Port。Web HTTPS 28080、Stub HTTP 28765 僅綁 127.0.0.1 |
+| 網路 | DB／Redis 僅 internal＋isolated gateway 網路；Web／Stub 另接入口網路以發布 Port，但固定 namespace guard 僅放行核定 DEV 服務 IP 與既有連線回應，其他 IPv4／IPv6 egress DROP；應用 PID 1 的 NET_ADMIN 已移除，無 Docker socket／正式掛載／GPU |
+| 正式連線阻擋 | Web／Stub 對四個正式 DB 目標及正式主入口的五項 TCP 實測均阻擋；沒有 DB／HTTP 登入或寫入。未以外部掃描取代隔離驗收；CSIT 僅指向 Stub，其他目標受相同預設 DROP |
+| 合成資料 | 獨立 PG 控制／報告、Timescale extension／hypertable／數值、Qdrant 無 Key 401／向量查詢、Neo4j 節點／關係、Redis namespace 均通過；沒有複製正式 DB 或原件 |
+| CSIT Stub | 修正既有 fixture 掛載與預設路徑不一致；下載未授權 401、已授權合成文件 200／synthetic 標記、callback 202 通過，不連正式 CSIT |
+| 網頁 | 現有 Node Playwright／Firefox 執行 Webwright 工作契約，真實表單登入／重新導向／畫面／登出測試與三張截圖；0 page error、0 failed request。頁面既有展示資料不是正式查詢結果 |
+| 資源 | 全配置含未啟動 Worker 合計 6 CPU／10 GiB；目前八服務上限 5.25 CPU／8.5 GiB，GPU 0；20 GiB 初期磁碟預算與餘裕檢查通過，未建立檔案系統硬配額 |
+| Runtime SHA | image revision 與當次本地部署 Commit、container image ID、來源包 SHA manifest 逐一對帳；Runtime 來源保全基準另留 SHA，不把私有來源包偽稱全來自公開 main |
+| 正式保護 | 原有 58 個 KM 容器識別／image／state／啟動時間／重啟數前後核對；本次只建立／重建 DEV 專用資源，不改正式、既有 Test 或其他系統 |
+
+Ready 僅限合成資料、已驗證登入／資料服務／Stub 的隔離開發範圍；LLM／GPU／正式 Gateway 刻意不接入，Worker 不啟動，真實文件攝入、完整業務回歸、CSIT E2E 與正式部署不是此次 PASS 範圍。來源包與必要證據保持受控本地，不上傳 PUBLIC Repository。單元測試最終為 recovery 67＋dev_prep 18，合計 85 PASS；實機流程另留私有證據，不混加為單元測試數。
+
+使用既有 SSH 授權連到核定主機：
+
+```bash
+ssh -N -L 28080:127.0.0.1:28080 -L 28765:127.0.0.1:28765 <授權帳號>@<受控主機位址>
+```
+
+DEV 登入頁 `https://127.0.0.1:28080/control-login.html`，登入後進 `https://127.0.0.1:28080/chat-v2.html`；Stub health 為 `http://127.0.0.1:28765/health`。Web 使用 DEV 專用 self-signed 憑證，瀏覽器可能顯示憑證提示；沒有降低 Secure Cookie 或正式 TLS 要求。DEV 登入資料僅存 Git 外 0600 檔，實際位置在受控交付回報，不公開密碼。
+
+網路選型依 [Docker Bridge 官方規範](https://docs.docker.com/engine/network/drivers/bridge/) 並以本機實測裁定；isolated 資料網路不能直接承擔入口發布，因此另加只受理入口的 DEV namespace guard，不修改主機 Firewall 或既有容器。後續容器 IP 變更須透過 Compose 受控重建 Web／Stub 重新解析白名單並重驗，不永久設定 Container IP。
