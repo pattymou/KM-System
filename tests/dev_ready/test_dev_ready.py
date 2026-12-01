@@ -171,6 +171,20 @@ class ConfigurationTests(unittest.TestCase):
         c=copy.deepcopy(self.c);c['tailscale_ip']='8.8.8.8'
         with self.assertRaises(GateError):validate_config(c)
 
+    def test_authorized_lan_accepts_only_explicit_sources(self):
+        self.c.update(network_mode='lan',bind_ip='198.51.100.10',approved_ingress_sources=['198.51.100.10/32','198.51.100.11/32'])
+        self.assertIs(validate_config(self.c),self.c)
+
+    def test_lan_wildcard_and_broad_sources_rejected(self):
+        self.c.update(network_mode='lan',bind_ip='198.51.100.10',approved_ingress_sources=['198.51.100.0/24'])
+        with self.assertRaises(GateError):validate_config(self.c)
+        self.c['approved_ingress_sources']=['198.51.100.11/32']
+        with self.assertRaises(GateError):validate_config(self.c)
+
+    def test_unknown_network_mode_rejected(self):
+        self.c['network_mode']='unrestricted'
+        with self.assertRaises(GateError):validate_config(self.c)
+
     def test_missing_credentials_is_blocked(self):
         self.c['credentials_file']=str(Path(self.temp.name)/'missing')
         with self.assertRaises(GateError):validate_config(self.c)
@@ -210,6 +224,14 @@ class ComposeScopeTests(unittest.TestCase):
         self.assertEqual(command[-2:],['--profile','dev-synthetic'])
         self.assertIn('km-dev-isolated',command)
         self.assertNotIn('dev-workers-opt-in',command)
+
+    def test_compose_host_pin_formats_and_duplicates(self):
+        from tools.km_dev_ready.docker import extra_host_map
+        expected={'identity.dev.invalid':'198.51.100.10'}
+        for value in [expected,['identity.dev.invalid:198.51.100.10'],['identity.dev.invalid=198.51.100.10']]:
+            self.assertEqual(extra_host_map(value),expected)
+        with self.assertRaisesRegex(GateError,'DUPLICATE_HOST_PIN'):
+            extra_host_map(['identity.dev.invalid=198.51.100.10','identity.dev.invalid=198.51.100.11'])
 
     def test_ingress_has_separate_project(self):
         from tools.km_dev_ready.docker import DockerBackend

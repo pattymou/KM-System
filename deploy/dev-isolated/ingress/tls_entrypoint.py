@@ -1,5 +1,7 @@
 """獨立 DEV nginx 與既有憑證輪替監看；不操作其他 nginx。"""
 import hashlib
+import os
+import ipaddress
 from pathlib import Path
 import signal
 import subprocess
@@ -12,6 +14,16 @@ def certificate_version():
     return hashlib.sha256(cert.read_bytes()).hexdigest(), key.stat().st_mtime_ns
 
 
+sources = os.getenv('KM_DEV_INGRESS_SOURCES', '')
+if os.getenv('KM_DEV_INGRESS_MODE') == 'lan' and not sources:
+    raise SystemExit('LAN 入口缺少來源限制')
+rules = []
+for raw in filter(None, sources.split(',')):
+    net = ipaddress.ip_network(raw, strict=True)
+    if net.version != 4 or net.prefixlen != 32:
+        raise SystemExit('入口只接受核准 /32 來源')
+    rules.append('allow ' + str(net) + ';')
+Path('/tmp/dev-source-allow.conf').write_text('\n'.join(rules + (['deny all;'] if rules else [])) + '\n')
 subprocess.run(['nginx', '-t'], check=True)
 process = subprocess.Popen(['nginx', '-g', 'daemon off;'])
 signal.signal(signal.SIGTERM, lambda *_: process.terminate())

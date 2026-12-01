@@ -55,7 +55,15 @@ def validate_config(c):
     u = urlsplit(c.get('public_url', ''))
     require(u.scheme == 'https' and u.hostname and re.fullmatch(r'[A-Za-z0-9.-]+', u.hostname) and not u.username and not u.password and u.port == 28443 and u.path in ('', '/') and not u.query and not u.fragment, 'PUBLIC_URL_SCOPE')
     import ipaddress
-    require(ipaddress.ip_address(c.get('tailscale_ip', '')) in ipaddress.ip_network('100.64.0.0/10'), 'TAILNET_ONLY')
+    if c.get('network_mode', 'tailnet') == 'lan':
+        bind = ipaddress.ip_address(c.get('bind_ip', ''))
+        sources = [ipaddress.ip_network(v, strict=True) for v in c.get('approved_ingress_sources', [])]
+        require(bind.version == 4 and not bind.is_unspecified and not bind.is_multicast and not bind.is_loopback, 'LAN_BIND_REQUIRED')
+        require(0 < len(sources) <= 16 and all(v.version == 4 and v.prefixlen == 32 for v in sources), 'EXPLICIT_LAN_SOURCES_REQUIRED')
+        require(str(bind)+'/32' in {str(v) for v in sources}, 'LOCAL_LAN_PROBE_REQUIRED')
+    else:
+        require(c.get('network_mode', 'tailnet') == 'tailnet', 'NETWORK_MODE')
+        require(ipaddress.ip_address(c.get('tailscale_ip', '')) in ipaddress.ip_network('100.64.0.0/10'), 'TAILNET_ONLY')
     for key in ('state_root', 'approved_source'):
         private_path(c.get(key), directory=True)
     for key in ('compose_env', 'ingress_env', 'app_env', 'credentials_file', 'approved_manifest'):

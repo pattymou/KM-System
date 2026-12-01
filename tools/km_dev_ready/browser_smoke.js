@@ -9,7 +9,7 @@ const fs = require('fs'), path = require('path');
   fs.writeFileSync(path.join(dir, 'plan.md'), '# DEV Ready 登入驗收\n\n- 固定私有 HTTPS／匿名 401\n- 真實表單登入／固定網址 callback／DEV 身分／API Commit\n- Secure Cookie／登出後 401\n');
   const {chromium} = require(c.playwright_module);
   const host = new URL(c.public_url).hostname;
-  const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${c.tailscale_ip}`]});
+  const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${(c.bind_ip || c.tailscale_ip)}`]});
   const ctx = await browser.newContext({ignoreHTTPSErrors: false, viewport: {width: 1280, height: 1800}});
   const page = await ctx.newPage(), errors = [], failed = [], log = [];
   let phase = 'initial-load';
@@ -19,10 +19,29 @@ const fs = require('fs'), path = require('path');
   try {
     const r = await page.goto(c.public_url + '/control-login.html');
     const tls = await r.securityDetails(), addr = await r.serverAddr();
-    if (!tls || addr?.ipAddress !== c.tailscale_ip) throw Error('STRICT_TLS_PRIVATE_TARGET');
+    if (!tls || addr?.ipAddress !== (c.bind_ip || c.tailscale_ip)) throw Error('STRICT_TLS_PRIVATE_TARGET');
     await page.getByRole('heading', {name: 'KM 帳號服務'}).waitFor();
     const anonymous = await page.evaluate(async () => (await fetch('/api/auth/me')).status);
     if (anonymous !== 401) throw Error('ANONYMOUS_ACCESS');
+    if (c.integration_inbound_only) {
+      const proof = await page.evaluate(async () => {
+        const health = await fetch('/integration/health');
+        const body = await health.json();
+        const routes = ['v1/ingestion-jobs','v1/document-library/jobs','v1/document-deletions','v1/equipment-aggregate-analyses','v2/document-jobs','v2/document-metadata-changes','v2/document-deletions'];
+        const denied = [];
+        for (const route of routes) {
+          for (const headers of [{'content-type':'application/json'}, {'content-type':'application/json','authorization':'Bearer malformed'}]) {
+            const response = await fetch('/api/integrations/csit/'+route,{method:'POST',headers,body:'{}'});
+            denied.push(response.status);
+          }
+        }
+        const availability = await (await fetch('/oidc/availability')).json();
+        return {health:health.status,integrationEnabled:body.integrationEnabled,denied,oidc:availability.enabled};
+      });
+      if (proof.health !== 200 || proof.integrationEnabled !== false || proof.oidc !== false || !proof.denied.every(s=>s===401)) throw Error('INBOUND_ONLY_AUTH_GATE');
+      fs.writeFileSync(path.join(dir,'integration-result.json'),JSON.stringify(proof));
+      step('整合 API：獨立 metadata DB health 200，七個入口匿名／偽造 Token 皆 401，未啟用攝入或 OIDC。');
+    }
     await page.screenshot({path: path.join(dir, 'screenshots/1_login.png')});
     step('step 1 action: 私有 HTTPS 嚴格驗證，登入頁及匿名拒絕通過。');
     await page.locator('input[name=username]').fill(cred.username);

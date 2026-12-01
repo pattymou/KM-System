@@ -7,12 +7,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends iptables util-l
 WORKDIR /app
 COPY app/ /app/app/
 COPY src/ /app/src/
+COPY km_dev_integration/ /app/km_dev_integration/
 COPY km_credentials/ /app/km_credentials/
 COPY config/ /app/config/
 COPY frontend/ /app/frontend/
 COPY dev_entry.py /app/dev_entry.py
 COPY network_guard.py /app/network_guard.py
-RUN python -m compileall -q app src km_credentials dev_entry.py network_guard.py
+RUN python -m compileall -q app src km_dev_integration km_credentials dev_entry.py network_guard.py
 ARG KM_DEV_SOURCE_SHA
 ARG KM_DEV_SOURCE_MANIFEST_SHA
 LABEL org.opencontainers.image.revision=$KM_DEV_SOURCE_SHA km.dev.source_manifest=$KM_DEV_SOURCE_MANIFEST_SHA km.environment=dev_isolated

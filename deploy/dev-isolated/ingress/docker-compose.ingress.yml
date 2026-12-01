@@ -1,4 +1,4 @@
-# 僅 Tailscale 私有 HTTPS；不修改現有 nginx、DNS、ACL 或 Firewall。
+# 獨立 DEV HTTPS；LAN 模式必須附核准來源限制，不修改正式入口。
 name: km-dev-ingress
 services:
   ingress:
@@ -11,10 +11,12 @@ services:
     container_name: km-dev-iso-ingress
     environment:
       KM_ENV: dev_isolated
+      KM_DEV_INGRESS_MODE: ${KM_DEV_INGRESS_MODE:-tailnet}
+      KM_DEV_INGRESS_SOURCES: ${KM_DEV_INGRESS_SOURCES:-}
       KM_DEV_ALLOWED_SERVICE_HOSTS: dev_web
     ports:
     - 127.0.0.1:28081:8080
-    - ${KM_DEV_TAILSCALE_IP:?必須使用既有 Tailscale IPv4}:28443:8443
+    - ${KM_DEV_BIND_IP:-${KM_DEV_TAILSCALE_IP:?必須指定核准 DEV 綁定位址}}:28443:8443
     volumes:
     - ${KM_DEV_UPSTREAM_CERT:?必須指定已核對的 DEV 公開憑證}:/run/dev-upstream-cert.pem:ro
     - ${KM_DEV_EXISTING_TLS_DIR:?必須指向核定之既有 KM 憑證目錄}:/run/dev-ingress-tls:ro

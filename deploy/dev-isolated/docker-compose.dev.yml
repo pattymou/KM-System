@@ -291,6 +291,8 @@ services:
     - NET_ADMIN
     - SETPCAP
   dev_web:
+    extra_hosts:
+    - ${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}
     build:
       context: ${KM_DEV_BUILD_CONTEXT:?必須指定受控來源包}
       dockerfile: Dockerfile.dev

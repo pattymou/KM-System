@@ -31,7 +31,9 @@ class IngressSafetyTests(unittest.TestCase):
         self.assertNotIn("proxy_ssl_verify off", self.conf)
 
     def test_only_web_backend_and_login_rate_limit(self):
-        self.assertEqual(self.conf.count("proxy_pass https://dev_web:8000;"), 2)
+        self.assertEqual(self.conf.count("proxy_pass https://dev_web:8000;"), 3)
+        self.assertIn("location = /health", self.conf)
+        self.assertIn("location / { return 404; }", self.conf)
         self.assertNotIn("dev_csit_stub", self.conf)
         self.assertIn("limit_req zone=dev_login", self.conf)
         self.assertIn("proxy_set_header X-Forwarded-Proto https;", self.conf)

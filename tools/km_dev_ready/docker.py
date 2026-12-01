@@ -25,6 +25,16 @@ INGRESS = 'km-dev-iso-ingress'
 META = ('KM_GIT_COMMIT', 'KM_RELEASE_ID', 'KM_IMAGE_DIGEST', 'KM_BUILD_TIMESTAMP')
 
 
+def extra_host_map(value):
+    if isinstance(value, dict): return value
+    result = {}
+    for row in value or []:
+        key, ip = row.split('=', 1) if '=' in row else row.rsplit(':', 1)
+        require(key not in result, 'DUPLICATE_HOST_PIN')
+        result[key] = ip
+    return result
+
+
 class DockerBackend:
     def __init__(self, config, config_file, repo):
         self.c, self.config_file, self.repo = config, str(config_file), Path(repo)
@@ -99,7 +109,11 @@ class DockerBackend:
         require(self.git('branch', '--show-current').strip() == self.c['branch'] != 'main', 'BRANCH_MISMATCH')
         require(self.git('config', '--get', 'remote.origin.url').strip() == self.c['remote'], 'REMOTE_MISMATCH')
         require(self.cmd(['docker', 'info', '--format', '{{.ID}}']).strip() == self.c['engine_id'], 'DOCKER_ENGINE_MISMATCH')
-        require(self.cmd(['tailscale', 'ip', '-4']).strip() == self.c['tailscale_ip'], 'TAILSCALE_MISMATCH')
+        if self.c.get('network_mode') == 'lan':
+            addresses = json.loads(self.cmd(['ip', '-j', '-4', 'addr', 'show']))
+            require(self.c['bind_ip'] in {v['local'] for a in addresses for v in a.get('addr_info', [])}, 'LAN_ADDRESS_MISMATCH')
+        else:
+            require(self.cmd(['tailscale', 'ip', '-4']).strip() == self.c.get('bind_ip', self.c.get('tailscale_ip')), 'TAILSCALE_MISMATCH')
         env = parse_env_contract(Path(self.c['app_env']))
         require(validate_env_contract(env, require_real_secrets=True).passed, 'DEV_ENV_GATE')
         require(env.get('KM_INSTANCE_ID') == 'dev' and env.get('KM_DEV_PUBLIC_ORIGIN') == self.c['public_url'], 'AUTH_ORIGIN_MISMATCH')
@@ -170,6 +184,17 @@ class DockerBackend:
         require(not any(n.startswith(('requirements', 'pyproject.toml', 'poetry.lock', 'uv.lock')) for n in changed), 'DEPENDENCY_REBASE_REVIEW_REQUIRED')
         runtime_changes = [n for n in changed if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/')) or (n.startswith('config/') and not n.startswith(('config/recovery/', 'config/dev-ready/')))]
         overlay_source(src, runtime_changes, lambda n: self.blob(self.c['approved_git_base'], n), lambda n: self.blob(tree, n), directory)
+        integration_root = directory / 'km_dev_integration'
+        integration_root.mkdir(mode=0o700, exist_ok=True)
+        if self.c.get('integration_inbound_only'):
+            # 核准 Runtime 同名 package 含資料區授權差異；整包以獨立 namespace 載入，不覆蓋或混用。
+            prefix = 'src/csit_integration_v1/'
+            for name in self.git('ls-tree', '-r', '--name-only', tree, '--', prefix).splitlines():
+                data = self.blob(tree, name)
+                target = integration_root / name.removeprefix(prefix)
+                require(data is not None and not target.exists(), 'INTEGRATION_PRIVATE_SOURCE_CONFLICT')
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                target.write_bytes(data); target.chmod(0o600)
         for name in ('Dockerfile.dev', 'dev_entry.py', 'network_guard.py'):
             data = self.blob(tree, 'deploy/dev-isolated/' + name)
             require(data is not None, 'BUILD_INPUT_MISSING')
@@ -220,11 +245,13 @@ class DockerBackend:
         web_id = self.cmd(['docker', 'image', 'inspect', web_tag, '--format', '{{.Id}}']).strip()
         ingress_id = self.cmd(['docker', 'image', 'inspect', ingress_tag, '--format', '{{.Id}}']).strip()
         meta = validate_release_identity(source_commit=commit, release_id=name, image_digest=web_id, build_timestamp=datetime.now(timezone.utc).isoformat())
-        release = {'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
+        self.env_copy(self.c['app_env'], root / 'app.env', {})
+        policy = {k: self.c[k] for k in ('network_mode', 'bind_ip', 'tailscale_ip', 'approved_ingress_sources', 'approved_csit_egress') if k in self.c}
+        release = {'integration_inbound_only': bool(self.c.get('integration_inbound_only')), 'network_policy': policy, 'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
                    'ingress_image': ingress_id, 'web_revision': commit, 'ingress_revision': commit, 'metadata': meta,
                    'manifest_file': str(root / 'source-manifest.json'), 'manifest_sha': manifest_sha, 'approved_git_base': self.c['approved_git_base'], 'approved_manifest_sha': digest_file(self.c['approved_manifest']), 'dependency_image_id': self.c['dependency_image_id'], 'data': self.data_state(),
                    'web_base': str(frozen / 'docker-compose.dev.yml'), 'ingress_base': str(frozen / 'ingress/docker-compose.ingress.yml'),
-                   'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {'KM_DEV_BUILD_CONTEXT': context, 'KM_DEV_SOURCE_SHA': commit, 'KM_DEV_SOURCE_MANIFEST_SHA': manifest_sha}),
+                   'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {'KM_DEV_BUILD_CONTEXT': context, 'KM_DEV_SOURCE_SHA': commit, 'KM_DEV_SOURCE_MANIFEST_SHA': manifest_sha, 'KM_DEV_APP_ENV_FILE': root / 'app.env'}),
                    'ingress_env': self.env_copy(self.c['ingress_env'], root / 'ingress.env', {'KM_DEV_INGRESS_SHA': commit})}
         self.write_overrides(release)
         self.render_gate(release)
@@ -232,6 +259,8 @@ class DockerBackend:
         return release
 
     def render_gate(self, release):
+        policy = release.get('network_policy', self.c)
+        bind_ip = policy.get('bind_ip', policy.get('tailscale_ip'))
         for target, service, expected in [('web', 'dev_web', release['web_tag']), ('ingress', 'ingress', release['ingress_tag'])]:
             d = json.loads(self.cmd(self.compose(release, target) + ['config', '--format', 'json']))
             require(service in d.get('services', {}), 'RENDERED_SERVICE_MISSING')
@@ -256,11 +285,17 @@ class DockerBackend:
                     require(source == old['Name'], 'RENDERED_FORMAL_VOLUME')
                 else: require(source == old['Source'], 'RENDERED_FORMAL_BIND')
                 require(bool(mount.get('read_only', False)) == (not old['RW']), 'RENDERED_MOUNT_MODE')
+            if target == 'ingress' and policy.get('network_mode') == 'lan':
+                require(e.get('KM_DEV_INGRESS_MODE') == 'lan' and set(e.get('KM_DEV_INGRESS_SOURCES', '').split(',')) == set(policy['approved_ingress_sources']), 'LAN_SOURCE_ACL_REQUIRED')
             if target == 'web':
+                require(json.loads(e.get('KM_DEV_CSIT_EGRESS_JSON', '[]')) == policy.get('approved_csit_egress', []), 'CSIT_EGRESS_APPROVAL_MISMATCH')
+                expected_hosts = {row['host']: row['ip'] for row in policy.get('approved_csit_egress', [])}
+                actual_hosts = extra_host_map(s.get('extra_hosts', {}))
+                require(actual_hosts == expected_hosts or (not expected_hosts and actual_hosts == {'dev_idp_unused':'127.0.0.1'}), 'CSIT_HOST_PIN_MISMATCH')
                 require(e.get('KM_INSTANCE_ID') == 'dev' and e.get('KM_CSIT_ENABLED') == 'false' and e.get('KM_CSIT_CALLBACK_ENABLED') == 'false' and e.get('KM_WORKER_CONSUME_FORMAL_QUEUE') == 'false', 'RENDERED_FORMAL_FLAGS')
                 require(e.get('KM_GIT_COMMIT') == release['commit'] or release.get('baseline'), 'RENDERED_REVISION')
             for port in s.get('ports', []):
-                require(port['host_ip'] in ('127.0.0.1', self.c['tailscale_ip']), 'RENDERED_PUBLISHING')
+                require(port['host_ip'] in ('127.0.0.1', bind_ip), 'RENDERED_PUBLISHING')
 
     def snapshot(self):
         file = self.state / 'last_good.json'
@@ -312,6 +347,9 @@ class DockerBackend:
         for name, key in [(WEB, 'web'), (INGRESS, 'ingress')]:
             d = self.inspect(name)
             require(d['Image'] == release[key + '_image'] and d['Config']['Labels'].get('org.opencontainers.image.revision') == release[key + '_revision'], 'RUNTIME_SHA_MISMATCH')
+            if key == 'ingress':
+                policy = release.get('network_policy', self.c)
+                require(d['HostConfig']['PortBindings']['8443/tcp'] == [{'HostIp': policy.get('bind_ip', policy.get('tailscale_ip')), 'HostPort': '28443'}], 'RUNTIME_INGRESS_BIND_MISMATCH')
         if release.get('manifest_file'):
             manifest = json.loads(private_path(release['manifest_file']).read_text())
             script = "import json,sys,hashlib;from pathlib import Path;print(json.dumps({p:hashlib.sha256((Path('/app')/p).read_bytes()).hexdigest() for p in json.load(sys.stdin)}))"
@@ -323,12 +361,25 @@ class DockerBackend:
         require(self.input_hashes() == self.inputs, 'CREDENTIAL_OR_CONFIG_CHANGED')
         require(self.data_state() == release['data'], 'DEV_DATA_MISMATCH')
         self.isolation_probe()
+        if release.get('integration_inbound_only'):
+            # 使用既有公司內網 DNS pin，標準 CA／hostname 驗證；只查公開 Discovery／JWKS。
+            script = '''import os,json,requests
+s=requests.Session();s.trust_env=False
+issuer=os.environ['KM_CSIT_AUTHORITY']
+r=s.get(issuer+'.well-known/openid-configuration',timeout=5,verify=True,allow_redirects=False);r.raise_for_status();d=r.json();assert d['issuer']==issuer and 'S256' in d['code_challenge_methods_supported']
+r=s.get(os.environ['KM_CSIT_JWKS_URI'],timeout=5,verify=True,allow_redirects=False);r.raise_for_status();assert r.json()['keys']
+print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
+            proof=json.loads(self.cmd(['docker','exec',WEB,'python','-c',script],timeout=20))
+            atomic_json(Path(release['directory'])/'identity-dev-probe.json',proof)
         self.browser(release)
         atomic_json(Path(release['directory']) / 'verification.json', {'status': 'PASS', 'commit': release['commit'], 'web_image': release['web_image'], 'ingress_image': release['ingress_image'], 'data_preserved': True, 'protected_unchanged': True, 'credentials_preserved': True})
 
     def browser(self, release):
         run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
-        env = {**self.env, 'KM_DEV_READY_CONFIG': self.config_file, 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
+        policy = release.get('network_policy', self.c)
+        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only'))}
+        atomic_json(run / 'browser-config.json', effective)
+        env = {**self.env, 'KM_DEV_READY_CONFIG': str(run / 'browser-config.json'), 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
         try:
             out = self.runner.run(['node', str(self.repo / 'tools/km_dev_ready/browser_smoke.js')], env, 90)
             (run / 'browser.log').write_bytes(out)
@@ -367,7 +418,7 @@ class DockerBackend:
                 require(h['NanoCpus'] > 0 and h['Memory'] > 0, 'MISSING_RESOURCE_LIMIT')
                 for binds in (d['NetworkSettings']['Ports'] or {}).values():
                     for port in binds or []:
-                        require(port['HostIp'] in ('127.0.0.1', self.c['tailscale_ip']), 'PUBLIC_BIND_REJECTED')
+                        require(port['HostIp'] in ('127.0.0.1', self.c.get('bind_ip'), self.c.get('tailscale_ip')), 'PUBLIC_BIND_REJECTED')
                         require(int(port['HostPort']) in (28080, 28081, 28443, 28765), 'UNKNOWN_PORT')
                 require(all(n.startswith('km-dev-isolated_') for n in d['NetworkSettings']['Networks']), 'FORMAL_NETWORK')
                 if name in MUTABLE:

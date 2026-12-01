@@ -1,5 +1,17 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
+## 2026-12-01：統一 CSIT＋KM DEV（本次接續，驗收中）
+
+Before SHA `249b4f2dda7303af007cdb0c43bfa1b5ab611c5e`，主機／Workspace／Repository／分支與 Web／入口 Runtime 已核對相符，起始乾淨。Owner 本次核准公司 LAN 的隔離 HTTPS、獨立 Integration API／Worker 及指定 CSIT DEV 出站；取代舊 Tailnet 必要性，但不授權正式網路、3030 KM、正式 DB／服務或公共 DNS 變更。真實位址、Client 設定、age 金鑰與證據一律放 Git 外受控位置。
+
+沿用既有 OIDC／Integration／Phase 6 流程。新增 LAN 模式之精確 /32 來源 ACL，容器 namespace INPUT 與 Nginx 雙重限制；不以非 RFC1918 的公司網段推論外網不可達，不信任 X-Forwarded-For。CSIT DEV IdP 只以核定 hostname→IP 與 HTTPS Port 出站，仍預設 DROP；資料層／Stub 不開放 Port。Discovery 經 LAN 嚴格 TLS 實測成功，Issuer、端點、S256 與已公布 Scope 符合 Owner 指令。各 inbound v1/v2／metadata／deletion／aggregate API 既有規則已接受 km.ingestion.submit，未放寬 Scope；完整真實簽發 Token 的 client_id／principal_type／aud／scope 尚待端到端驗證。
+
+在既有隔離 DEV PG 內建立獨立 integration metadata DB，五個既有 migration 實際成功；未改既有正式 DB 或 DEV 已存資料表。DEV Web 增掛既有 Integration API，反向代理保留標準 API 路徑；保持 enabled=false／doclib_enabled=false，僅可做公開 JWKS 驗證及拒絕測試，不接收工作、不消費正式 Queue。既有私有 Web 來源只有同名 Integration package 的 zones／入口檔且含資料區授權差異；部署前來源 Gate 正確拒絕覆蓋。改將 Git 候選樹的完整既有套件放入 km_dev_integration 獨立 namespace，以相對匯入沿用原實作，不混用版本、不覆蓋私有登入／資料區隔離；原檔仍納入 Runtime manifest 核對。Worker Compose 沿用既有 runtime，使用專用資料 Volume、核定映像、Secret 唯讀 mount 且禁止自動建立不存在 Secret 路徑；尚未啟動，不能標 Worker PASS。
+
+保留 Local Login 與現有身分／帳密。OIDC 交易 Cookie 的公開 /oidc/ 路徑由代理轉送控制面，Redirect URI 以最終入口 /oidc/callback 登錄；沒有借用既有服務憑證或填入假 Secret，未啟用 OIDC。已產生僅 DEV Client Secret 加密交付用途之臨時 age 金鑰，私鑰 0600／目錄 0700，合成加解密回圈 PASS；與正式備份金鑰完全分離，沒有將私鑰提交或回報。
+
+真實跨系統 E2E 暫受三項前置限制：KM outbound 與互動式 OIDC Client Secret 尚未經 age 交付；公司內網 DNS 尚需將固定入口名稱解析至核定 LAN 位址（本機 DNS 仍指公開位址，不改公共 DNS／hosts／特殊捷徑）；真實 CSIT Launcher、身分首次人工綁定及 KM Local grant 須實際驗證。CSIT Runtime SHA 與 831/831 為 Owner 提供的上游基準，本次不冒稱重跑 CSIT 測試或取得 CSIT 部署證據。先完成其餘安全項目、Phase 6 部署與真實登入／拒絕／隔離測試，最終結果再更新；不得將 inbound-only、Stub 或伺服器名稱映射測試當成統一 SSO／真實 E2E PASS。
+
 ## 2026-12-01：Phase 7 CSIT × KM DEV 整合（目前適用）
 
 **Phase 7 PARTIAL；KM 端與隔離四庫 Stub E2E 全數 PASS；真實跨系統 CSIT DEV × 新隔離 KM DEV E2E BLOCKED。** Before SHA `7aa56e36e86b71c9ad1650eca3af6f06f60f853f`，Workspace／patty/first-task 起始乾淨；本次 Commit 與部署驗收由共用 `tools.km_dev_ready run` 執行並與外部 `result.json` 對帳，不在文件自我嵌入尚未產生的 SHA。

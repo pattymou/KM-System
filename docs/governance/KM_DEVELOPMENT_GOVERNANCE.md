@@ -106,3 +106,7 @@ Owner 已授權沿用僅合成資料 KM DEV，自動執行必要測試、安全�
 流程沿用現有 Compose／Guard／依賴與核准私有 Runtime 來源，只部署 DEV Web／獨立入口，不啟用 Worker／GPU／正式 LLM、不重建 DB／不變更憑證或帳密。固定 Project／Engine／Workspace／branch 與單一跨工作樹部署鎖；禁止 main、PUBLIC Push／Merge、正式環境操作。功能改動需在受控 test_suites 登錄相關、已審查不連正式服務的測試；不得為通過 Gate 刪除核心測試或降低 TLS／登入／隔離標準。私有來源與 Git 基準衝突／依賴基底變更須停下受影響部署並完成審查，不盲目覆蓋舊登入基線。
 
 部署異動前持久化上版 image ID／設定；失敗回復原版並再次驗證固定 HTTPS、帳號、資料與正式隔離。回復失敗不得標 Ready，保留 journal；中斷後先 recover，不直接覆蓋未知半套狀態。無授權資料遷移不自動 DDL／資料回退，Phase 4 正式備份持續並行且不阻擋本次合成 DEV。實際驗收紀錄以 Roadmap／PROJECT_MEMORY 與私有結果對帳，不以腳本存在宣稱 Phase 6 PASS。
+
+## 2026-12-01 統一 DEV 授權補充
+
+本次 Owner 核准獨立 LAN HTTPS 與指定 CSIT DEV Integration／Worker／OIDC，並不授權正式環境或其他 Worker。精確來源 ACL 必須在發布之容器 namespace 與代理實際生效，明確設定 DEV hostname、IP 及 HTTPS Port；不以 LAN 名稱或非 RFC1918 位址推論安全。Client Secret 只經專用 age 交付，OIDC／會消費工作的 Worker 在 Secret、身分／授權及測試齊備前保持關閉，保留 Local Login。舊「禁止 Worker／只用 Stub」限制只對本次明確核准之 DEV 整合有條件調整；正式 Queue／DB／NAS／LLM／GPU 仍禁止。每次修改仍走共用 DEV Ready，受阻項目獨立標示，不可標真實 E2E PASS。

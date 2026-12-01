@@ -30,4 +30,9 @@ def login_page():
 def index():
     return RedirectResponse("/control-login.html")
 
+if os.getenv("KM_DEV_CSIT_INBOUND_ENABLED") == "true":
+    # 沿用正式契約實作，但只使用本隔離 DEV 的設定及專用 metadata DB。
+    from km_dev_integration.runtime import application
+    app.mount("/integration", application())
+
 app.mount("/", data_app)

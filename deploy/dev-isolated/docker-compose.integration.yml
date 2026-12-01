@@ -1,0 +1,48 @@
+# 憑證／來源基準／端到端前置未驗收前，不啟動此 profile。
+name: km-dev-isolated
+services:
+  dev_csit_integration_worker:
+    image: ${KM_DEV_INTEGRATION_IMAGE:?必須使用與已部署 DEV Commit 相同之不可變映像}
+    pull_policy: never
+    container_name: km-dev-iso-integration-worker
+    profiles: [dev-integration-approved]
+    command: [python, /app/network_guard.py, python, -m, km_dev_integration.runtime]
+    env_file:
+    - ${KM_DEV_INTEGRATION_ENV:?必須提供核定之隔離 DEV 整合設定}
+    environment:
+      KM_ENV: dev_isolated
+      KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
+      KM_DEV_ALLOWED_SERVICE_HOSTS: dev_control_db,dev_timescaledb,dev_qdrant,dev_neo4j,dev_redis
+    extra_hosts:
+    - ${KM_DEV_IDP_HOST_MAPPING:?必須核定 DEV IdP 的名稱與位址}
+    - ${KM_DEV_CSIT_HOST_MAPPING:?必須核定 CSIT DEV 的名稱與位址}
+    volumes:
+    - type: bind
+      source: ${KM_DEV_CSIT_SECRET_FILE:?必須完成加密交付}
+      target: /run/dev-csit/client-secret
+      read_only: true
+      bind:
+        create_host_path: false
+    - km_dev_iso_integration_data:/var/lib/km/dev-integration
+    networks: [km_dev_iso_internal, km_dev_iso_edge]
+    cpus: 0.25
+    mem_limit: 512m
+    pids_limit: 128
+    read_only: true
+    tmpfs: [/tmp:size=64m, /app/logs:size=16m]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETPCAP, DAC_OVERRIDE]
+    restart: 'no'
+    logging:
+      driver: local
+      options: {max-size: 10m, max-file: '2'}
+networks:
+  km_dev_iso_internal:
+    external: true
+    name: km-dev-isolated_km_dev_iso_internal
+  km_dev_iso_edge:
+    external: true
+    name: km-dev-isolated_km_dev_iso_edge
+volumes:
+  km_dev_iso_integration_data:
