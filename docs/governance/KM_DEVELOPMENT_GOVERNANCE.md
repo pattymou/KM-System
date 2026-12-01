@@ -98,3 +98,11 @@ exit=137 不得直接當 OOM；應交叉檢查 OOMKilled、memory limit、restar
 ## 2026-12-01 Owner 決議補充
 
 接手 Phase 4／5 可在安全隔離下並行；已授權僅合成資料的 km-dev-isolated Build／Runtime，不再以正式備份／異地／正式還原全部完成作前置。實際授權與測試 Gate 依最新 Roadmap；不授權正式資料還原、正式部署或既有容器變更。CSIT 為原始文件／業務資料唯一權威，KM 不維護第二套長期原件庫，只保留技術處理結果、必要控制及無法由 CSIT 重建的外部技術資訊；既有副本先記錄、不擅刪。備份排除重複原件、壓測、歷史 CI 與非必要實驗；只用核准 KM 專用 NAS／金鑰身分，不借其他系統帳號。
+
+## 2026-12-01 Phase 6：開發完成必跑 DEV Ready
+
+Owner 已授權沿用僅合成資料 KM DEV，自動執行必要測試、安全／Build Gate、本地 Commit、限定 DEV 部署、Health／真實登入 Smoke、Commit／image／Runtime 檔案 SHA 對帳及失敗自動回復。**Codex、Gemini 及其他 Agent 完成每次已授權開發任務前，必須使用共用 `python3 -B -m tools.km_dev_ready run` 流程；不能只提交文件或把未部署標為 Ready。** `--files` 必須列本次全部明確變更，`--message` 使用繁體中文；受控設定預設於使用者 repo 外 state 目錄，不在入口各維護另一套規則。
+
+流程沿用現有 Compose／Guard／依賴與核准私有 Runtime 來源，只部署 DEV Web／獨立入口，不啟用 Worker／GPU／正式 LLM、不重建 DB／不變更憑證或帳密。固定 Project／Engine／Workspace／branch 與單一跨工作樹部署鎖；禁止 main、PUBLIC Push／Merge、正式環境操作。功能改動需在受控 test_suites 登錄相關、已審查不連正式服務的測試；不得為通過 Gate 刪除核心測試或降低 TLS／登入／隔離標準。私有來源與 Git 基準衝突／依賴基底變更須停下受影響部署並完成審查，不盲目覆蓋舊登入基線。
+
+部署異動前持久化上版 image ID／設定；失敗回復原版並再次驗證固定 HTTPS、帳號、資料與正式隔離。回復失敗不得標 Ready，保留 journal；中斷後先 recover，不直接覆蓋未知半套狀態。無授權資料遷移不自動 DDL／資料回退，Phase 4 正式備份持續並行且不阻擋本次合成 DEV。實際驗收紀錄以 Roadmap／PROJECT_MEMORY 與私有結果對帳，不以腳本存在宣稱 Phase 6 PASS。

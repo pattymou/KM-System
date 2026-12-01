@@ -1,0 +1,57 @@
+/* 既有 Chromium／私有名稱映射；保留 TLS、登入與實例驗證，不輸出憑證或 Cookie。 */
+const fs = require('fs'), path = require('path');
+(async () => {
+  const c = JSON.parse(fs.readFileSync(process.env.KM_DEV_READY_CONFIG));
+  const cred = JSON.parse(fs.readFileSync(c.credentials_file));
+  const expected = JSON.parse(process.env.KM_DEV_EXPECTED_COMMIT);
+  const dir = process.env.KM_DEV_SMOKE_OUTPUT;
+  fs.mkdirSync(path.join(dir, 'screenshots'), {recursive: true, mode: 0o700});
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# DEV Ready 登入驗收\n\n- 固定私有 HTTPS／匿名 401\n- 真實表單登入／固定網址 callback／DEV 身分／API Commit\n- Secure Cookie／登出後 401\n');
+  const {chromium} = require(c.playwright_module);
+  const host = new URL(c.public_url).hostname;
+  const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${c.tailscale_ip}`]});
+  const ctx = await browser.newContext({ignoreHTTPSErrors: false, viewport: {width: 1280, height: 1800}});
+  const page = await ctx.newPage(), errors = [], failed = [], log = [];
+  let phase = 'initial-load';
+  const step = s => { log.push(s); fs.writeFileSync(path.join(dir, 'final_script_log.txt'), log.join('\n')); };
+  page.on('pageerror', () => errors.push('PAGE_ERROR'));
+  page.on('requestfailed', r => failed.push({path: new URL(r.url()).pathname, reason: r.failure()?.errorText, phase}));
+  try {
+    const r = await page.goto(c.public_url + '/control-login.html');
+    const tls = await r.securityDetails(), addr = await r.serverAddr();
+    if (!tls || addr?.ipAddress !== c.tailscale_ip) throw Error('STRICT_TLS_PRIVATE_TARGET');
+    await page.getByRole('heading', {name: 'KM 帳號服務'}).waitFor();
+    const anonymous = await page.evaluate(async () => (await fetch('/api/auth/me')).status);
+    if (anonymous !== 401) throw Error('ANONYMOUS_ACCESS');
+    await page.screenshot({path: path.join(dir, 'screenshots/1_login.png')});
+    step('step 1 action: 私有 HTTPS 嚴格驗證，登入頁及匿名拒絕通過。');
+    await page.locator('input[name=username]').fill(cred.username);
+    await page.locator('input[name=password]').fill(cred.password);
+    phase = 'login-transition';
+    await page.getByRole('button', {name: '登入', exact: true}).click();
+    await page.waitForURL(c.public_url + '/chat-v2.html', {timeout: 30000});
+    await page.waitForLoadState('networkidle', {timeout: 10000}).catch(() => {});
+    phase = 'dashboard';
+    const identity = await page.evaluate(async () => {const r = await fetch('/api/auth/me'); return {status: r.status, data: await r.json()};});
+    const version = await page.evaluate(async () => {const r = await fetch('/api/v1/version'); return {status: r.status, data: await r.json()};});
+    if (identity.status !== 200 || identity.data.instance_id !== 'dev') throw Error('DEV_IDENTITY');
+    if (version.status !== 200 || version.data.data.commit !== expected) throw Error('API_RUNTIME_COMMIT_MISMATCH');
+    const cookies = await ctx.cookies();
+    for (const name of ['km_control_session', 'km_entry_session']) {
+      const cookie = cookies.find(c => c.name === name);
+      if (!cookie?.secure || !cookie.httpOnly) throw Error('COOKIE_SECURITY');
+    }
+    await page.screenshot({path: path.join(dir, 'screenshots/2_ready.png')});
+    step('step 2 action: 固定網址登入、DEV 身分、API Commit 與 Secure Cookie 通過。');
+    phase = 'logout-transition';
+    await page.evaluate(async () => {await fetch('/api/auth/logout', {method: 'POST'}); await fetch('/_control/api/auth/logout', {method: 'POST'});});
+    const logout = await page.goto(c.public_url + '/chat-v2.html');
+    if (logout.status() !== 401) throw Error('LOGOUT_OR_CACHE');
+    await page.screenshot({path: path.join(dir, 'screenshots/3_logout.png')});
+    const canceled = failed.filter(r => r.reason === 'net::ERR_ABORTED' && ['login-transition', 'logout-transition'].includes(r.phase));
+    const unexpected = failed.filter(r => !canceled.includes(r));
+    if (errors.length || unexpected.length) throw Error('BROWSER_ERRORS');
+    step('step 3 action: 登出後拒絕、沒有頁面例外或非預期網路失敗；導頁取消另列。');
+    fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({passed: true, tls, actual_address: addr, api_commit: expected, page_errors: errors, failed_requests: unexpected, navigation_cancellations: canceled}, null, 2));
+  } finally { await browser.close(); }
+})().catch(() => { console.error('DEV 瀏覽器驗收失敗，請查受控紀錄。'); process.exit(1); });

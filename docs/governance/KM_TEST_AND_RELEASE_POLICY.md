@@ -42,3 +42,11 @@
 | `.github/workflows/phase1-runtime-status.yml` | 歷史 Phase 1 manifest、條件式正式唯讀 collector 與 snapshot push | 不屬本次接手 Phase 1；未查變數／執行紀錄，不宣稱正在啟用或同步 |
 
 Phase 6 才整合自動測試／部署與核准機制；先盤點可重用腳本、權限、觸發條件與 artifacts，再實作缺少的 Gate。不得本次順手改 workflow、觸發 self-hosted runner 或自動發布狀態。
+
+## Phase 6 共用本地自動流程（2026-12-01）
+
+單一入口：`python3 -B -m tools.km_dev_ready run --message "完成本次開發並驗證 DEV Ready" --files 本次明確檔案清單`。Codex／Gemini 共用，設定使用 Git 外受控 config；[去敏範本](../../config/dev-ready/config.example.json) 未配置即拒絕。流程依序執行核心與相關測試→私有來源衝突／Secret／資源／Compose Gate→實際 Build→本地 Commit→以 Commit 重標建置版本→只更新 Web／入口→TLS／登入／API Commit／實際 source hash／資料／隔離與既有服務驗收。只有最後全部通過才發布 DEV_READY。
+
+`--rehearse-rollback` 額外建置只在 DEV 使用的啟動失敗映像，實際啟動失敗後由同一回復機制恢復上版，核對 image ID／SHA、Health、真實登入、帳密及資料保持；不放寬驗收。共用鎖防止不同設定／工作樹同時部署，source tree 在測試／建置／Commit 間變更即拒絕。凍結來源／Compose／版本化 image 保留在私有 release 目錄，失敗不刪上一版、Volume 或有效備份；沒有自動 prune。
+
+目前部署範圍是 DEV Web／入口；資料庫、Stub 與 Worker 保持。依賴、私有 Runtime 衝突或 migration 不能靠重標 SHA 略過，需相應 Gate／審查；既有業務 pytest fixture 不因方便而在主機執行。核心 unittest 明確限定三個安全套件；功能任務另登錄相關安全測試。所有 image／來源／設定 evidence 私有保存，不傳 PUBLIC Repository。主機斷電／SIGKILL 無法保證當下執行程式，持久化 journal 在下一次執行先回復；`recover` 亦可主動續接，未驗證不標成功。

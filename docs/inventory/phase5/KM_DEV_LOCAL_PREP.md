@@ -109,3 +109,7 @@ DEV 登入頁 `https://127.0.0.1:28080/control-login.html`，登入後進 `https
 伺服器驗證：嚴格 curl 憑證鏈／hostname、實際連至 Tailscale IP 的 Chromium（ignoreHTTPSErrors=false）、固定網域登入→callback→DEV me→登出後 401、page error 0、非預期 failed request 0（導頁取消另列）；以相同 host-resolver-rules 測試 Owner 捷徑的解析方式，不是 ATP 跨機結果。另有 26 項 DEV／入口測試、nginx -t、Port 綁定／來源 SHA／容器指紋紀錄。原 DEV Web 程式 SHA 沿用合成資料 Runtime 基準；入口 image revision 對應本次提交，兩者不混稱。
 
 實際網址與一次性捷徑參數在受控交付回報。若 ATP 已具既有 Tailnet 路徑，之後直接點桌面捷徑開固定 HTTPS；若沒有，服務端不能在不擴權的條件下替 ATP 建立路徑，需 Owner 確認／登入既有 Tailscale，不能猜測已可達。沒有要求新遠端權限或安裝工具，亦未修改公司公共 DNS／正式服務。登入帳號及密碼沿用既有 DEV，密碼只留原 0600 私有檔。
+
+## 2026-12-01 Phase 6 DEV Ready 流程（驗收中）
+
+沿用既有固定 HTTPS、帳密、SQLite／資料庫、網路與 Volume；新增共用 `tools.km_dev_ready` 本地入口。只部署 Web／獨立入口，資料層與 Stub 不重建；單一鎖、凍結來源與設定、image ID、API Commit、來源 manifest、資料基準與正式容器指紋對帳，失敗自動回復並重驗。所有 Agent 依共同治理規範使用，不新增互相矛盾的入口政策。測試／實際部署／啟動失敗回復演練尚待本次實跑；此檢查點不宣稱 PASS。Owner 回報 Windows 專用捷徑已完成，不重新要求 Windows 遠端權限。

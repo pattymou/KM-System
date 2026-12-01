@@ -1,5 +1,12 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
+## 2026-12-01：Phase 6 自動 DEV Ready（執行中）
+
+Before SHA 096aa36da8f6ee6c3284d35b177d728a83011da5，既有 Workspace／patty/first-task 起始乾淨。Owner 回報 Windows 專用瀏覽器捷徑已完成，沿用固定私有 HTTPS，不再要求 Windows 操作權限。已讀共同治理及既有 Compose／Guard／測試／部署腳本，舊腳本包含其他服務與 Worker，未套用。新增 tools.km_dev_ready 作共用本地流程，Codex／Gemini 入口仍指同一權威規範。
+
+當前是實作檢查點：只允許 DEV Web／入口更新，保留資料庫／帳密／憑證／Stub／Volume，不啟 Worker／GPU／正式 LLM；單一跨工作樹鎖、來源衝突與依賴 Gate、必要測試／Build／Commit、image／API SHA／source manifest、正式隔離與真實登入，失敗回復 image／設定並重驗。持久化 journal 先復原中斷，不自動還原 DB 或刪 Volume。24 個新純單元測試已通過，實際部署與啟動失敗回復尚未執行，不能宣稱 Phase 6 PASS。Phase 4 正式備份並行不阻擋本次合成 DEV。下一步執行完整流程與實際故障映像演練，結果更新既有文件後再次發布最終 Commit；無 Push／Merge／正式服務異動。
+
+
 ## 2026-12-01：固定私有 HTTPS 入口（目前適用）
 
 Before SHA a3689532fdd156a0fef755022d521664c1898d38，patty/first-task，起始乾淨；本次 Commit 以包含本段提交識別。Owner 暫不啟用 Tailscale Serve、不建立 Windows 遠端權限，要求沿用既有 Tailnet／TLS，不公開 Internet、不改 Firewall／正式服務。**獨立私有 HTTPS 伺服器已啟動；ATP／Owner 自行跨機驗收，未測項目不標 PASS。** 原合成資料 DEV 基準維持，無 Push／Merge。

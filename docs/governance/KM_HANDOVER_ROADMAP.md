@@ -10,7 +10,7 @@
 | Phase 3 | 版控與可重建部署 | 本地準備 PASS（缺件已同步縮斂）；實際可重建性 UNVERIFIED | 補足 source／Compose／override／image provenance，隔離重建驗證，不以 main 覆蓋現行系統 |
 | Phase 4 | 備份與還原 | PARTIAL：工具已補信任分離 Gate；正式備份待金鑰／受保護執行身分／KM NAS | 與僅合成資料 Phase 5 可並行；Neo4j 停機另核准，不阻擋 DEV |
 | Phase 5 | 建立真正的 KM DEV | 合成資料 DEV PASS／Ready；正式資料還原／正式部署未核准 | 正式資料還原與正式部署仍未核准；不得視為相同 Gate |
-| Phase 6 | 自動化測試及部署 | 未開始 | 實作必要 Gate、最小權限 CI、核准發布、Runtime SHA／Smoke／rollback artifacts |
+| Phase 6 | 自動化測試及部署 | 實作／實際 DEV Ready 部署與故障回復驗收中 | 共同本地流程、限定 DEV、Runtime SHA、真實 Smoke／Rollback；未提前宣稱 PASS |
 | Phase 7 | CSIT × KM 整合驗收 | 未開始 | 雙方核定契約、環境與身分，成功／拒絕／重試／冪等／刪除／回呼情境對帳並共同驗收 |
 
 Phase 2 Ready 只表示治理文件已可支援下一次受控盤點，不表示已執行 Phase 2，也不等於 DEV Ready 或部署授權。任何階段未通過，顯性記錄阻塞，不變更驗收定義。

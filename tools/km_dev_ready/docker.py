@@ -1,0 +1,406 @@
+"""沿用現有 DEV Compose／Guard／核准私有來源；不提供任意環境部署介面。"""
+from __future__ import annotations
+import copy
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import time
+import unittest
+import uuid
+from datetime import datetime, timezone
+import yaml
+from app.core.release_metadata import validate_release_identity
+from tools.km_recovery.adapters import Runner
+from tools.km_recovery.core import GateError, require, private_path, digest_file, metrics
+from tools.km_dev_prep.guard import parse_env_contract, validate_env_contract, validate_dev_compose
+from .core import atomic_json, scan_added, overlay_source, MUTABLE
+
+WEB = 'km-dev-iso-web'
+INGRESS = 'km-dev-iso-ingress'
+META = ('KM_GIT_COMMIT', 'KM_RELEASE_ID', 'KM_IMAGE_DIGEST', 'KM_BUILD_TIMESTAMP')
+
+
+class DockerBackend:
+    def __init__(self, config, config_file, repo):
+        self.c, self.config_file, self.repo = config, str(config_file), Path(repo)
+        self.state = Path(config['state_root'])
+        self.env = {'PATH': os.environ.get('PATH', os.defpath), 'HOME': str(Path.home()),
+                    'DOCKER_HOST': 'unix:///var/run/docker.sock', 'PYTHONDONTWRITEBYTECODE': '1'}
+        self.protected = None
+        self.inputs = None
+        self.test_counts = {}
+        self.runner = Runner()
+
+    def cmd(self, argv, *, input=None, timeout=180, log=None):
+        # 沿用已測試的行程群組／timeout 清理，避免中斷後舊部署命令繼續執行。
+        if input is not None:
+            # 固定 DEV stdin 程式僅傳遞非 Secret 路徑／探測目標；不經 shell。
+            import signal
+            p = subprocess.Popen(['nice', '-n', '19', 'ionice', '-c', '3', *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=self.env, start_new_session=True)
+            try:
+                out, _ = p.communicate(input, timeout=timeout)
+                require(p.returncode == 0, 'COMMAND_FAILED')
+            except BaseException:
+                if p.poll() is None:
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+                raise
+            finally:
+                for stream in (p.stdin, p.stdout):
+                    if stream and not stream.closed: stream.close()
+        else:
+            out = self.runner.run(argv, self.env, timeout).decode()
+        if log:
+            fd = os.open(log, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'w') as f: f.write(out)
+        return out
+
+    def git(self, *args):
+        return self.cmd(['git', '-C', str(self.repo), *args])
+
+    def head(self): return self.git('rev-parse', 'HEAD').strip()
+    def tree(self): return self.git('write-tree').strip()
+
+    def blob(self, revision, name):
+        r = subprocess.run(['git', '-C', str(self.repo), 'show', revision + ':' + name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self.env)
+        return r.stdout if r.returncode == 0 else None
+
+    def inspect(self, name):
+        return json.loads(self.cmd(['docker', 'inspect', name]))[0]
+
+    def fingerprints(self):
+        ids = self.cmd(['docker', 'ps', '-aq', '--filter', 'name=km-', '--filter', 'name=kb-']).split()
+        out = {}
+        for id in ids:
+            d = self.inspect(id)
+            if d['Name'].lstrip('/') in MUTABLE: continue
+            out[d['Name']] = {'id': d['Id'], 'image': d['Image'], 'state': d['State']['Status'],
+                              'started': d['State']['StartedAt'], 'restarts': d['RestartCount']}
+        return out
+
+    def input_hashes(self):
+        return {key: digest_file(private_path(self.c[key])) for key in ('app_env', 'credentials_file', 'compose_env', 'ingress_env')}
+
+    def pending(self):
+        names = set(self.git('diff', '--name-only', 'HEAD').splitlines())
+        names.update(self.git('ls-files', '--others', '--exclude-standard').splitlines())
+        return names
+
+    def working_stamp(self):
+        return {name: digest_file(self.repo / name) if (self.repo / name).is_file() else None for name in sorted(self.pending())}
+
+    def preflight(self):
+        require(Path(self.git('rev-parse', '--show-toplevel').strip()) == self.repo == Path(self.c['workspace']), 'WORKSPACE_MISMATCH')
+        require(self.git('branch', '--show-current').strip() == self.c['branch'] != 'main', 'BRANCH_MISMATCH')
+        require(self.git('config', '--get', 'remote.origin.url').strip() == self.c['remote'], 'REMOTE_MISMATCH')
+        require(self.cmd(['docker', 'info', '--format', '{{.ID}}']).strip() == self.c['engine_id'], 'DOCKER_ENGINE_MISMATCH')
+        require(self.cmd(['tailscale', 'ip', '-4']).strip() == self.c['tailscale_ip'], 'TAILSCALE_MISMATCH')
+        env = parse_env_contract(Path(self.c['app_env']))
+        require(validate_env_contract(env, require_real_secrets=True).passed, 'DEV_ENV_GATE')
+        require(env.get('KM_INSTANCE_ID') == 'dev' and env.get('KM_DEV_PUBLIC_ORIGIN') == self.c['public_url'], 'AUTH_ORIGIN_MISMATCH')
+        require(env.get('KM_OIDC_ENABLED') == 'false', 'OIDC_UNAPPROVED')
+        require(validate_dev_compose(self.repo / 'deploy/dev-isolated/docker-compose.dev.yml', runtime_authorized=True, max_mem_gib=10).passed, 'COMPOSE_GATE')
+        m = metrics(self.state)
+        require(m['free_bytes'] >= 40 * 1024**3 and m['available_memory_bytes'] >= 20 * 1024**3 and m['load_per_cpu'] <= .7, 'RESOURCE_HEADROOM')
+        for name, project, service in [(WEB, 'km-dev-isolated', 'dev_web'), (INGRESS, 'km-dev-ingress', 'ingress')]:
+            d = self.inspect(name); labels = d['Config']['Labels']
+            require(labels.get('com.docker.compose.project') == project and labels.get('com.docker.compose.service') == service, 'RUNTIME_TARGET_MISMATCH')
+        self.start_head = self.head()
+        self.protected, self.inputs = self.fingerprints(), self.input_hashes()
+        self.assert_runtime_safety()
+        atomic_json(self.state / 'preflight.json', {'status': 'PASS', 'head': self.head(), 'protected_container_count': len(self.protected), 'inputs_sha256': self.inputs})
+
+    def tests(self):
+        stamp = self.working_stamp()
+        core_suites = ['tests/recovery', 'tests/dev_prep', 'tests/dev_ready']
+        suites = self.c.get('test_suites', core_suites)
+        require(set(core_suites).issubset(suites), 'CORE_TEST_SUITES_REQUIRED')
+        changed_runtime = [n for n in self.pending() if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/'))]
+        require(not changed_runtime or bool(set(suites) - set(core_suites)), 'RELATED_TEST_SUITE_REQUIRED')
+        for directory in suites:
+            require(directory.startswith('tests/') and '..' not in Path(directory).parts and (self.repo / directory).is_dir(), 'TEST_SCOPE_REQUIRED')
+            # unittest discovery 明確限定，不載入專案 root conftest／正式 DB fixture。
+            script = "import unittest,sys; r=unittest.TextTestRunner(verbosity=1).run(unittest.TestLoader().discover(sys.argv[1]));print('KM_TEST_COUNT='+str(r.testsRun));sys.exit(not r.wasSuccessful())"
+            output = self.cmd(['python3', '-B', '-W', 'error::ResourceWarning', '-c', script, directory])
+            count = int(output.split('KM_TEST_COUNT=')[-1].strip())
+            require(count > 0, 'EMPTY_TEST_SUITE')
+            self.test_counts[directory] = count
+        require(stamp == self.working_stamp(), 'SOURCE_CHANGED_DURING_TESTS')
+        self.test_stamp = stamp
+        atomic_json(self.state / 'tests.json', {'status': 'PASS', 'counts': self.test_counts})
+
+    def stage(self, files):
+        names = set(files)
+        require(names == self.pending(), 'EXPLICIT_FILES_REQUIRED')
+        for name in names:
+            p = Path(name)
+            require(not p.is_absolute() and '..' not in p.parts and not any(x.is_symlink() for x in [self.repo / p, *(self.repo / p).parents]), 'UNSAFE_STAGE_PATH')
+        require(self.working_stamp() == self.test_stamp, 'SOURCE_CHANGED_AFTER_TESTS')
+        if names: self.git('add', '--', *sorted(names))
+        scan_added(self.git('diff', '--cached', '--unified=0'))
+        self.git('diff', '--cached', '--check')
+        require(not self.git('diff', '--name-only').strip(), 'UNSTAGED_CHANGES')
+        return self.tree()
+
+    def commit(self, message):
+        if self.git('diff', '--cached', '--name-only').strip():
+            require(bool(message.strip()), 'COMMIT_MESSAGE_REQUIRED')
+            self.git('commit', '-m', message)
+        require(not self.git('status', '--porcelain').strip(), 'DIRTY_AFTER_COMMIT')
+        return self.head()
+
+    def source(self, tree, directory):
+        src = private_path(self.c['approved_source'], directory=True)
+        baseline = json.loads(private_path(self.c['approved_manifest']).read_text())
+        actual_files = {str(p.relative_to(src)) for p in src.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc'}
+        require(actual_files == set(baseline), 'UNREVIEWED_SOURCE_FILE')
+        require(not any(p.is_symlink() for p in src.rglob('*')), 'SOURCE_SYMLINK')
+        for name, expected in baseline.items():
+            require(not Path(name).is_absolute() and '..' not in Path(name).parts, 'SOURCE_PATH_TRAVERSAL')
+            require(digest_file(src / name) == expected, 'APPROVED_SOURCE_DRIFT')
+        shutil.copytree(src, directory, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        changed = self.git('diff', '--name-only', self.c['approved_git_base'], tree).splitlines()
+        require(not any(n.startswith(('requirements', 'pyproject.toml', 'poetry.lock', 'uv.lock')) for n in changed), 'DEPENDENCY_REBASE_REVIEW_REQUIRED')
+        runtime_changes = [n for n in changed if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/')) or (n.startswith('config/') and not n.startswith(('config/recovery/', 'config/dev-ready/')))]
+        overlay_source(src, runtime_changes, lambda n: self.blob(self.c['approved_git_base'], n), lambda n: self.blob(tree, n), directory)
+        for name in ('Dockerfile.dev', 'dev_entry.py', 'network_guard.py'):
+            data = self.blob(tree, 'deploy/dev-isolated/' + name)
+            require(data is not None, 'BUILD_INPUT_MISSING')
+            (directory / name).write_bytes(data)
+        manifest = {str(p.relative_to(directory)): digest_file(p) for p in sorted(directory.rglob('*')) if p.is_file()}
+        atomic_json(directory.parent / 'source-manifest.json', manifest)
+        return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+
+    def env_copy(self, source, dest, updates):
+        values = parse_env_contract(Path(source)); values.update({k: str(v) for k, v in updates.items()})
+        require(all('\n' not in k and '\n' not in v for k, v in values.items()), 'ENV_FORMAT')
+        dest.write_text('\n'.join(k + '=' + v for k, v in values.items()) + '\n'); dest.chmod(0o600)
+        return str(dest)
+
+    def freeze(self, tree, directory):
+        directory.mkdir(mode=0o700)
+        for name in ['docker-compose.dev.yml', 'network_guard.py', 'ingress/docker-compose.ingress.yml', 'ingress/Dockerfile', 'ingress/nginx.conf', 'ingress/tls_entrypoint.py']:
+            p = directory / name; p.parent.mkdir(mode=0o700, exist_ok=True)
+            data = self.blob(tree, 'deploy/dev-isolated/' + name); require(data is not None, 'DEPLOY_INPUT_MISSING'); p.write_bytes(data); p.chmod(0o600)
+
+    def compose(self, release, target):
+        key = 'web' if target == 'web' else 'ingress'
+        project = 'km-dev-isolated' if key == 'web' else 'km-dev-ingress'
+        return ['docker', 'compose', '--project-name', project, '--env-file', release[key + '_env'], '-f', release[key + '_base'], '-f', release[key + '_override']] + (['--profile', 'dev-synthetic'] if key == 'web' else [])
+
+    def write_overrides(self, release):
+        root = Path(release['directory'])
+        for key, service in [('web', 'dev_web'), ('ingress', 'ingress')]:
+            body = {'image': release[key + '_tag'], 'pull_policy': 'never'}
+            if key == 'web': body['environment'] = release['metadata']
+            file = root / (key + '-override.yml'); file.write_text(yaml.safe_dump({'services': {service: body}}, sort_keys=False)); file.chmod(0o600)
+            release[key + '_override'] = str(file)
+        return release
+
+    def build(self, tree, commit, provisional=False):
+        name = ('precommit-' if provisional else 'release-') + uuid.uuid4().hex
+        root = self.state / name; root.mkdir(mode=0o700)
+        context = root / 'context'; manifest_sha = self.source(tree, context)
+        frozen = root / 'deploy'; self.freeze(tree, frozen)
+        web_tag, ingress_tag = 'km-dev-iso-web:' + name, 'km-dev-iso-ingress:' + name
+        env = parse_env_contract(Path(self.c['compose_env'])); dependency = env['KM_DEV_DEPENDENCY_IMAGE']
+        require(self.cmd(['docker', 'image', 'inspect', dependency, '--format', '{{.Id}}']).strip() == self.c['dependency_image_id'], 'DEPENDENCY_IMAGE_DRIFT')
+        self.cmd(['docker', 'build', '--network=default', '--file', str(context / 'Dockerfile.dev'), '--tag', web_tag,
+                  '--build-arg', 'KM_DEV_DEPENDENCY_IMAGE=' + dependency, '--build-arg', 'KM_DEV_SOURCE_SHA=' + commit,
+                  '--build-arg', 'KM_DEV_SOURCE_MANIFEST_SHA=' + manifest_sha, str(context)], timeout=900, log=root / 'web-build.log')
+        self.cmd(['docker', 'build', '--file', str(frozen / 'ingress/Dockerfile'), '--tag', ingress_tag,
+                  '--build-arg', 'KM_DEV_INGRESS_SHA=' + commit, str(frozen)], timeout=900, log=root / 'ingress-build.log')
+        web_id = self.cmd(['docker', 'image', 'inspect', web_tag, '--format', '{{.Id}}']).strip()
+        ingress_id = self.cmd(['docker', 'image', 'inspect', ingress_tag, '--format', '{{.Id}}']).strip()
+        meta = validate_release_identity(source_commit=commit, release_id=name, image_digest=web_id, build_timestamp=datetime.now(timezone.utc).isoformat())
+        release = {'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
+                   'ingress_image': ingress_id, 'web_revision': commit, 'ingress_revision': commit, 'metadata': meta,
+                   'manifest_file': str(root / 'source-manifest.json'), 'manifest_sha': manifest_sha, 'approved_git_base': self.c['approved_git_base'], 'approved_manifest_sha': digest_file(self.c['approved_manifest']), 'dependency_image_id': self.c['dependency_image_id'], 'data': self.data_state(),
+                   'web_base': str(frozen / 'docker-compose.dev.yml'), 'ingress_base': str(frozen / 'ingress/docker-compose.ingress.yml'),
+                   'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {'KM_DEV_BUILD_CONTEXT': context, 'KM_DEV_SOURCE_SHA': commit, 'KM_DEV_SOURCE_MANIFEST_SHA': manifest_sha}),
+                   'ingress_env': self.env_copy(self.c['ingress_env'], root / 'ingress.env', {'KM_DEV_INGRESS_SHA': commit})}
+        self.write_overrides(release)
+        self.render_gate(release)
+        atomic_json(root / 'release.json', release)
+        return release
+
+    def render_gate(self, release):
+        for target, service, expected in [('web', 'dev_web', release['web_tag']), ('ingress', 'ingress', release['ingress_tag'])]:
+            d = json.loads(self.cmd(self.compose(release, target) + ['config', '--format', 'json']))
+            require(service in d.get('services', {}), 'RENDERED_SERVICE_MISSING')
+            s = d['services'][service]
+            require(s['image'] == expected and s.get('read_only') is True, 'RENDERED_SCOPE')
+            require(not s.get('privileged') and not s.get('devices') and not s.get('network_mode'), 'RENDERED_PRIVILEGE')
+            require(float(s['cpus']) <= (0.75 if target == 'web' else .15), 'RENDERED_CPU')
+            require(int(s['mem_limit']) <= (1536 * 1024**2 if target == 'web' else 96 * 1024**2), 'RENDERED_MEMORY')
+            e = s.get('environment', {})
+            require(e.get('KM_ENV') == 'dev_isolated', 'RENDERED_ENV')
+            allowed_caps = {'DAC_OVERRIDE', 'NET_ADMIN', 'SETPCAP'} | ({'CHOWN', 'SETUID', 'SETGID'} if target == 'ingress' else set())
+            require(set(s.get('cap_add', [])) <= allowed_caps and 'ALL' in s.get('cap_drop', []), 'RENDERED_CAPABILITIES')
+            require('no-new-privileges:true' in s.get('security_opt', []), 'RENDERED_SECURITY_OPTIONS')
+            require(not ((s.get('deploy') or {}).get('resources') or {}).get('reservations', {}).get('devices'), 'RENDERED_GPU')
+            expected_mounts = {m['Destination']: m for m in self.c['mounts'][WEB if target == 'web' else INGRESS]}
+            require(len(s.get('volumes', [])) == len(expected_mounts), 'RENDERED_MOUNT_COUNT')
+            for mount in s.get('volumes', []):
+                old = expected_mounts.get(mount['target']); require(old is not None, 'RENDERED_MOUNT_TARGET')
+                source = mount.get('source')
+                if mount['type'] == 'volume':
+                    source = d['volumes'][source]['name']
+                    require(source == old['Name'], 'RENDERED_FORMAL_VOLUME')
+                else: require(source == old['Source'], 'RENDERED_FORMAL_BIND')
+                require(bool(mount.get('read_only', False)) == (not old['RW']), 'RENDERED_MOUNT_MODE')
+            if target == 'web':
+                require(e.get('KM_INSTANCE_ID') == 'dev' and e.get('KM_CSIT_ENABLED') == 'false' and e.get('KM_CSIT_CALLBACK_ENABLED') == 'false' and e.get('KM_WORKER_CONSUME_FORMAL_QUEUE') == 'false', 'RENDERED_FORMAL_FLAGS')
+                require(e.get('KM_GIT_COMMIT') == release['commit'] or release.get('baseline'), 'RENDERED_REVISION')
+            for port in s.get('ports', []):
+                require(port['host_ip'] in ('127.0.0.1', self.c['tailscale_ip']), 'RENDERED_PUBLISHING')
+
+    def snapshot(self):
+        file = self.state / 'last_good.json'
+        if file.exists():
+            result = json.loads(private_path(file).read_text())
+            require(self.inspect(WEB)['Image'] == result['web_image'] and self.inspect(INGRESS)['Image'] == result['ingress_image'], 'LAST_GOOD_RUNTIME_MISMATCH')
+            return result
+        root = self.state / ('baseline-' + uuid.uuid4().hex); root.mkdir(mode=0o700)
+        self.freeze(self.start_head, root / 'deploy')
+        w, i = self.inspect(WEB), self.inspect(INGRESS)
+        values = dict(v.split('=', 1) for v in w['Config']['Env'])
+        result = {'directory': str(root), 'baseline': True, 'commit': w['Config']['Labels']['org.opencontainers.image.revision'],
+                  'web_tag': 'km-dev-iso-web:baseline-' + uuid.uuid4().hex, 'web_image': w['Image'],
+                  'ingress_tag': 'km-dev-iso-ingress:baseline-' + uuid.uuid4().hex, 'ingress_image': i['Image'],
+                  'web_revision': w['Config']['Labels']['org.opencontainers.image.revision'], 'ingress_revision': i['Config']['Labels']['org.opencontainers.image.revision'],
+                  'metadata': {k: values.get(k) for k in META}, 'data': self.data_state(),
+                  'web_base': str(root / 'deploy/docker-compose.dev.yml'), 'ingress_base': str(root / 'deploy/ingress/docker-compose.ingress.yml'),
+                  'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {}), 'ingress_env': self.env_copy(self.c['ingress_env'], root / 'ingress.env', {})}
+        self.write_overrides(result); atomic_json(root / 'release.json', result)
+        return result
+
+    def apply(self, release):
+        for key in ('web', 'ingress'):
+            self.cmd(['docker', 'tag', release[key + '_image'], release[key + '_tag']])
+        self.render_gate(release)
+        # 僅明確兩個服務；禁止整個 Project up/down 或資料層變更。
+        self.cmd(self.compose(release, 'web') + ['up', '-d', '--no-deps', '--no-build', '--pull', 'never', 'dev_web'])
+        self.wait_web(release)
+        self.cmd(self.compose(release, 'ingress') + ['up', '-d', '--no-deps', '--force-recreate', '--no-build', '--pull', 'never', 'ingress'])
+
+    def restore(self, release): self.apply(release)
+
+    def wait_web(self, release):
+        end = time.monotonic() + self.c['health_timeout_s']
+        while time.monotonic() < end:
+            d = self.inspect(WEB)
+            if d['State']['Status'] == 'exited':
+                atomic_json(Path(release['directory']) / 'failed-container.json', {'image': d['Image'], 'exit_code': d['State']['ExitCode'], 'status': 'exited'})
+                raise GateError('CANDIDATE_EXITED')
+            if d['Image'] == release['web_image'] and d['State'].get('Health', {}).get('Status') == 'healthy': return
+            time.sleep(.5)
+        raise GateError('WEB_HEALTH_TIMEOUT')
+
+    def verify(self, release):
+        self.wait_web(release)
+        end = time.monotonic() + self.c['health_timeout_s']
+        while self.inspect(INGRESS)['State'].get('Health', {}).get('Status') != 'healthy':
+            require(time.monotonic() < end, 'INGRESS_HEALTH_TIMEOUT'); time.sleep(.5)
+        for name, key in [(WEB, 'web'), (INGRESS, 'ingress')]:
+            d = self.inspect(name)
+            require(d['Image'] == release[key + '_image'] and d['Config']['Labels'].get('org.opencontainers.image.revision') == release[key + '_revision'], 'RUNTIME_SHA_MISMATCH')
+        if release.get('manifest_file'):
+            manifest = json.loads(private_path(release['manifest_file']).read_text())
+            script = "import json,sys,hashlib;from pathlib import Path;print(json.dumps({p:hashlib.sha256((Path('/app')/p).read_bytes()).hexdigest() for p in json.load(sys.stdin)}))"
+            paths = [p for p in manifest if p != 'Dockerfile.dev']
+            actual = json.loads(self.cmd(['docker', 'exec', '-i', WEB, 'python', '-c', script], input=json.dumps(paths)))
+            require(all(actual[k] == manifest[k] for k in paths), 'RUNTIME_FILES_MISMATCH')
+        self.assert_runtime_safety()
+        require(self.fingerprints() == self.protected, 'PROTECTED_RUNTIME_MISMATCH')
+        require(self.input_hashes() == self.inputs, 'CREDENTIAL_OR_CONFIG_CHANGED')
+        require(self.data_state() == release['data'], 'DEV_DATA_MISMATCH')
+        self.isolation_probe()
+        self.browser(release)
+        atomic_json(Path(release['directory']) / 'verification.json', {'status': 'PASS', 'commit': release['commit'], 'web_image': release['web_image'], 'ingress_image': release['ingress_image'], 'data_preserved': True, 'protected_unchanged': True, 'credentials_preserved': True})
+
+    def browser(self, release):
+        run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
+        env = {**self.env, 'KM_DEV_READY_CONFIG': self.config_file, 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
+        try:
+            out = self.runner.run(['node', str(self.repo / 'tools/km_dev_ready/browser_smoke.js')], env, 90)
+            (run / 'browser.log').write_bytes(out)
+        except GateError:
+            raise GateError('BROWSER_SMOKE_FAILED') from None
+        data = json.loads((run / 'result.json').read_text()); require(data.get('passed') is True, 'BROWSER_SMOKE_FAILED')
+
+    def fault_release(self, good):
+        root = self.state / ('fault-' + uuid.uuid4().hex); root.mkdir(mode=0o700)
+        (root / 'Dockerfile').write_text('FROM ' + good['web_tag'] + '\nLABEL km.dev.fault="startup-exit78"\nCMD ["python", "-c", "raise SystemExit(78)"]\n')
+        tag = 'km-dev-iso-web:fault-' + uuid.uuid4().hex
+        self.cmd(['docker', 'build', '-t', tag, str(root)], log=root / 'build.log')
+        bad = copy.deepcopy(good); bad.update(directory=str(root), web_tag=tag, web_image=self.cmd(['docker', 'image', 'inspect', tag, '--format', '{{.Id}}']).strip())
+        self.write_overrides(bad); atomic_json(root / 'release.json', bad)
+        return bad
+
+    def assert_runtime_safety(self):
+        total_cpu, total_mem = 0, 0
+        for project in ('km-dev-isolated', 'km-dev-ingress'):
+            ids = self.cmd(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).split()
+            for id in ids:
+                d = self.inspect(id); name = d['Name'].lstrip('/'); h = d['HostConfig']
+                require(not any(w in name for w in ('worker', 'celery', 'beat')), 'WORKER_RUNNING')
+                require(not h.get('DeviceRequests') and not h.get('Devices') and not h.get('Privileged'), 'GPU_OR_PRIVILEGED')
+                total_cpu += h['NanoCpus'] / 1e9; total_mem += h['Memory']
+                require(h['NanoCpus'] > 0 and h['Memory'] > 0, 'MISSING_RESOURCE_LIMIT')
+                for binds in (d['NetworkSettings']['Ports'] or {}).values():
+                    for port in binds or []:
+                        require(port['HostIp'] in ('127.0.0.1', self.c['tailscale_ip']), 'PUBLIC_BIND_REJECTED')
+                        require(int(port['HostPort']) in (28080, 28081, 28443, 28765), 'UNKNOWN_PORT')
+                require(all(n.startswith('km-dev-isolated_') for n in d['NetworkSettings']['Networks']), 'FORMAL_NETWORK')
+                if name in MUTABLE:
+                    require(h['ReadonlyRootfs'] and 'ALL' in h['CapDrop'], 'ROOTFS_OR_CAPABILITIES')
+                    actual = [{k: m.get(k) for k in ('Type', 'Name', 'Source', 'Destination', 'RW')} for m in d['Mounts']]
+                    require(sorted(actual, key=lambda x: x['Destination']) == sorted(self.c['mounts'][name], key=lambda x: x['Destination']), 'FORMAL_OR_CHANGED_MOUNT')
+                    flags = int(self.cmd(['docker', 'exec', name, 'python3', '-c', "from pathlib import Path;print(next(l for l in Path('/proc/1/status').read_text().splitlines() if l.startswith('CapBnd:')).split()[1])"]).strip(), 16)
+                    require(not flags & (1 << 12), 'NET_ADMIN_NOT_DROPPED')
+        require(total_cpu <= 6 and total_mem <= 10 * 1024**3, 'RESOURCE_BUDGET_EXCEEDED')
+
+    def data_state(self):
+        script = '''import os,json,sqlite3,hashlib,psycopg,requests,redis
+from neo4j import GraphDatabase
+out={}
+url=os.environ['KM_CONTROL_DB_URL'];assert url.startswith('sqlite:////app/data/')
+with sqlite3.connect('file:'+url.removeprefix('sqlite:///')+'?mode=ro',uri=True) as c:
+ rows=c.execute('SELECT user_id,username,status,is_admin,session_epoch FROM km_users ORDER BY user_id').fetchall()
+ grants=c.execute('SELECT user_id,instance_id,role,active FROM km_instance_grants ORDER BY user_id,instance_id').fetchall()
+ out['accounts_grants_sha256']=hashlib.sha256(json.dumps([rows,grants]).encode()).hexdigest()
+for name,key in [('pg_control','KM_DEV_DATABASE_URL'),('pg_reports','KB_REPORT_REGISTRY_URL'),('timescale','TIMESCALEDB_URL')]:
+ with psycopg.connect(os.environ[key],options='-c default_transaction_read_only=on -c statement_timeout=3000') as c:
+  out[name]=c.execute('SELECT count(*) FROM km_dev_synthetic').fetchone()[0]
+  if name=='timescale':out['metrics']=c.execute('SELECT count(*) FROM km_dev_metrics').fetchone()[0]
+r=requests.get(os.environ['QDRANT_URL']+'/collections/dev_iso_smoke',headers={'api-key':os.environ['QDRANT_API_KEY']},timeout=3);r.raise_for_status();out['points']=r.json()['result']['points_count']
+with GraphDatabase.driver(os.environ['NEO4J_URI'],auth=('neo4j',os.environ['NEO4J_PASSWORD'])) as d:
+ with d.session(default_access_mode='READ') as s:
+  out['graph']=s.run('MATCH (d:KMDevSynthetic)-[:DEV_MENTIONS]->(e:KMDevEntity) RETURN count(*) AS n').single()['n']
+out['redis']=hashlib.sha256(redis.from_url(os.environ['REDIS_URL']).get('km:dev:smoke') or b'').hexdigest()
+print(json.dumps(out))'''
+        return json.loads(self.cmd(['docker', 'exec', WEB, 'python', '-c', script], timeout=30))
+
+    def isolation_probe(self):
+        targets = []
+        for t in self.c['blocked_targets']:
+            if 'container' in t:
+                d = self.inspect(t['container'])
+                require(d['Name'].lstrip('/').startswith(('km-', 'kb-')) and d['Name'].lstrip('/') not in MUTABLE, 'PROBE_TARGET_SCOPE')
+                targets += [{'host': n['IPAddress'], 'port': t['port']} for n in d['NetworkSettings']['Networks'].values() if n.get('IPAddress')]
+            else: targets.append({'host': t['host'], 'port': t['port']})
+        script = '''import socket,json,sys
+rows=[]
+for t in json.load(sys.stdin):
+ try:s=socket.create_connection((t['host'],t['port']),timeout=.35);s.close();rows.append(False)
+ except OSError:rows.append(True)
+print(json.dumps(rows))'''
+        for name in (WEB, INGRESS):
+            result = json.loads(self.cmd(['docker', 'exec', '-i', name, 'python3', '-c', script], input=json.dumps(targets), timeout=20))
+            require(result and all(result), 'FORMAL_EGRESS_REACHABLE')
