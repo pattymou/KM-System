@@ -29,7 +29,7 @@ from src.csit_integration_v1.doclib_worker import DocLibWorker
 from src.csit_integration_v1.doclib_metadata import make_semantic_extractor
 
 ROOT=Path(__file__).resolve().parents[2]
-MIGRATIONS=("20261007_csit_integration_v1.sql","20261014_csit_integration_v1_nullable_lineage.sql","20261104_csit_document_library_v1.sql","20261105_csit_integration_v2.sql")
+MIGRATIONS=("20261007_csit_integration_v1.sql","20261014_csit_integration_v1_nullable_lineage.sql","20261104_csit_document_library_v1.sql","20261105_csit_integration_v2.sql","20261117_csit_equipment_aggregate_analysis.sql")
 
 class MemoryQdrant:
     def __init__(self):self.points={}
@@ -63,7 +63,7 @@ def stub_semantic(text):
 
 class StaticAuth:
     def __init__(self,token):self.token=token
-    def headers(self):return {"Authorization":"Bearer "+self.token}
+    def headers(self,scopes=None):return {"Authorization":"Bearer "+self.token}
 class StaticValidator:
     def __init__(self,token):self.token=token
     def validate(self,token):
@@ -94,7 +94,8 @@ class LocalKm:
         self.store=Path(tempfile.mkdtemp(prefix="csit-km-"))
         self.settings=Settings(enabled=True,doclib_enabled=True,db_url=self.dsn,csit_base_url=csit_base_url,storage_root=str(self.store),
             retry_delays=tuple(retry_delays),callback_retry_delays=tuple(callback_delays),poll_seconds=poll,timeout=10,chunk_size=400,
-            analysis_results_enabled=True) # the local KM stands in for a KM whose CSIT has deployed the Correlation Resolver
+            deletion_callback_scopes=("csit.km.deletion-status.write",),
+            analysis_results_enabled=True,equipment_aggregate_enabled=True) # the local KM stands in for a KM whose CSIT has deployed the Correlation Resolver
         self.repo=V2Repository(self.dsn);self.q=MemoryQdrant();self.port=km_port
         self.server=serve(km_app(self.settings,Repository(self.dsn),StaticValidator(token),doclib=self.repo),km_port)
         client=DocLibClient(self.settings,StaticAuth(token))

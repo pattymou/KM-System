@@ -206,10 +206,13 @@ def main():
 
     # 17 replacement events: TestReportCommitted / DocumentLibraryFileUploaded on the v2 route, with supersedes
     tn=new("report-v2.txt",text+" revised report",sourceType="TestReport",supersedesDocId=tr,autoRun=True)["id"]
-    check("17 a replacement Test Report goes on the v2 route and completes",final(tn) and kms(tn)=="Completed" and not bad(tn),bad(tn) or kms(tn))
+    check("17 a replacement Test Report on the v2 route is safely rejected (REPLACEMENT_NOT_SUPPORTED, retryable=false)",
+          final(tn) and kms(tn)=="Failed" and (doc(tn)["jobs"][-1].get("error") or {}).get("code")=="REPLACEMENT_NOT_SUPPORTED"
+          and (doc(tn)["jobs"][-1].get("error") or {}).get("retryable") is False and not bad(tn),
+          bad(tn) or doc(tn)["jobs"][-1].get("error") or kms(tn))
     posts=[t for t in traffic() if t["method"]=="POST" and t["path"].endswith("/v2/document-jobs") and (t["request"] or {}).get("document",{}).get("id")==tn]
     check("17 its eventType is TestReportCommitted and it names supersedes",posts and posts[0]["request"]["eventType"]=="TestReportCommitted" and posts[0]["request"]["supersedes"]["oldDocumentId"]==tr)
-    check("17 the old report's index (written through v1) is retired, the new one is active",wait(lambda:km.q.states().get(tr)=="Superseded") and km.q.states().get(tn)=="Active",km.q.states())
+    check("17 the old report's index (written through v1) stays active when replacement is unsupported",km.q.states().get(tr)=="Active" and tn not in km.q.ids(),km.q.states())
     lib=new("lib-old.txt",text+" library one",autoRun=True)["id"];final(lib)
     ln=new("lib-new.txt",text+" library two",sourceType="DocumentLibraryFile",supersedesDocId=lib,autoRun=True)["id"]
     check("17 a replacement library file goes on the v2 route as DocumentLibraryFileUploaded",final(ln) and kms(ln)=="Completed" and not bad(ln),bad(ln))

@@ -1,6 +1,16 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-01：Phase 6 自動 DEV Ready（目前適用）
+## 2026-12-01：Phase 7 CSIT × KM DEV 整合（目前適用）
+
+**Phase 7 PARTIAL；KM 端與隔離四庫 Stub E2E 全數 PASS；真實跨系統 CSIT DEV × 新隔離 KM DEV E2E BLOCKED。** Before SHA `7aa56e36e86b71c9ad1650eca3af6f06f60f853f`，Workspace／patty/first-task 起始乾淨；本次 Commit 與部署驗收由共用 `tools.km_dev_ready run` 執行並與外部 `result.json` 對帳，不在文件自我嵌入尚未產生的 SHA。
+
+1. **既有資產與實作修正**：沿用 `src/csit_integration_v1`（v1 / v1.3 / v1.4 / v1.4.1 / Equipment Aggregate）與 `tools/csit_simulator`，不重寫既有架構。四份 canonical schema 與固定 CSIT commit 同步 PASS。修正 `tools/csit_simulator/km_local.py`（補 `20261117_csit_equipment_aggregate_analysis.sql`、`deletion_callback_scopes`、`equipment_aggregate_enabled`、`StaticAuth.headers(scopes=None)`）與 `drill.py` #17（對齊 `v2_pipeline.py` 對 v2 TestReport 換版之 `REPLACEMENT_NOT_SUPPORTED` 安全拒絕）；升級 `deploy/dev-isolated/csit_stub.py` 支援記憶體臨時 RS256 JWKS、`client_credentials`、scope 檢核、v1/v2 下載與全部 Callback 路由、Idempotency-Key 去重與 503/409 故障注入（100% 向下相容 Phase 5/6 測試）；新增 `tests/phase7_csit_dev`（6 PASS）與 `tools/phase7_stub_e2e.py`。
+2. **Stub E2E 與真實跨系統 DEV E2E 分離判定**：
+   - **Stub E2E（PASS）**：於完全獨立、無外網、零正式資源的臨時四庫隔離環境（PG 16 + TimescaleDB 2.17.2 + Qdrant 1.16.2 + Neo4j 2026.03.1，GPU 0、無正式 LLM）實測：`tests/csit_v1` + `tests/csit_simulator` 724 PASS、真實 Neo4j/TimescaleDB 寫入測試 15/15 PASS、`tools.csit_simulator.drill` 85/85 PASS、`tools.phase7_stub_e2e`（真實 HTTPS RS256 Shared Identity、401/403 拒簽、獨立 deletion scope token、設備跨文件綜合分析 7-key/11-key 嚴格契約、衝突偵測、未匹配文件排除、503 重試、409 `stale_manifest` 停止、四庫寫入與同步刪除歸零 `cleanupVerified=true`、v1 冪等不復活與 v2 410 直接拒絕）**32/32 PASS**。演練結束已全數銷毀臨時容器與網路，零殘留。
+   - **真實跨系統 DEV E2E（BLOCKED）**：既有運作中之 `km-csit-integration-api`／`km-csit-v1-dev-worker-1` 掛接既有 DA40 資料層與正式 LLM Gateway，屬受保護既有服務且嚴禁借用其憑證或資料層；新隔離 `km-dev-isolated` 尚待 CSIT 端註冊獨立 DEV Client Credentials／Audience、配置獨立 KM DEV 目標位址與 Correlation Resolver，並獲授權配置受控出站白名單與獨立隔離 DEV Integration API／Worker 後再行雙方聯測。已集中交付最小且完整的 CSIT 端開發／設定配合指令（未在 KM Workspace 修改任何 CSIT 程式碼）。
+3. **本機測試與 DEV 部署**：本機離線測試合計 126 PASS（recovery 67 + dev_prep 26 + dev_ready 27 + phase7_csit_dev 6，零 `ResourceWarning`），並透過 `tools.km_dev_ready run` 完成本地提交、DEV Web／Ingress 部署與嚴格 HTTPS Smoke Test；65 個受保護容器、帳密與合成資料狀態不變，無 Push／Merge／正式異動。
+
+## 2026-12-01：Phase 6 自動 DEV Ready（歷史基準，DEV 自動化機制續用）
 
 **Phase 6 PASS；KM DEV Ready 僅限既有合成資料隔離 DEV。** Before SHA `096aa36da8f6ee6c3284d35b177d728a83011da5`，Workspace／patty/first-task 起始乾淨。首輪完整部署 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c` 已實際成功，117 項測試（recovery 67、dev_prep 26、dev_ready 24）、真實 Build／安全 Gate／本地 Commit／部署／Health／嚴格 HTTPS 表單登入與登出／Runtime source manifest 與 API SHA 均 PASS。本段收尾文件也透過同一流程提交並部署；最終 SHA 以包含本段的提交與 Git 外 result.json／Runtime 對帳，不在文件內自我嵌入尚未產生的 SHA。
 
