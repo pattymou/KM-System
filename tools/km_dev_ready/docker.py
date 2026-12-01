@@ -196,10 +196,11 @@ class DockerBackend:
                 require(data is not None and not target.exists(), 'INTEGRATION_PRIVATE_SOURCE_CONFLICT')
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 target.write_bytes(data); target.chmod(0o600)
-        for name in ('Dockerfile.dev', 'dev_entry.py', 'network_guard.py'):
+        for name in ('Dockerfile.dev', 'dev_entry.py', 'network_guard.py', 'integration_worker.py'):
             data = self.blob(tree, 'deploy/dev-isolated/' + name)
             require(data is not None, 'BUILD_INPUT_MISSING')
             (directory / name).write_bytes(data)
+        (directory / 'dev-numeric-rules.json').write_bytes(self.blob(tree, 'config/csit-integration-v1.numeric-rules.json'))
         manifest = {str(p.relative_to(directory)): digest_file(p) for p in sorted(directory.rglob('*')) if p.is_file()}
         atomic_json(directory.parent / 'source-manifest.json', manifest)
         return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
@@ -413,7 +414,11 @@ print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
             ids = self.cmd(['docker', 'ps', '-aq', '--filter', 'label=com.docker.compose.project=' + project]).split()
             for id in ids:
                 d = self.inspect(id); name = d['Name'].lstrip('/'); h = d['HostConfig']
-                require(not any(w in name for w in ('worker', 'celery', 'beat')), 'WORKER_RUNNING')
+                approved_worker = name == 'km-dev-iso-integration-worker' and self.c.get('integration_worker_authorized') is True and d['Config']['Labels'].get('com.docker.compose.service') == 'dev_csit_integration_worker'
+                require(approved_worker or not any(w in name for w in ('worker', 'celery', 'beat')), 'WORKER_RUNNING')
+                if approved_worker:
+                    require(not d['HostConfig'].get('PortBindings') and all(m['RW'] is False or m.get('Name','').endswith('km_dev_iso_integration_data') for m in d['Mounts']), 'WORKER_MOUNT_SCOPE')
+                    self.assert_process_safety(d, allow_stopped=allow_stopped)
                 require(not h.get('DeviceRequests') and not h.get('Devices') and not h.get('Privileged'), 'GPU_OR_PRIVILEGED')
                 total_cpu += h['NanoCpus'] / 1e9; total_mem += h['Memory']
                 require(h['NanoCpus'] > 0 and h['Memory'] > 0, 'MISSING_RESOURCE_LIMIT')

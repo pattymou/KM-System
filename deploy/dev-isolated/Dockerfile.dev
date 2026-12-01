@@ -13,6 +13,8 @@ COPY config/ /app/config/
 COPY frontend/ /app/frontend/
 COPY dev_entry.py /app/dev_entry.py
 COPY network_guard.py /app/network_guard.py
+COPY integration_worker.py /app/integration_worker.py
+COPY dev-numeric-rules.json /app/dev-numeric-rules.json
 RUN python -m compileall -q app src km_dev_integration km_credentials dev_entry.py network_guard.py
 ARG KM_DEV_SOURCE_SHA
 ARG KM_DEV_SOURCE_MANIFEST_SHA

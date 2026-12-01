@@ -72,3 +72,14 @@ class NetworkPolicyTests(unittest.TestCase):
         tree=ast.parse((ROOT/'src/csit_integration_v1/v2_api.py').read_text())
         scope=next(n.value for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='SCOPES' for t in n.targets))
         self.assertTrue(all(any(isinstance(v,ast.Name) and v.id=='SUBMIT_SCOPE' for v in accepted.elts) for accepted in scope.values))
+
+
+class OIDCEntryRouteTests(unittest.TestCase):
+    def test_binding_page_and_signed_out_do_not_fall_into_data_auth(self):
+        conf=(ROOT/'deploy/dev-isolated/ingress/nginx.conf').read_text()
+        self.assertIn('location = /signed-out',conf)
+        self.assertIn('proxy_pass https://dev_web:8000/_control/signed-out;',conf)
+        self.assertIn('location = /oidc/binding.html',conf)
+        entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
+        self.assertIn('@app.get("/oidc/binding.html")',entry)
+        self.assertIn('FileResponse("/app/frontend/oidc-binding.html")',entry)

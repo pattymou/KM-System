@@ -6,7 +6,7 @@ services:
     pull_policy: never
     container_name: km-dev-iso-integration-worker
     profiles: [dev-integration-approved]
-    command: [python, /app/network_guard.py, python, -m, km_dev_integration.runtime]
+    command: [python, /app/network_guard.py, python, /app/integration_worker.py]
     env_file:
     - ${KM_DEV_INTEGRATION_ENV:?必須提供核定之隔離 DEV 整合設定}
     environment:
@@ -23,10 +23,16 @@ services:
       read_only: true
       bind:
         create_host_path: false
+    - type: bind
+      source: ${KM_DEV_EXISTING_MODEL:?必須使用已驗證的既有模型副本}
+      target: /run/dev-model
+      read_only: true
+      bind:
+        create_host_path: false
     - km_dev_iso_integration_data:/var/lib/km/dev-integration
     networks: [km_dev_iso_internal, km_dev_iso_edge]
-    cpus: 0.25
-    mem_limit: 512m
+    cpus: 0.5
+    mem_limit: 1g
     pids_limit: 128
     read_only: true
     tmpfs: [/tmp:size=64m, /app/logs:size=16m]

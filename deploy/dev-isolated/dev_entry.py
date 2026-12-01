@@ -26,6 +26,11 @@ app.mount("/_control", control_app)
 def login_page():
     return FileResponse("/app/frontend/control-login.html")
 
+@app.get("/oidc/binding.html")
+def oidc_binding_page():
+    # 畫面可公開載入，身分綁定操作仍由既有受保護 Control API 驗證。
+    return FileResponse("/app/frontend/oidc-binding.html")
+
 @app.get("/")
 def index():
     return RedirectResponse("/control-login.html")

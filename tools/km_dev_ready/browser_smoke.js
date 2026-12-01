@@ -21,6 +21,10 @@ const fs = require('fs'), path = require('path');
     const tls = await r.securityDetails(), addr = await r.serverAddr();
     if (!tls || addr?.ipAddress !== (c.bind_ip || c.tailscale_ip)) throw Error('STRICT_TLS_PRIVATE_TARGET');
     await page.getByRole('heading', {name: 'KM 帳號服務'}).waitFor();
+    const signedOut = await ctx.request.get(c.public_url + '/signed-out');
+    const bindingPage = await ctx.request.get(c.public_url + '/oidc/binding.html');
+    const bindingApi = await ctx.request.get(c.public_url + '/_control/api/auth/oidc/binding');
+    if (signedOut.status() !== 200 || bindingPage.status() !== 200 || bindingApi.status() !== 401) throw Error('OIDC_PUBLIC_PAGE_OR_AUTH_BOUNDARY');
     const anonymous = await page.evaluate(async () => (await fetch('/api/auth/me')).status);
     if (anonymous !== 401) throw Error('ANONYMOUS_ACCESS');
     if (c.integration_inbound_only) {
