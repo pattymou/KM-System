@@ -16,6 +16,10 @@ OIDC Secret 放入既有 DEV 唯讀 Secret 掛載，設定固定為既有網域 
 
 Integration API 保留舊 v1 測試報告拒收；文庫 v1/v2 僅供核准 CSIT DEV Client／Audience／Scope／來源接受工作，CSIT 聯測必須自行建立且只投遞合成文件；真實登入、CSIT 上傳→KM 接收分析→結果回傳→CSIT 顯示整條 E2E 尚待雙方實測。不能以離線解析／M2M／單元 PASS 冒稱通過。新增變更測試與 DEV Ready Build／Commit／部署／Smoke 完成後以私有結果與 Runtime SHA 對帳，未受影響的 67 recovery＋26 dev_prep＋30 control 測試沿用既有證據，不無關重跑。正式 KM／DB／CSIT Production 不改，無 Push／Merge。
 
+本次最終實測：Web／Ingress／Worker 同版、模型 ready marker 為 384、Worker 持續運行且 M2M strict PASS，文庫 v1/v2 已啟用，正式隔離／資源／掛載及 Local Login／公開登出／受保護綁定邊界 Smoke PASS。50 項受影響測試通過，129 項未受影響測試沿用；工作樹及最終 SHA 由最後部署核對。原 CSIT 工作台、真實 SID→KM 登入、CSIT 上傳→KM 分析→回呼→CSIT 顯示仍未取得雙方證據，整體 PARTIAL，不改標 PASS。
+
+CSIT 最後一次配合：固定同一既有域名 28443；精確新增該獨立 Client 的 Redirect /oidc/callback、Post-logout /signed-out，保留既有 Secret、Scope 與原 CSIT 登入／Production。測試瀏覽器使用同一開發 Profile，保留原規則並只加 KM 名稱到核准 LAN 的映射。**瀏覽器 DNS 映射不適用後端**：CSIT 的 DEV 專用 Named HttpClient 亦須把該 hostname:28443 的 TCP 連線定向到核定 LAN（例如 SocketsHttpHandler.ConnectCallback，限 HTTP/1.1／2），Request URI／SNI／hostname 與憑證驗證保持原名，不用 IP URL 或跳過驗證，不改系統 DNS／hosts／公共 DNS。此為 DEV per-client 設定，不是新架構。核對現有 sender 使用標準文庫 v1/v2 路徑、callback 既有 v2 document-jobs/status、兩方向既有 Client／Audience／Scope；health 的 documentIntegrationEnabled 才代表文庫已啟用，舊 v1 integrationEnabled=false 不代表文庫停用。CSIT Agent 自動建立合成文件／設備與測試身分，提供 ID、版本、SHA、event／trace，不傳 Secret／Token；由既有 KM 綁定／Local grant 管理流程核准後驗實際 SSO，投遞並核對 Completed、真實解析／索引、Callback 2xx 及 CSIT 畫面，不得以 202 或 Stub 代替。之後以既有冪等／刪除契約清理本次合成資源，原有資料不刪。
+
 ## 2026-12-01：實際 DEV Secret 交付匯入（目前適用，3030 不動）
 
 Owner 將實際密文放在 Workspace 根目錄，已立即移至 Git 外既有 0700 受控交付目錄、檔案 0600；確認未被 Git 追蹤。實測 2250 bytes 與 Owner 指定 SHA256 完全吻合，既有專用 age 金鑰解密及 JSON 解析成功。兩個核定 Client 的 Secret 個別寫入獨立 0600 檔，明文整包未落盤、未進 Git／日誌／對話；沒有交付／索取 CSIT 自持 inbound Secret。Issuer／Token endpoint／Client ID／grant／PKCE S256／client_secret_basic／Audience／全部必要 Scope 已核對。受控匯入收據及 Secret 檔參照保存在原交付目錄，不在公開文件列出值或位置。
