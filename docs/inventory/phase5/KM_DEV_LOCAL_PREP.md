@@ -110,6 +110,12 @@ DEV 登入頁 `https://127.0.0.1:28080/control-login.html`，登入後進 `https
 
 實際網址與一次性捷徑參數在受控交付回報。若 ATP 已具既有 Tailnet 路徑，之後直接點桌面捷徑開固定 HTTPS；若沒有，服務端不能在不擴權的條件下替 ATP 建立路徑，需 Owner 確認／登入既有 Tailscale，不能猜測已可達。沒有要求新遠端權限或安裝工具，亦未修改公司公共 DNS／正式服務。登入帳號及密碼沿用既有 DEV，密碼只留原 0600 私有檔。
 
-## 2026-12-01 Phase 6 DEV Ready 流程（驗收中）
+## 2026-12-01 Phase 6 DEV Ready 流程（實際驗收 PASS）
 
-沿用既有固定 HTTPS、帳密、SQLite／資料庫、網路與 Volume；新增共用 `tools.km_dev_ready` 本地入口。只部署 Web／獨立入口，資料層與 Stub 不重建；單一鎖、凍結來源與設定、image ID、API Commit、來源 manifest、資料基準與正式容器指紋對帳，失敗自動回復並重驗。所有 Agent 依共同治理規範使用，不新增互相矛盾的入口政策。測試／實際部署／啟動失敗回復演練尚待本次實跑；此檢查點不宣稱 PASS。Owner 回報 Windows 專用捷徑已完成，不重新要求 Windows 遠端權限。
+Owner 回報 Windows 專用捷徑已完成；沿用既有固定私有 HTTPS、帳密、SQLite／資料庫、網路與 Volume。共用 `tools.km_dev_ready` 已實際完成 117 項測試（67 recovery＋26 dev_prep＋24 dev_ready）、Build／安全 Gate／本地 Commit／DEV 部署／Health／真實表單登入與登出／Commit–image–Runtime manifest–API SHA 對帳。首輪 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c`；包含本段之最終 Commit 也必須同流程部署後才回報 Ready，精確對帳留受控 result.json。
+
+專用故障映像實際啟動並以 exit 78 結束，流程驗得健康失敗後自動回復可用映像／凍結設定，重驗 Health、嚴格 HTTPS／登入／登出、來源 SHA、資料與隔離，Rollback PASS。單一部署鎖／錯誤環境／來源漂移／私有來源衝突／回復失敗等拒絕路徑另有單元測試。journal 供中斷後 recover，不宣稱斷電即時復原；映像回復不涉及 DB 降版或資料還原，migration_mode=none。
+
+只更新 Web／入口，不重建資料層與 Stub；65 個受保護容器指紋、既有帳密／環境設定雜湊、合成資料狀態一致。保留 6 CPU／10 GiB 整體配置預算、GPU 0／Worker 0、內部 DB 不發布 Port；5 正式目標 TCP 阻擋實測通過，不登入或寫入正式 DB。瀏覽器經原 Tailnet 專用解析方式，嚴格驗憑證、TLS 1.3、匿名 401、登入 200、Secure／HttpOnly Cookie、登出後 401；0 page error／0 非預期 failed request，導頁取消另列，已目視確認三個狀態截圖。本次不是新執行 ATP 遠端測試，也不冒稱完整業務或 CSIT E2E 已通過。
+
+Phase 6 PASS／KM DEV Ready 限合成資料隔離 DEV；Phase 4 正式備份仍 PARTIAL／DR UNVERIFIED，不阻擋本流程。私有來源基準及 source manifest 保留 Git 外，依賴或私有業務來源衝突須先審查；Secret 未提交，無 Push／Merge／正式環境修改。所有 Agent 依共用治理與測試發布政策接續，不進 Phase 7。

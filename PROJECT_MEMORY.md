@@ -1,10 +1,18 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-01：Phase 6 自動 DEV Ready（執行中）
+## 2026-12-01：Phase 6 自動 DEV Ready（目前適用）
 
-Before SHA 096aa36da8f6ee6c3284d35b177d728a83011da5，既有 Workspace／patty/first-task 起始乾淨。Owner 回報 Windows 專用瀏覽器捷徑已完成，沿用固定私有 HTTPS，不再要求 Windows 操作權限。已讀共同治理及既有 Compose／Guard／測試／部署腳本，舊腳本包含其他服務與 Worker，未套用。新增 tools.km_dev_ready 作共用本地流程，Codex／Gemini 入口仍指同一權威規範。
+**Phase 6 PASS；KM DEV Ready 僅限既有合成資料隔離 DEV。** Before SHA `096aa36da8f6ee6c3284d35b177d728a83011da5`，Workspace／patty/first-task 起始乾淨。首輪完整部署 Commit `c08645732ec0b478037adbcb7722a8b601fd2f1c` 已實際成功，117 項測試（recovery 67、dev_prep 26、dev_ready 24）、真實 Build／安全 Gate／本地 Commit／部署／Health／嚴格 HTTPS 表單登入與登出／Runtime source manifest 與 API SHA 均 PASS。本段收尾文件也透過同一流程提交並部署；最終 SHA 以包含本段的提交與 Git 外 result.json／Runtime 對帳，不在文件內自我嵌入尚未產生的 SHA。
 
-當前是實作檢查點：只允許 DEV Web／入口更新，保留資料庫／帳密／憑證／Stub／Volume，不啟 Worker／GPU／正式 LLM；單一跨工作樹鎖、來源衝突與依賴 Gate、必要測試／Build／Commit、image／API SHA／source manifest、正式隔離與真實登入，失敗回復 image／設定並重驗。持久化 journal 先復原中斷，不自動還原 DB 或刪 Volume。24 個新純單元測試已通過，實際部署與啟動失敗回復尚未執行，不能宣稱 Phase 6 PASS。Phase 4 正式備份並行不阻擋本次合成 DEV。下一步執行完整流程與實際故障映像演練，結果更新既有文件後再次發布最終 Commit；無 Push／Merge／正式服務異動。
+共用入口 `python3 -B -m tools.km_dev_ready run --message "任務說明" --files <全部本次變更>`，詳細使用及設定契約見既有測試發布政策。Codex／Gemini 入口仍指同一權威規範，每次完成開發必須使用此流程，不可僅 Commit 就宣稱 DEV Ready。功能修改須增加相關安全測試套件，核心三套件不可省略。此輪未變更業務功能。工作樹／主機／分支／Remote／Docker Engine／固定 Project 核對、跨工作樹單一鎖、完整私有來源 manifest、Compose profiles／掛載／資源／Port／認證 Gate、測試後來源防漂移與明確暫存檔案均會拒絕不符條件。首次實跑曾於部署前發現 Compose profile 未帶入，已修正共用命令並補兩項回歸測試，沒有放寬 Gate。
+
+**實際 Rollback PASS**：建置專用故障映像並僅替換 DEV Web，驗得容器 `exited`／exit 78；健康失敗自動回復先前可用 Web／入口映像與凍結設定，重驗 Health、登入／登出、API Commit、來源、資料／帳密及隔離後 PASS。不是 Mock 取代演練。journal 在異動前持久化，失敗後不能標 Ready；遇 SIGKILL／主機中斷須下次 recover／run 根據 journal 先恢復，不宣稱能在斷電當下復原。回復範圍是映像與部署設定，**不自動回復或降版資料庫**；本次 migration_mode=none，Schema 任務必須另核准相容策略。
+
+只更新 DEV Web／獨立入口，資料層與 Stub 不重建；65 個受保護容器（58 個既有 KM 與 7 個 DEV 資料／Stub）指紋一致，既有登入帳密／設定檔雜湊與合成資料狀態不變。5 個既有正式目標 TCP 阻擋實測 PASS，不登入正式資料庫；維持 6 CPU／10 GiB 配置預算、GPU 0、Worker 0、不接正式 LLM／CSIT。瀏覽器以專用名稱映射連既有 Tailnet，TLS 1.3／憑證鏈與名稱嚴格驗證、匿名 401、登入成功、Secure／HttpOnly Cookie、登出後 401，0 page error／0 非預期 failed request；導頁取消另列。已目視確認登入、登入後首頁、登出拒絕頁截圖，首頁展示資料不可當成正式資料或完整業務回歸證據。
+
+私有來源包維持原核准 Runtime 保全基準加 Git 候選變更；source manifest、dependency image ID、Git tree／Commit 與實際 image／container／API identity 皆留 Git 外 0700／0600 受控證據，不偽稱全部程式來自 PUBLIC main。私有來源衝突或依賴變動會拒絕自動覆蓋，須先審查更新基準。Secret／環境設定／登入資料未提交；工作僅本地 Commit，無 Push／Merge。Owner 回報 Windows 專用捷徑已完成，本次不新增 Windows 遠端權限，瀏覽器驗證在本主機模擬相同專用解析方式，不冒稱新執行 ATP 跨機測試。
+
+Phase 4 正式備份仍 PARTIAL／DR UNVERIFIED，NAS、獨立金鑰保管、受保護執行身分及 Neo4j 窗口沿用原待決事項，不阻擋合成 DEV；正式資料還原與正式部署未核准。正式 KM、CSIT Production、正式 DB、既有 Firewall／DNS／TLS 信任未修改。不進 Phase 7，不宣稱 CSIT × KM E2E 或正式部署 Ready。固定 DEV 網址沿用受控入口交付，不重建 DEV。
 
 
 ## 2026-12-01：固定私有 HTTPS 入口（目前適用）
