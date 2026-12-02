@@ -46,7 +46,7 @@ const fs = require('fs'), path = require('path');
       });
       if (proof.health !== 200 || proof.integrationEnabled !== false || proof.oidc !== Boolean(c.oidc_enabled) || !proof.denied.every(s=>s===401)) throw Error('INBOUND_ONLY_AUTH_GATE');
       fs.writeFileSync(path.join(dir,'integration-result.json'),JSON.stringify(proof));
-      step('整合 API：獨立 metadata DB health 200，七個入口匿名／偽造 Token 皆 401，未啟用攝入或 OIDC。');
+      step('整合 API：獨立 metadata DB health 200，七個入口匿名／偽造 Token 皆 401，OIDC 狀態與本次 release 一致。');
     }
     await page.screenshot({path: path.join(dir, 'screenshots/1_login.png')});
     step('step 1 action: 私有 HTTPS 嚴格驗證，登入頁及匿名拒絕通過。');
@@ -74,7 +74,16 @@ const fs = require('fs'), path = require('path');
     await page.screenshot({path: path.join(dir, 'screenshots/2_ready.png')});
     step('step 2 action: 固定網址登入、DEV 身分、API Commit 與 Secure Cookie 通過。');
     phase = 'logout-transition';
-    await page.evaluate(async () => {await fetch('/api/auth/logout', {method: 'POST'}); await fetch('/_control/api/auth/logout', {method: 'POST'});});
+    if (c.oidc_enabled) {
+      await page.goto(c.public_url + '/oidc/logout');
+      await page.waitForURL(c.public_url + '/signed-out');
+      await page.getByRole('heading', {name:'KM 已登出'}).waitFor();
+      const denied = await page.evaluate(async () => Promise.all(['/api/auth/me','/_control/api/auth/me'].map(async p => (await fetch(p)).status)));
+      if (!denied.every(s=>s===401)) throw Error('OIDC_LOCAL_LOGOUT_SESSION_RETAINED');
+      step('OIDC Local Logout：已回到 /signed-out，資料面與 Control 工作階段皆已失效。');
+    } else {
+      await page.evaluate(async () => {await fetch('/api/auth/logout', {method: 'POST'}); await fetch('/_control/api/auth/logout', {method: 'POST'});});
+    }
     const logout = await page.goto(c.public_url + '/chat-v2.html');
     if (logout.status() !== 401) throw Error('LOGOUT_OR_CACHE');
     await page.screenshot({path: path.join(dir, 'screenshots/3_logout.png')});

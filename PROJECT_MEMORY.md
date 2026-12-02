@@ -4,7 +4,7 @@
 
 本次主機／Workspace／DEV Runtime 與 1593dea070c83aa04d02b8174d9f04bd74b0e09b 相符，起始乾淨。Owner 提供 CSIT Runtime 7398157fd9e8508957ec8bef87dcdc4368d8cb6b、832/832 及真實 PDF 投遞／下載／解析／向量化／Completed Callback 已成功，沿用該上游成果，不重跑。3030 不操作，既有 Secret 不重新產生／交付。
 
-真實 Authorization Code＋PKCE S256 授權請求經核定 LAN／嚴格 TLS 已 HTTP 302 轉往 Shared Identity /account/login，確認指定 Client／Redirect 不再被拒絕。啟用 OIDC 並增加限核准 issuer／client／redirect／logout／Secret file 的 DEV Gate；release 保存 oidc_enabled，Smoke 依實際版本判斷，回復舊版時不把新狀態套在舊版。既有私有 handler 的管理列表、核准及首次驗證路由補 canonical alias，沿用同一受保護 handler，不改權限判斷、不自動綁定或授予 grant。瀏覽器驗證 Local Login／既有 dev grant／匿名管理拒絕／管理者列表／登出，以及真實轉往 IdP 登入畫面；互動式登入後的 code exchange／本人身分綁定／Local grants 與登出仍須 Owner 在既有 DEV Profile 操作一次，不索取帳密。合成測試不冒充本人實際登入。
+真實 Authorization Code＋PKCE S256 授權請求經核定 LAN／嚴格 TLS 已 HTTP 302 轉往 Shared Identity /account/login，確認指定 Client／Redirect 不再被拒絕。啟用 OIDC 並增加限核准 issuer／client／redirect／logout／Secret file 的 DEV Gate；release 保存 oidc_enabled，Smoke 依實際版本判斷，回復舊版時不把新狀態套在舊版。既有私有 handler 的管理列表、核准及首次驗證路由補 canonical alias，沿用同一受保護 handler，不改權限判斷、不自動綁定或授予 grant。瀏覽器驗證 Local Login／既有 dev grant／匿名管理拒絕／管理者列表，以及 /oidc/logout 回到 /signed-out 後資料面與 Control API 均 401，並真實轉往 IdP 登入畫面；互動式登入後的 code exchange／本人身分綁定／Local grants 與登出仍須 Owner 在既有 DEV Profile 操作一次，不索取帳密。合成測試不冒充本人實際登入。
 
 既有語意抽取仍由 doclib_llm＋原語意 mapper 處理；目前受控 DEV 設定沒有核准的生成式端點、model ID 或 credential 參照，也無核准紀錄。已重用的 CPU embedding 不能生成 title／summary／keywords／specifications，不以模板或假內容填欄位，不借正式 LLM Gateway、不下載／部署生成式模型。唯一模型阻礙是取得可驗證已核准的 DEV 生成式模型接入資料及使用配額（現有資源的 endpoint／model／Secret 受控參照／網路與算力範圍）；未取得前語意分析與真實語意 Callback 保留 BLOCKED。
 
