@@ -20,6 +20,8 @@ class QueryError(ValueError):
 
 
 def _rows(conn, sql: str, params: dict) -> list[dict]:
+    from ..knowledge_sources import numeric_scope
+    sql, params = numeric_scope(conn, sql, params)
     cur = conn.execute(sql, params)
     cols = [d.name for d in cur.description]
     return [dict(zip(cols, r)) for r in cur.fetchall()]

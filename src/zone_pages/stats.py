@@ -6,6 +6,7 @@ report_numeric.stats. The result becomes one numbered passage next to the retrie
 same grounding check. The model never writes SQL, and any failure here leaves the answer to the passages alone.
 """
 from __future__ import annotations
+from ..knowledge_access import AccessDenied
 
 import json
 import logging
@@ -608,6 +609,8 @@ class ReportStats:
                     return {"passages": info, "ask": None}
                 params = default_channels(default_statistic(params, cat, asked), cat, asked)
                 result = db.stats(**params)
+        except AccessDenied:
+            raise
         except Exception:                          # no database, an unknown product, a refused parameter: the answer then rests on the passages
             logger.warning("test-data lookup failed for the question %r", question[:80], exc_info=True)
             return {"passages": info, "ask": None}

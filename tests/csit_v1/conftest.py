@@ -22,6 +22,7 @@ def db_url():
         c.execute(Path(__file__).resolve().parents[2].joinpath("migrations/20261104_csit_document_library_v1.sql").read_text())
         c.execute(Path(__file__).resolve().parents[2].joinpath("migrations/20261105_csit_integration_v2.sql").read_text())
         c.execute(Path(__file__).resolve().parents[2].joinpath("migrations/20261117_csit_equipment_aggregate_analysis.sql").read_text())
+        c.execute(Path(__file__).resolve().parents[2].joinpath("migrations/20261202_csit_access_policy.sql").read_text())
     with psycopg.connect(dsn) as c:
         c.execute("CREATE TABLE km_users(user_id text PRIMARY KEY,status text NOT NULL,is_admin boolean NOT NULL)")
         c.execute("CREATE TABLE km_audit_events(event_id text PRIMARY KEY,occurred_at bigint NOT NULL,actor_user_id text,target_user_id text,event_type text NOT NULL,detail_json text NOT NULL)")
@@ -68,3 +69,16 @@ def api(repo,settings):
     from fastapi.testclient import TestClient
     from src.csit_integration_v1.api import create_app
     return TestClient(create_app(settings,repo,TestTokenValidator()))
+
+
+@pytest.fixture(autouse=True)
+def synthetic_processing_authority(monkeypatch):
+    """Protocol tests use formal synthetic policies, never a real CSIT identity.
+
+    The separate live probes do not run through pytest or this fixture.
+    """
+    import sys
+    sys.path.append(str(Path(__file__).resolve().parents[1]/'knowledge_access'))
+    from test_authority import policy
+    from types import SimpleNamespace
+    monkeypatch.setattr('src.csit_access.authority_client',lambda:SimpleNamespace(policy=lambda ref:policy(ref,owningDepartment='CSIT')))

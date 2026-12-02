@@ -13,10 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from ..knowledge_access import AccessDenied
 from ..csit_integration_v1.zones import PAGE_KEY, UNCLASSIFIED, ZONE_BY_ID, search_names
 from ..wifi8 import feedback, progress, userfiles
 from ..zone_pages import views
@@ -33,7 +34,8 @@ _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
 
 def _zone(zone: str) -> tuple[str, str, list[str]]:
     """(zone id, label, topic_zone values). 產品驗證專區 also lists what KM could not place yet, next to its own documents."""
-    zone_id = PAGES.get(zone)
+    import os
+    zone_id = "wifi" if zone=="wifi" and os.getenv("KM_ENV")=="dev_isolated" else PAGES.get(zone)
     if zone_id is None:
         raise HTTPException(status_code=404, detail="no such zone")
     names = search_names(zone_id)
@@ -82,11 +84,30 @@ def _redis():
 
 def _complete():
     """The model that writes answers and digest highlights; None when no model is configured."""
+    import os
+    if os.getenv("KM_ENV")=="dev_isolated":
+        return _dev_complete()
     from .legacy_routes import _llm_complete
     try:
         return _llm_complete()
     except HTTPException:
         return None
+
+
+@lru_cache(maxsize=1)
+def _dev_complete():
+    import json,os
+    from integration_worker import bounded_complete,validate_environment
+    from km_dev_integration.doclib_llm import complete
+    from ..knowledge_access import current_access
+    validate_environment(os.environ)
+    limited=bounded_complete(complete,os.environ)
+    def call(messages):
+        current_access().revalidate()
+        value=limited(json.dumps(messages,ensure_ascii=False))
+        current_access().revalidate()
+        return value
+    return call
 
 
 def _stats(complete) -> ReportStats:
@@ -142,6 +163,45 @@ async def zone_document_chunks(zone: str, revision_id: str, request: Request, co
     doc = await run_in_threadpool(lambda: _doc(names, revision_id))
     rows, total = await run_in_threadpool(lambda: _catalog().chunks(doc, count))
     return {"chunks": rows, "total": total}
+
+
+@router.get("/documents/{revision_id:path}/export")
+async def zone_document_export(zone: str,revision_id: str,request: Request):
+    _identity(request)
+    _,_,names=_zone(zone)
+    def export():
+        from ..knowledge_access import current_access
+        doc=_doc(names,revision_id)
+        rows,total=_catalog().chunks(doc,200)
+        current_access().revalidate()
+        return {'document':views.doc_view(doc),'chunks':rows,'total':total}
+    return await run_in_threadpool(export)
+
+
+@router.get("/documents/{revision_id:path}/download")
+async def zone_document_download(zone: str,revision_id: str,request: Request):
+    from fastapi.responses import Response
+    _identity(request)
+    _,_,names=_zone(zone)
+    def download():
+        from ..knowledge_access import current_access,AccessDenied
+        from ..csit_access import authority_client
+        try:from km_dev_integration.doclib_client import V2_DOWNLOAD_PATHS
+        except ImportError:raise AccessDenied('KM_SOURCE_DOWNLOAD_UNAVAILABLE') from None
+        doc=_doc(names,revision_id);context=current_access()
+        ref=context.references[(doc['_source_key'],doc['revision_id'])]
+        context.require(doc['_source_key'],doc['revision_id'])
+        client=authority_client();data=bytearray()
+        path=V2_DOWNLOAD_PATHS[ref.source_type].format(id=ref.document_id,version=ref.version)
+        with client.http.stream('GET',client.base+path,headers=client.auth.headers(('csit.document.read',))) as result:
+            if result.status_code!=200:raise AccessDenied('KM_SOURCE_DOWNLOAD_DENIED')
+            for chunk in result.iter_bytes():
+                data.extend(chunk)
+                if len(data)>20*1024**2:raise AccessDenied('KM_SOURCE_DOWNLOAD_LIMIT')
+        context.revalidate()
+        return bytes(data)
+    data=await run_in_threadpool(download)
+    return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':'attachment; filename="document"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
 
 
 @router.get("/documents/{revision_id:path}")
@@ -232,7 +292,7 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
         raise llm_profiles.http_error(exc) from exc
     task_id = str(uuid.uuid4())
     progress.register(_redis(), task_id, owner)
-    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, False, custom, profile)
+    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, zone_id == "verification", custom, profile)
     return {"task_id": task_id, "status": "submitted", "stream": True, "feedback": _feedback_enabled()}
 
 
@@ -317,7 +377,15 @@ async def zone_files_config(zone: str, request: Request):
 async def zone_files(zone: str, request: Request):
     owner = _owner(_identity(request))
     from .wifi8_routes import _user_file_store
-    return {"files": _user_file_store().list(owner)}
+    from ..knowledge_access import subject_stamp, AccessDenied
+    store=_user_file_store();valid=[]
+    for fid in store.ids(owner):
+        record=store.get(owner,fid)
+        if not record or record.get('_source_owner_stamp')!=subject_stamp():continue
+        try:_catalog().authorize_file_hash(record.get('sha256'))
+        except AccessDenied:continue
+        valid.append(store.summary(fid,record))
+    return {"files":valid}
 
 
 @router.post("/files", status_code=201)
@@ -336,9 +404,16 @@ async def zone_upload(zone: str, request: Request, file: UploadFile):
         store = w._user_file_store()
         if len(store.ids(owner)) >= settings.max_files:
             raise userfiles.UserFileError(f"最多同時附加 {settings.max_files} 個檔案，請先移除一個", 409)
+        import hashlib
+        from ..knowledge_access import subject_stamp
+        digest=hashlib.sha256(data).hexdigest()
+        await run_in_threadpool(_catalog().authorize_file_hash,digest)
         async with w._parse_slots:
             record = await run_in_threadpool(userfiles.build_record, file.filename or "file", bytes(data), settings, w._image_describer())
+        record.update(sha256=digest,_source_owner_stamp=subject_stamp())
         file_id = store.save(owner, record)
+    except AccessDenied as exc:
+        raise HTTPException(status_code=403,detail=str(exc)) from None
     except userfiles.UserFileError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -356,3 +431,73 @@ async def zone_delete_file(zone: str, file_id: str, request: Request):
     if not w._user_file_store().delete(owner, file_id):
         raise HTTPException(status_code=404, detail="file not found")
     return {"deleted": file_id}
+
+
+@router.get('/graph')
+def zone_graph(zone: str,request: Request,keyword: str=Query(default='',max_length=200)):
+    import os
+    from neo4j import GraphDatabase
+    from ..knowledge_sources import graph_results
+    _identity(request);_zone(zone)
+    # Exact environment-selected DEV store, no legacy GraphRAG default URI.
+    with GraphDatabase.driver(os.environ['NEO4J_URI'],auth=(os.getenv('NEO4J_USER','neo4j'),os.environ['NEO4J_PASSWORD'])) as driver:
+        class Graph:
+            def query(self,statement,params=None):
+                with driver.session(default_access_mode='READ') as session:
+                    return [dict(r) for r in session.run(statement,params or {})]
+        return {'results':graph_results(Graph(),keyword)}
+
+
+@router.get('/equipment/{apparatus_id}/analyses')
+def zone_equipment_analyses(zone: str,apparatus_id: str,request: Request):
+    import os,json,psycopg
+    from psycopg.rows import dict_row
+    from ..knowledge_sources import require_reference
+    from ..knowledge_access import current_access,AccessDenied
+    from ..csit_access import ResourceRef
+    _identity(request);_zone(zone)
+    if not apparatus_id or len(apparatus_id)>128 or apparatus_id!=apparatus_id.strip() or any(ord(c)<32 or ord(c)==127 for c in apparatus_id):
+        raise HTTPException(status_code=422,detail='invalid apparatus_id')
+    with psycopg.connect(os.environ['KM_CSIT_DB_URL'],row_factory=dict_row,options='-c default_transaction_read_only=on -c statement_timeout=5000') as connection:
+        # Read manifest alone before any derived result; require ALL originals.
+        rows=connection.execute("SELECT request_id,request_payload FROM km_csit_equipment_aggregate_requests WHERE apparatus_id=%s AND status='Completed' ORDER BY updated_at DESC LIMIT 20",(apparatus_id,)).fetchall()
+        allowed=[]
+        for row in rows:
+            documents=row['request_payload'].get('documents') or []
+            if not documents:continue
+            try:
+                for document in documents:
+                    refs=connection.execute("SELECT document_id,version,source_type,source_entity_id FROM km_csit_v2_jobs WHERE document_id=%s AND version=%s AND status='Completed'",(document['fileId'],document['version'])).fetchall()
+                    if len(refs)!=1:raise AccessDenied('KM_SOURCE_MANIFEST_INCOMPLETE')
+                    ref=refs[0];require_reference(ResourceRef(str(ref['document_id']),ref['version'],ref['source_type'],str(ref['source_entity_id'])))
+            except AccessDenied:continue
+            result=connection.execute('SELECT result_json FROM km_csit_equipment_aggregate_requests WHERE request_id=%s',(row['request_id'],)).fetchone()
+            allowed.append({'requestId':str(row['request_id']),'result':result['result_json']})
+    current_access().revalidate()
+    return {'analyses':allowed}
+
+
+@router.websocket('/agent/ws')
+async def zone_agent_websocket(zone: str,websocket: WebSocket):
+    from ..knowledge_access import current_access
+    from .wifi8_routes import _user_file_store
+    from . import llm_profiles
+    owner=_owner(_identity(websocket));zone_id,label,names=_zone(zone)
+    await websocket.accept()
+    try:
+        # Bound one request per connection; no legacy global history forwarding.
+        body=AgentBody.model_validate(await websocket.receive_json())
+        if any(not userfiles.FILE_ID.match(fid) for fid in body.file_ids):
+            await websocket.close(code=4400);return
+        records={fid:record for fid in body.file_ids if (record:=_user_file_store().get(owner,fid))}
+        custom,profile=llm_profiles.get_registry().complete_for(body.llm,zone_id,'zone_answer',owner=str(owner['user_id']))
+        task_id=str(uuid.uuid4())
+        def answer():
+            complete=custom if custom is not None else _complete()
+            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None).answer(
+                task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification')
+        value=await run_in_threadpool(answer)
+        current_access().revalidate()
+        await websocket.send_json({k:v for k,v in value.items() if k!='owner' and not k.startswith('_authority_')})
+        await websocket.close()
+    except WebSocketDisconnect:pass

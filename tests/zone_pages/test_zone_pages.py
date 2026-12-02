@@ -1,6 +1,7 @@
 """Zone pages on real data: catalog, page JSON, weekly digest, questions (fakes only: no Qdrant, Redis or model)."""
 import json
 import time
+import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -14,26 +15,37 @@ from src.zone_pages.agent import ZoneAgent, grounding, split_followups
 from src.zone_pages.catalog import ZoneCatalog, spread
 from src.zone_pages.digest import DigestService
 
+def fixture_id(value):
+    try: return str(uuid.UUID(value))
+    except ValueError: pass
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, "km-zone-fixture:"+value))
+
+
 NOW = datetime(2026, 11, 6, 12, 0, tzinfo=timezone.utc)
 
 
 def lib(fid, name, text, zone="認證知識專區", i=0, **extra):
+    fid = fixture_id(fid)
     return ("km_csit_docs", {"document_file_id": fid, "source_type": "DocumentLibraryFile", "doc_name": name, "content": text, "chunk_index": i, "topic_zone": zone, "zone_id": "cert",
                              "zone_basis": "llm", "document_type": "SOP", "summary": f"{name} 的摘要", "keywords": ["認證", "NCC"], "indexed_at": "2026-11-05T01:00:00Z",
                              "classification": {"l1": None}, **extra})
 
 
 def v2(entity, doc, version, name, text, zone="設備儀器專區", state="Active", i=0, **extra):
+    entity, doc = fixture_id(entity), fixture_id(doc)
     return ("km_csit_docs", {"source_type": "VendorFile", "source_entity_id": entity, "document_id": doc, "document_version": version, "doc_name": name, "content": text,
                              "chunk_index": i, "topic_zone": zone, "zone_basis": "llm", "index_state": state, "document_type": "Manual", "indexed_at": "2026-11-04T01:00:00Z", **extra})
 
 
 def report(doc, ver, name, text, zone="產品驗證專區", i=0, **extra):
+    doc = fixture_id(doc)
     return ("knowledge_base", {"document_id": doc, "document_version": ver, "doc_name": name, "content": text, "chunk_index": i, "topic_zone": zone, "zone_basis": "source_type",
                                "document_type": "TestReport", "indexed_at": "2026-11-05T09:00:00Z", **extra})
 
 
 def template(rec, name, text, i=0, **extra):
+    base, suffix = rec.split(":v")
+    rec = fixture_id(base)+":v"+suffix
     return ("ai_km_knowledge_v1", {"source_system": "CSIT", "document_id": name, "document_version": "V10", "source_record_id": rec, "title": name, "chunk_text": text, "chunk_index": i,
                                    "topic_zone": "產品驗證專區", "source_sheet": "4.1 Xn Handover", "source_cell_range": "B8", "indexed_at": "2026-11-05T10:00:00Z", **extra})
 
@@ -47,7 +59,7 @@ def matches(cond, payload):
 
 
 def flt_ok(flt, payload):
-    return all(matches(c, payload) for c in (flt.must or [])) and not any(matches(c, payload) for c in (flt.must_not or []))
+    return all(matches(c, payload) for c in (flt.must or [])) and not any(matches(c, payload) for c in (flt.must_not or [])) and (not flt.should or any(matches(c,payload) for c in flt.should))
 
 
 class FakeQdrant:
@@ -59,7 +71,8 @@ class FakeQdrant:
 
     def scroll(self, collection, scroll_filter=None, limit=256, offset=None, with_payload=True, with_vectors=False):
         if collection not in self.collections:
-            raise RuntimeError("Collection not found")
+            from qdrant_client.http.exceptions import UnexpectedResponse
+            raise UnexpectedResponse(404,"Collection not found",b"{}",{})
         rows = [p for p in self.collections[collection] if flt_ok(scroll_filter, p.payload)] if scroll_filter else self.collections[collection]
         start = offset or 0
         page = rows[start:start + limit]
@@ -87,7 +100,7 @@ ROWS = [
     v2("e1", "d1", 1, "n9020b.txt", "頻譜分析儀每年校驗一次", state="Superseded", superseded_at="2026-11-05T02:00:00Z"),
     v2("e1", "d2", 2, "n9020b.txt", "頻譜分析儀每年校驗並登記資產編號"),
     report("r1", 1, "handover.xlsx", "換手成功率 100%，吞吐量 649 Mbps"),
-    template("c9:v1", "SIT-SR-SC-NR-Handover-SCU2060-EV-V13.5a", "第 100 次：延遲 31→29 ms"),
+    template((fixture_id("c9")+":v1"), "SIT-SR-SC-NR-Handover-SCU2060-EV-V13.5a", "第 100 次：延遲 31→29 ms"),
     lib("f3", "wifi.txt", "Wi-Fi 7 的 MLO", zone="WiFi 知識專區"),
 ]
 
@@ -114,18 +127,19 @@ def test_points_become_documents_of_their_zone(catalog):
     assert catalog.documents(["WiFi 知識專區"])[0]["title"] == "wifi.txt"
 
 
-def test_versions_of_one_source_are_one_family_and_the_old_one_is_history(catalog):
+def test_versions_of_one_source_exclude_authority_denied_superseded_content(catalog):
     docs = {d["revision_id"]: d for d in catalog.documents(EQUIP)}
-    assert docs["d1:v1"]["analysis_eligible"] is False and docs["d2:v2"]["analysis_eligible"] is True and docs["d1:v1"]["family"] == docs["d2:v2"]["family"] == "e1"
-    assert {d["revision_id"] for d in catalog.versions(EQUIP, docs["d2:v2"])} == {"d2:v2", "d1:v1"}
+    assert (fixture_id("d1")+":v1") not in docs
+    assert docs[(fixture_id("d2")+":v2")]["analysis_eligible"] is True and docs[(fixture_id("d2")+":v2")]["family"] == fixture_id("e1")
+    assert {d["revision_id"] for d in catalog.versions(EQUIP, docs[(fixture_id("d2")+":v2")])} == {(fixture_id("d2")+":v2")}
 
 
 def test_the_verification_zone_holds_reports_of_both_paths_and_what_could_not_be_placed(catalog):
     docs = catalog.documents(VERIF)
-    assert {d["revision_id"] for d in docs} == {"r1:v1", "c9:v1", "f2"}
-    assert next(d for d in docs if d["revision_id"] == "f2")["document_role"] == "待分類（待確認）"
-    assert next(d for d in docs if d["revision_id"] == "c9:v1")["version_label"] == "V10"
-    assert catalog.documents(CERT)[0]["revision_id"] == "f1"
+    assert {d["revision_id"] for d in docs} == {(fixture_id("r1")+":v1"), (fixture_id("c9")+":v1"), fixture_id("f2")}
+    assert next(d for d in docs if d["revision_id"] == fixture_id("f2"))["document_role"] == "待分類（待確認）"
+    assert next(d for d in docs if d["revision_id"] == (fixture_id("c9")+":v1"))["version_label"] == "V10"
+    assert catalog.documents(CERT)[0]["revision_id"] == fixture_id("f1")
 
 
 def test_a_missing_collection_only_means_nothing_delivered_there(qdrant):
@@ -134,18 +148,18 @@ def test_a_missing_collection_only_means_nothing_delivered_there(qdrant):
 
 
 def test_chunks_of_a_document_are_read_in_order(catalog):
-    doc = catalog.document(CERT, "f1")
+    doc = catalog.document(CERT, fixture_id("f1"))
     rows, total = catalog.chunks(doc, 8)
     assert total == 2 and [r["content"] for r in rows] == ["NCC 認證需要準備申請書與送測樣品", "取得證書後才能銷售"] and rows[0]["location_label"] == "第 1 段"
-    tmpl = catalog.document(VERIF, "c9:v1")
+    tmpl = catalog.document(VERIF, (fixture_id("c9")+":v1"))
     assert catalog.chunks(tmpl)[0][0]["location_label"] == "4.1 Xn Handover・B8"
 
 
-def test_search_stays_inside_the_zone_and_skips_superseded_versions_unless_asked(catalog, qdrant):
+def test_search_stays_inside_the_zone_and_history_cannot_bypass_superseded_denial(catalog, qdrant):
     qdrant.wanted = "校驗"
     hits = catalog.search("校驗", EQUIP, 5)
-    assert [h["doc"]["revision_id"] for h in hits] == ["d2:v2"]
-    assert {h["doc"]["revision_id"] for h in catalog.search("校驗", EQUIP, 5, include_history=True)} == {"d1:v1", "d2:v2"}
+    assert [h["doc"]["revision_id"] for h in hits] == [(fixture_id("d2")+":v2")]
+    assert {h["doc"]["revision_id"] for h in catalog.search("校驗", EQUIP, 5, include_history=True)} == {(fixture_id("d2")+":v2")}
     assert {h["doc"]["topic_zone"] for h in catalog.search("校驗", CERT, 5)} == {"認證知識專區"}
     assert all(h["doc"]["topic_zone"] in EQUIP for h in hits)
 
@@ -156,14 +170,14 @@ def test_overview_counts_types_and_flags_unplaced_documents(catalog):
     assert o["counts"]["documents"] == 3 and o["counts"]["chunks"] == 3 and o["attention"][0]["title"] == "1 份文件待分類"
     assert {r["label"] for r in o["by_category"]["rows"]} == {"測試報告", "待分類（待確認）"}
     e = views.overview(catalog.documents(EQUIP), "設備儀器專區")
-    assert e["counts"]["documents"] == 2 and e["counts"]["superseded_documents"] == 1 and e["qna_documents"] == 1
+    assert e["counts"]["documents"] == 1 and e["counts"]["superseded_documents"] == 0 and e["qna_documents"] == 1
 
 
 def test_document_list_filters_pages_and_hides_history(catalog):
     docs = catalog.documents(EQUIP)
     cur = views.list_documents(docs)
     assert cur["total"] == 1 and cur["documents"][0]["title"] == "n9020b.txt" and cur["facets"]["publishers"] == [["廠商檔案", 1]]
-    assert views.list_documents(docs, history=True)["total"] == 2
+    assert views.list_documents(docs, history=True)["total"] == 1
     assert views.list_documents(docs, query="不存在")["total"] == 0
     assert views.list_documents(docs, publisher="設備附件")["total"] == 0
 
@@ -191,7 +205,7 @@ def test_the_digest_highlights_come_from_the_model_once_and_are_then_cached(cata
 def test_feed_has_events_and_recent(catalog):
     f = views.feed(catalog.documents(EQUIP), {"week": "x"})
     types = {e["type"] for e in f["updates"]["events"]}
-    assert types == {"new_document", "superseded"} and f["updates"]["recent"][0]["title"] == "n9020b.txt"
+    assert types == {"new_document"} and f["updates"]["recent"][0]["title"] == "n9020b.txt"
 
 
 # ---------- questions ----------
@@ -224,7 +238,8 @@ def test_no_passages_means_no_model_call(catalog, qdrant):
 
 
 def test_attached_files_are_searched_and_cited(catalog, qdrant):
-    files = {"abc": {"name": "mine.txt", "chunks": [{"index": 0, "label": "第 1 段", "text": "校驗報告摘要：12 個月內有效"}]}}
+    from src.knowledge_access import subject_stamp
+    files = {"abc": {"name": "mine.txt", "sha256":"a"*64,"_source_owner_stamp":subject_stamp(), "chunks": [{"index": 0, "label": "第 1 段", "text": "校驗報告摘要：12 個月內有效"}]}}
     seen = {}
 
     def complete(messages):
@@ -271,7 +286,7 @@ def client(monkeypatch, catalog, qdrant):
     monkeypatch.setattr(zone_routes, "_catalog", lambda: catalog)
     monkeypatch.setattr(zone_routes, "_redis", lambda: redis)
     monkeypatch.setattr(zone_routes, "_complete", lambda: complete_ok)
-    monkeypatch.setattr(zone_routes, "_digest", lambda: DigestService(None))
+    monkeypatch.setattr(zone_routes, "_digest", lambda: SimpleNamespace(build=lambda label,docs:DigestService(None).build(label,docs,NOW)))
     monkeypatch.setattr(zone_routes, "_feedback_enabled", lambda: True)
     zone_routes._pool = SimpleNamespace(submit=lambda fn, *a: fn(*a))          # run the answer inline
     app = FastAPI()
@@ -293,7 +308,7 @@ def test_the_page_endpoints_answer_in_the_wifi_pages_shapes(client):
     assert d["total"] == 1 and d["facets"]["document_roles"] == [["手冊", 1]]
     rid = d["documents"][0]["revision_id"]
     detail = client.get(f"/api/zones/equipment/documents/{rid}").json()
-    assert detail["document"]["title"] == "n9020b.txt" and len(detail["versions"]) == 2
+    assert detail["document"]["title"] == "n9020b.txt" and len(detail["versions"]) == 1
     assert client.get(f"/api/zones/equipment/documents/{rid}/chunks").json()["total"] == 1
     assert client.get("/api/zones/equipment/documents/nope/chunks").status_code == 404
     s = client.post("/api/zones/equipment/search", json={"query": "校驗"}).json()

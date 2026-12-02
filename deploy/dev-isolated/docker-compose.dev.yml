@@ -293,6 +293,8 @@ services:
   dev_web:
     extra_hosts:
     - ${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}
+    - ${KM_DEV_CSIT_HOST_MAPPING:-dev_csit_unused:127.0.0.1}
+    - ${KM_DEV_LLM_HOST_MAPPING:-dev_llm_unused:127.0.0.1}
     build:
       context: ${KM_DEV_BUILD_CONTEXT:?必須指定受控來源包}
       dockerfile: Dockerfile.dev
@@ -309,13 +311,26 @@ services:
       KM_BLOCK_PRODUCTION_TARGETS: 'true'
       KM_CSIT_ENABLED: 'false'
       KM_CSIT_CALLBACK_ENABLED: 'false'
-      KM_CSIT_BASE_URL: http://dev_csit_stub:8765
+      KM_CSIT_BASE_URL: ${KM_DEV_CSIT_BASE_URL:-http://dev_csit_stub:8765}
       KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
       KM_QDRANT_COLLECTION_PREFIX: dev_iso_
       KM_DEV_ALLOWED_SERVICE_HOSTS: dev_control_db,dev_report_registry,dev_timescaledb,dev_qdrant,dev_neo4j,dev_redis,dev_csit_stub
     volumes:
     - km_dev_iso_app_data:/app/data
     - ${KM_DEV_TLS_DIR:?必須指定 DEV TLS}:/run/dev-tls:ro
+    - type: bind
+      source: ${KM_DEV_CSIT_SECRET_FILE:?必須引用既有 DEV M2M Secret}
+      target: /run/dev-csit/client-secret
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${KM_DEV_LLM_SECRET_FILE:?必須引用既有核准模型 Secret}
+      target: /run/dev-llm/api-key
+      read_only: true
+      bind:
+        create_host_path: false
+    - km_dev_iso_integration_data:/var/lib/km/dev-integration
     ports:
     - 127.0.0.1:28080:8000
     networks:
@@ -451,6 +466,7 @@ networks:
     driver: bridge
     internal: false
 volumes:
+  km_dev_iso_integration_data:
   km_dev_iso_pg_control_data: null
   km_dev_iso_pg_reports_data: null
   km_dev_iso_timescale_data: null

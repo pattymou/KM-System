@@ -73,6 +73,8 @@ def default_roles() -> list[str]:
 def default_connect():
     """A connection to the report store, opened per call so a missing or wrong setting is a 503 for RCA only, never a startup failure of the app."""
     import psycopg
+    if os.getenv('KM_ENV')=='dev_isolated':
+        return psycopg.connect(os.environ['TIMESCALEDB_URL'],options='-c default_transaction_read_only=on -c statement_timeout=8000',connect_timeout=5)
     try:
         dsn = Path(os.environ["KM_RCA_DSN_FILE"]).read_text().strip() if os.getenv("KM_RCA_DSN_FILE") else os.environ["KM_RCA_DSN"]
         return psycopg.connect(dsn, autocommit=True, connect_timeout=5)
@@ -82,6 +84,9 @@ def default_connect():
 
 
 def default_llm() -> Callable[[list[dict]], str]:
+    if os.getenv('KM_ENV')=='dev_isolated':
+        from .zone_routes import _complete
+        return _complete()
     from .ollama_client import _build_primary_client
     from ..main import load_config
     client, _label = _build_primary_client(load_config())
@@ -99,7 +104,30 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
     router = APIRouter(prefix="/api/rca/v1", tags=["RCA"])
     connect_ = connect or default_connect
     roles_ = roles or default_roles
-    queue = tasks or CeleryTasks()
+    if tasks is None and os.getenv('KM_ENV')=='dev_isolated':
+        class IsolatedTasks:
+            def submit(self,run_ids,question,owner,focus=None):
+                import uuid
+                from contextvars import copy_context
+                from .zone_routes import _pool,_redis
+                from ..zone_pages.agent import TaskStore
+                task_id=str(uuid.uuid4())
+                def work():
+                    from ..knowledge_access import current_access
+                    try:
+                        value=rca_service.analyze(connect_,roles_(),default_llm(),run_ids,question,focus)
+                        current_access().revalidate()
+                        TaskStore(_redis()).save(task_id,dict(value,owner=owner,status='done'))
+                    except Exception:
+                        TaskStore(_redis()).save(task_id,dict(owner=owner,status='failed',detail='分析失敗或來源授權已失效'))
+                _pool.submit(copy_context().run,work)
+                return task_id
+            def fetch(self,task_id):
+                from .zone_routes import _redis
+                from ..zone_pages.agent import TaskStore
+                return TaskStore(_redis()).get(task_id)
+        queue=IsolatedTasks()
+    else:queue = tasks or CeleryTasks()
     can_analyze = analyze_enabled or (lambda: tasks is not None or os.getenv("KM_RCA_ANALYZE") == "1")
 
     def _guard(request: Request) -> dict:
@@ -166,6 +194,6 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
             return {"status": "running"}
         if value.get("owner") != _owner(identity):
             raise HTTPException(status_code=404, detail="task not found")
-        return {k: v for k, v in value.items() if k != "owner"}
+        return {k: v for k, v in value.items() if k != "owner" and not k.startswith("_authority_")}
 
     return router

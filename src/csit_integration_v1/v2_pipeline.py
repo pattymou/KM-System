@@ -161,6 +161,10 @@ def build_result_v2(job,extraction,suffix,source_path,semantic,index_id,chunk_co
 
 def metadata_payload(change_payload):
     """The index payload a metadata change produces. Complete new values: an empty list clears the old one."""
+    policy=change_payload.get("accessPolicy")
+    acl = {"access_policy":policy,"permission_version":policy["permissionVersion"],"policy_hash":policy["policyHash"]} if policy else {}
+    changed=set(change_payload.get("changedFields") or [])
+    if changed and changed <= {"accessPolicy","accessPolicy.revoked"}:return acl
     cls=change_payload["classification"]
     a=change_payload["attributes"]
     names={k:(cls.get(k) or {}).get("name") for k in ("l1","l2","l3")}
@@ -170,7 +174,7 @@ def metadata_payload(change_payload):
     # A document moved to another CSIT classification moves to the zone that classification maps to; when the table does not decide, the zone KM chose from the content stays.
     zone_id=zone_by_classification(names["l1"],names["l2"],names["l3"]) if change_payload.get("sourceType")!="TestReport" else None
     if zone_id:out.update({"zone_id":zone_id,"topic_zone":ZONE_BY_ID[zone_id],"zone_basis":"classification_table"})
-    return out
+    return {**out,**acl}
 
 class V2QdrantWriter:
     """Chunks go to the document-library collection stamped with the exact source identity (source, entity, document, version)."""
@@ -247,6 +251,8 @@ class V2Pipeline:
             # A new version of a Test Report (the only kind of TestReport job the v2 route takes) would have to replace the numeric rows, the graph and the report vectors of
             # the old version as well. That is not built: read as plain text it would leave the old numbers current beside it. Failing leaves the old version untouched.
             raise IntegrationError("REPLACEMENT_NOT_SUPPORTED","A replacement version of a Test Report is not supported by this KM yet; the previous version stays current",False)
+        from .access_policy import require_processing_policy
+        require_processing_policy(job)
         if job["file_size_bytes"]>s.max_file_size:raise IntegrationError("FILE_TOO_LARGE","File exceeds the size KM accepts ("+str(s.max_file_size)+" bytes)")
         if suffix in IMAGE_SUFFIXES and (self.images is None or not self.images.available):
             raise IntegrationError("UNSUPPORTED_FORMAT","Image content cannot be analysed: OCR and vision are not enabled in this KM")
@@ -274,6 +280,7 @@ class V2Pipeline:
         if not extraction.text.strip():raise IntegrationError("EMPTY_EXTRACTION","No text could be extracted from the document; nothing was indexed")
         semantic=None
         if self.semantic and extraction.text.strip():
+            require_processing_policy(job)
             self.repo.phase_job(job,"Extracting")
             semantic=self.semantic(extraction.text)
         self.repo.phase_job(job,"Storage")
@@ -281,8 +288,11 @@ class V2Pipeline:
         stored.write_text(json.dumps({"documentId":str(job["document_id"]),"eventId":str(job["event_id"]),"parserVersion":PARSER_VERSION,
             "extraction":extraction.model_dump(mode="json")},ensure_ascii=False,sort_keys=True),encoding="utf-8")
         self.repo.phase_job(job,"Qdrant")
+        policy=require_processing_policy(job)
+        overrides=self.repo.overrides_job(job)
+        if policy:overrides={**overrides,"access_policy":policy,"permission_version":policy["permissionVersion"],"policy_hash":policy["policyHash"]}
         try:
-            indexed=self.qdrant.write(extraction.text,job,self.repo.overrides_job(job),semantic)
+            indexed=self.qdrant.write(extraction.text,job,overrides,semantic)
             indexed_at=datetime.now(timezone.utc) # the upsert used wait=True: the points are durable now
         except IntegrationError:raise
         except Exception:raise IntegrationError("STORAGE_UNAVAILABLE","Vector index unavailable",True) from None

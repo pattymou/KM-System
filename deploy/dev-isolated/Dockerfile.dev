@@ -7,7 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends iptables util-l
 WORKDIR /app
 COPY app/ /app/app/
 COPY src/ /app/src/
-COPY dev-offline-model/ /app/dev-offline-model/
+COPY dev-offline-model/ /run/dev-model/
 COPY km_dev_integration/ /app/km_dev_integration/
 COPY km_credentials/ /app/km_credentials/
 COPY config/ /app/config/

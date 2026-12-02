@@ -56,6 +56,8 @@ class DocLibPipeline:
         self.parser=parser or V2Parser(settings)
         self.semantic=semantic # text -> dict|None (see doclib_metadata.make_semantic_extractor)
     def run(self,job):
+        from .access_policy import require_processing_policy
+        require_processing_policy(job,"DocumentLibraryFile")
         s=self.settings
         root=doclib_dir(s.storage_root,job["csit_job_id"])
         suffix=Path(job["original_file_name"]).suffix.lower()
@@ -75,6 +77,7 @@ class DocLibPipeline:
         if not extraction.text.strip():raise IntegrationError("EMPTY_EXTRACTION","No text could be extracted from the document")
         semantic=None
         if self.semantic:
+            require_processing_policy(job,"DocumentLibraryFile")
             self.repo.phase(job,"Extracting")
             semantic=self.semantic(extraction.text)
         self.repo.phase(job,"Storage")
@@ -82,6 +85,7 @@ class DocLibPipeline:
         stored.write_text(json.dumps({"documentFileId":str(job["document_file_id"]),"csitJobId":str(job["csit_job_id"]),
             "parserVersion":PARSER_VERSION,"extraction":extraction.model_dump(mode="json")},ensure_ascii=False,sort_keys=True),encoding="utf-8")
         self.repo.phase(job,"Qdrant")
+        require_processing_policy(job,"DocumentLibraryFile")
         try:
             indexed=self.qdrant.write(extraction.text,job,semantic)
             indexed_at=datetime.now(timezone.utc) # Qdrant upsert used wait=True: the points are durable now.

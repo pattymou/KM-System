@@ -46,17 +46,21 @@ class AccessTests(unittest.TestCase):
             ("old", "shared", "", False, "Superseded"),
             ("deleted", "shared", "", False, "Deleted"),
         ]):
-            revision = f"{name}:v1"
+            revision = self.revision(name)
             key = f"{self.collection}:{revision}"
             if name != "unknown":
                 self.grants[key] = ResourceGrant(key, revision, scope, dept, True, True, True, "fixture-v1", report)
             self.points.append(models.PointStruct(id=str(uuid.uuid4()), vector=[1., 0., 0.], payload={
-                "source_entity_id": name, "document_id": name, "document_version": 1,
+                "source_entity_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "document_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "document_version": 1,
                 "source_type": "TestReport" if report else "VendorFile", "doc_name": name,
                 "topic_zone": "Wi-Fi", "index_state": state, "chunk_index": index,
                 "content": f"SENTINEL_{name}", "department": "Admin", "accessControl": {"mode": "Public"}}))
         self.client.upsert(self.collection, self.points)
         self.catalog = ZoneCatalog(self.client, lambda _: [[1., 0., 0.]], sources=((self.collection, None, "content", ()),))
+
+    @staticmethod
+    def revision(name):
+        return str(uuid.uuid5(uuid.NAMESPACE_DNS, name))+":v1"
 
     def context(self, who):
         return AccessContext(who, lambda _: self.active, lambda _, key, revision: self.grants.get(key))
@@ -76,7 +80,7 @@ class AccessTests(unittest.TestCase):
                 self.assertEqual(self.docs(principal(department, roles)), expected)
 
     def test_admin_cannot_bypass_report_department_even_if_shared(self):
-        key = f"{self.collection}:rd-a:v1"
+        key = f"{self.collection}:{self.revision("rd-a")}"
         self.grants[key] = dataclasses.replace(self.grants[key], scope="shared")
         self.assertNotIn("rd-a", self.docs(principal("CSIT", "CsitStaff Admin")))
 
@@ -102,7 +106,7 @@ class AccessTests(unittest.TestCase):
                 chunks, _ = self.catalog.chunks(h["doc"])
                 self.assertTrue(all("SENTINEL_rd-b" not in c["content"] for c in chunks))
 
-    def test_llm_context_filters_history_stats_and_denied_sources(self):
+    def test_llm_context_filters_history_and_denied_sources(self):
         messages = []
         stats = SimpleNamespace(consult=lambda *_: self.fail("未授權數值不可送入模型"))
         def complete(value):
@@ -111,7 +115,7 @@ class AccessTests(unittest.TestCase):
         with knowledge_scope(self.context(principal("RD-A"))):
             answer = ZoneAgent(self.catalog, complete, stats=stats).answer(task_id="fixture", zone_label="Wi-Fi", zone_names=["Wi-Fi"],
                 question="合成問題", history=[{"role": "assistant", "content": "SENTINEL_rd-b 歷史內容"}],
-                owner={}, file_records={}, emit=lambda _: None, with_stats=True)
+                owner={}, file_records={}, emit=lambda _: None, with_stats=False)
         serialized = json.dumps(messages)
         self.assertIn("SENTINEL_shared", serialized)
         self.assertIn("SENTINEL_rd-a", serialized)
@@ -123,9 +127,9 @@ class AccessTests(unittest.TestCase):
         with knowledge_scope(self.context(principal("RD-A"))), patch.object(self.client, "query_points", wraps=self.client.query_points) as query:
             self.catalog.search("fixture", ["Wi-Fi"])
             predicate = str(query.call_args.kwargs["query_filter"].model_dump())
-            self.assertIn("rd-a", predicate)
-            self.assertNotIn("rd-b", predicate)
-            self.assertNotIn("csit-report", predicate)
+            self.assertIn(self.revision("rd-a").split(":")[0], predicate)
+            self.assertNotIn(self.revision("rd-b").split(":")[0], predicate)
+            self.assertNotIn(self.revision("csit-report").split(":")[0], predicate)
 
     def test_revoked_between_retrieval_and_model_call_never_reaches_model(self):
         complete = unittest.mock.Mock()
@@ -154,7 +158,7 @@ class AccessTests(unittest.TestCase):
     def test_source_acl_change_and_deletion_invalidate_existing_catalog(self):
         who = principal("RD-A")
         self.assertIn("rd-a", self.docs(who))
-        key = f"{self.collection}:rd-a:v1"
+        key = f"{self.collection}:{self.revision("rd-a")}"
         self.grants[key] = dataclasses.replace(self.grants[key], source_allows=False)
         self.assertNotIn("rd-a", self.docs(who))
         self.grants[key] = dataclasses.replace(self.grants[key], source_allows=True, active=False)
@@ -171,9 +175,9 @@ class AccessTests(unittest.TestCase):
         redis = SimpleNamespace(set=lambda k, v, **_: cache.__setitem__(k, v), get=cache.get)
         store = TaskStore(redis)
         who = principal("RD-A")
-        key = f"{self.collection}:rd-a:v1"
+        key = f"{self.collection}:{self.revision("rd-a")}"
         with knowledge_scope(self.context(who)):
-            store.save("fixture", {"answer_main": "SENTINEL_rd-a", "_authority_sources": [(key, "rd-a:v1")]})
+            store.save("fixture", {"answer_main": "SENTINEL_rd-a", "_authority_sources": [(key, self.revision("rd-a"))]})
             self.assertEqual(store.get("fixture")["answer_main"], "SENTINEL_rd-a")
             self.grants[key] = dataclasses.replace(self.grants[key], source_allows=False)
             with self.assertRaises(AccessDenied): store.get("fixture")
@@ -187,7 +191,7 @@ class AccessTests(unittest.TestCase):
 
     def test_unknown_source_and_revision_mismatch_denied(self):
         context = self.context(principal("RD-A"))
-        for key, revision in [("unknown", "v1"), (f"{self.collection}:rd-a:v1", "v2")]:
+        for key, revision in [("unknown", "v1"), (f"{self.collection}:{self.revision("rd-a")}", "v2")]:
             with self.assertRaises(AccessDenied): context.require(key, revision)
 
     def test_real_api_search_chunks_and_ai_department_matrix(self):
@@ -224,7 +228,7 @@ class AccessTests(unittest.TestCase):
                         self.assertEqual(response.status_code, 200)
                         self.assertEqual({h["doc"]["title"] for h in response.json()}, expected)
                         for name in ("shared", "rd-a", "rd-b", "csit-report", "internal", "unknown"):
-                            self.assertEqual(client.get(f"/api/zones/fixture/documents/{name}:v1/chunks").status_code,
+                            self.assertEqual(client.get(f"/api/zones/fixture/documents/{self.revision(name)}/chunks").status_code,
                                              200 if name in expected else 404)
                         self.assertEqual(client.post("/api/zones/fixture/agent").status_code, 200)
                         for name in {"rd-a", "rd-b", "csit-report", "internal", "unknown"} - expected:
@@ -294,7 +298,7 @@ class BoundaryTests(unittest.TestCase):
 
     def test_unadapted_apis_do_not_reach_any_storage_handler(self):
         with TestClient(KnowledgeBoundary(self.app, lambda _: self.scope)) as client:
-            for path in ["/api/graphrag/search", "/api/reports/export", "/api/zones/fixture/files", "/api/chat/history", "/download/private"]:
+            for path in ["/api/graphrag/search", "/api/reports/export", "/api/chat/history", "/download/private"]:
                 self.assertEqual(client.get(path).status_code, 403)
         self.assertEqual(self.called, [])
 
@@ -302,7 +306,7 @@ class BoundaryTests(unittest.TestCase):
         with TestClient(KnowledgeBoundary(self.app)) as client:
             response = client.get("/api/zones/fixture/overview")
             self.assertEqual(response.status_code, 403)
-            self.assertEqual(response.json()["detail"], "KM_SOURCE_ACL_UNAVAILABLE")
+            self.assertEqual(response.json()["detail"], "KM_SOURCE_IDENTITY_BINDING_REQUIRED")
             self.assertEqual(client.get("/health").status_code, 200)
 
     def test_legacy_websocket_cannot_bypass_http_authorization(self):

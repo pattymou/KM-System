@@ -258,3 +258,30 @@ class ReviewedOverrideTests(unittest.TestCase):
                 apply_reviewed_overrides(root,pin,lambda _:b'new')
             with self.assertRaisesRegex(GateError,'RUNTIME_OVERRIDE_SCOPE'):
                 apply_reviewed_overrides(root,{'src/other.py':{}},lambda _:b'new')
+
+    def test_worker_compose_scope_and_failure_triggers_rollback(self):
+        from tools.km_dev_ready.docker import DockerBackend
+        b = DockerBackend.__new__(DockerBackend)
+        r = {'worker_launch': 'w.env', 'worker_base': 'w.yml', 'worker_override': 'w.ov.yml'}
+        cmd = b.compose(r, 'worker')
+        self.assertEqual(cmd[-2:], ['--profile', 'dev-integration-approved'])
+        self.assertIn('km-dev-isolated', cmd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            events = []
+            prev = {'commit': 'prev', 'web_image': 'w0', 'ingress_image': 'i0', 'worker_image': 'wk0'}
+            cand = {'commit': 'cand', 'web_image': 'w1', 'ingress_image': 'i1', 'worker_image': 'wk1'}
+            class FakeWorkerFailBackend:
+                def snapshot(self): return prev
+                def apply(self, rel):
+                    events.append(('apply', rel['commit']))
+                    if rel['commit'] == 'cand':
+                        raise GateError('WORKER_EXITED')
+                def restore(self, rel): events.append(('restore', rel['commit']))
+                def verify(self, rel): events.append(('verify', rel['commit']))
+            pipe = Pipeline(FakeWorkerFailBackend(), state)
+            with self.assertRaisesRegex(GateError, 'DEPLOY_FAILED_ROLLBACK_VERIFIED'):
+                pipe.deploy(cand)
+            self.assertEqual(events, [('apply', 'cand'), ('restore', 'prev'), ('verify', 'prev')])
+            self.assertEqual(json.loads((state / 'active.json').read_text())['status'], 'ROLLED_BACK')

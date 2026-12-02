@@ -11,6 +11,7 @@ import time
 from typing import Any, Callable
 from ..collection_registry import CollectionRegistry
 from ..knowledge_access import current_access, permits
+SOURCES = CollectionRegistry.from_environment().sources()  # legacy callers; runtime instances resolve their own registry
 
 # (collection, named vector or None, payload key of the passage text, extra must conditions)
 TYPE_ZH = {"Specification": "規格文件", "Manual": "手冊", "TestReport": "測試報告", "SOP": "作業程序", "MeetingMinutes": "會議紀錄", "IssueAnalysis": "問題分析",
@@ -34,13 +35,13 @@ def _date(value: Any) -> str | None:
 def identity(collection: str, p: dict[str, Any]) -> dict[str, Any]:
     """Who a point belongs to: the document's revision id, its family (the same document across versions), a version label and the payload fields that select
     exactly this document again."""
-    if collection == "ai_km_knowledge_v1":                     # report templates: the CSIT id is in source_record_id ("<documentId>:v<version>")
+    if p.get("source_record_id") or collection == "ai_km_knowledge_v1": # canonical source lineage, independent of collection name
         rid = str(p.get("source_record_id") or f"{p.get('document_id')}:{p.get('document_version')}")
         family = rid.rsplit(":v", 1)[0]
         return {"revision_id": rid, "family": family, "version_label": str(p.get("document_version") or ""), "source_type": "TestReport",
                 "title": p.get("title") or p.get("document_id"), "match": [("source_record_id", p.get("source_record_id"))] if p.get("source_record_id") else
                 [("document_id", p.get("document_id")), ("document_version", p.get("document_version"))]}
-    if collection == "knowledge_base":                          # Test Report v1 (generic path)
+    if p.get("source_type") == "TestReport" and not p.get("source_entity_id") or collection == "knowledge_base":
         doc, ver = p.get("document_id"), p.get("document_version")
         return {"revision_id": f"{doc}:v{ver}", "family": str(doc), "version_label": f"v{ver}", "source_type": "TestReport", "title": p.get("doc_name") or str(doc),
                 "match": [("document_id", doc), ("document_version", ver)]}
@@ -71,7 +72,10 @@ class ZoneCatalog:
         while True:
             try:
                 points, offset = self.client.scroll(collection, scroll_filter=flt, limit=PAGE, offset=offset, with_payload=True, with_vectors=False)
-            except Exception:
+            except Exception as error:
+                from qdrant_client.http.exceptions import UnexpectedResponse
+                if isinstance(error, UnexpectedResponse) and error.status_code == 404:
+                    return
                 raise RuntimeError("KM_VECTOR_READ_FAILED") from None
             yield from points
             if offset is None:
@@ -85,6 +89,7 @@ class ZoneCatalog:
                 p = point.payload or {}
                 ident = identity(collection, p)
                 source_key = f"{collection}:{ident['revision_id']}"
+                current_access().register_payload(source_key, ident["revision_id"], p, ident["source_type"])
                 if p.get("index_state") in {"Deleted", "Superseded"} or not permits(source_key, ident["revision_id"]):
                     continue
                 d = docs.get(source_key)
@@ -114,6 +119,23 @@ class ZoneCatalog:
 
     def document(self, zone_names: list[str], revision_id: str) -> dict | None:
         return next((d for d in self.documents(zone_names) if d["revision_id"] == revision_id), None)
+
+    def authorize_file_hash(self, digest):
+        from qdrant_client.models import FieldCondition,Filter,MatchValue
+        from ..knowledge_access import AccessDenied
+        if not re.fullmatch(r"[0-9a-f]{64}",digest or ""):
+            raise AccessDenied("KM_USER_FILE_PROVENANCE_REQUIRED")
+        checked=0
+        for collection, _, _, extra in self.sources:
+            flt=Filter(must=[FieldCondition(key="sha256",match=MatchValue(value=digest)),
+                            *[FieldCondition(key=k,match=MatchValue(value=v)) for k,v in extra]])
+            for point in self._points(collection,flt):
+                checked+=1
+                if checked>2000:raise AccessDenied("KM_FILE_SCOPE_LIMIT")
+                payload=point.payload or {};ident=identity(collection,payload)
+                key=f"{collection}:{ident['revision_id']}"
+                current_access().register_payload(key,ident['revision_id'],payload,ident['source_type'])
+                current_access().require(key,ident['revision_id'])
 
     def versions(self, zone_names: list[str], doc: dict) -> list[dict]:
         return sorted((d for d in self.documents(zone_names) if d["family"] == doc["family"]), key=lambda d: d["document_date"] or "", reverse=True)

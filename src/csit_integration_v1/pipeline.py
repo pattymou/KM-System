@@ -159,16 +159,20 @@ class Pipeline:
     def run_report(self,job,path):
         from .report_adapter import REPORT_PARSER_VERSION,REPORT_EXTRACTION_VERSION
         self.repo.phase(job,"Parsing")
+        from .access_policy import require_processing_policy
+        require_processing_policy(job,"TestReport")
         pkg=self.reports.parse(path,job)
         checkpoint=self.repo.checkpoints(job);references={}
         for phase,write in (("TimescaleDB",self.reports.write_numeric),("Neo4j",self.reports.write_graph),("Qdrant",self.reports.write_vectors)):
             self.repo.phase(job,phase)
             if phase in checkpoint:references[phase]=checkpoint[phase];continue
+            require_processing_policy(job,"TestReport")
             try:result=write(pkg)
             except IntegrationError:raise
             except Exception:raise IntegrationError("STORAGE_UNAVAILABLE",phase+" writer unavailable",True) from None
             self.repo.checkpoint(job,phase,result)
             references[phase]=result
+        require_processing_policy(job,"TestReport")
         self.repo.finish(job,references,REPORT_PARSER_VERSION,REPORT_EXTRACTION_VERSION)
 
     def __init__(self,settings,repository,client,writers,parser=None,extractor=None,numeric_rules=(),reports=None):
@@ -178,6 +182,8 @@ class Pipeline:
         self.extractor=extractor # controlled service returns typed content; never receives writer tools
         self.numeric_rules=numeric_rules
     def run(self,job):
+        from .access_policy import require_processing_policy
+        require_processing_policy(job,"TestReport")
         s=self.settings
         root=Path(s.storage_root)/str(job["job_id"])
         # Original filename is never a directory or storage identity.
@@ -203,6 +209,7 @@ class Pipeline:
             extraction=self.parser.parse(path,suffix)
             if self.extractor:
                 self.repo.phase(job,"Extracting")
+                require_processing_policy(job,"TestReport")
                 try:extraction=Extraction.model_validate(self.extractor(extraction.model_dump()))
                 except Exception:raise IntegrationError("SCHEMA_VALIDATION_FAILED","Semantic extraction schema invalid") from None
             self.repo.phase(job,"Normalizing")
@@ -227,6 +234,7 @@ class Pipeline:
             if writer is None:raise IntegrationError("STORAGE_UNAVAILABLE","Required "+phase+" writer unavailable",True)
             self.repo.phase(job,phase)
             if phase in checkpoint:references[phase]=checkpoint[phase];continue
+            require_processing_policy(job,"TestReport")
             try:result=writer.write(items,meta,job)
             except IntegrationError:raise
             except Exception:raise IntegrationError("STORAGE_UNAVAILABLE",phase+" writer unavailable",True) from None

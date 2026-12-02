@@ -96,3 +96,7 @@ Owner 核准獨立 LAN 入口與指定 CSIT DEV 整合，不改 Phase 0–7 編�
 剩餘必要事項：CSIT 提供可驗證的每份文件／版本共享核准、部門、使用者授權及撤銷契約，確認 KM 自有 Client 的身分版本驗證權限；KM 完成真正來源 adapter、數值／圖譜／匯出等適配及既有專區回歸。V2 TestReport 尚無 V1 數值、圖譜、向量共同換版與復原流程，保留 `REPLACEMENT_NOT_SUPPORTED`，不能僅移除 Guard。本人 SSO／入口切換未驗收 Gate 保留。
 
 正式環境、3030、現行 Runtime、既有資料與正式資料庫不改；本次不部署、不 Push／Merge。候選設定、Build manifest、真實來源對照、原始失敗報告與敏感測試證據均在工作區外受控保存。
+
+## 2026-12-02 功能開發 Phase 1：權威 ACL 接續驗收與隔離 DEV 部署（PARTIAL）
+
+接續候選 `3bdc5a89` 與 CSIT 權威契約 `67ec06e5`，保留 Codex 既有 36 檔成果並補齊 5 檔雙 SHA 覆蓋審查、`dev_web` 7444 權威 ACL 出站、字串型設備編號支援與隔離 DEV `km_csit_access_policy_fences` 冪等遷移。全量測試 326 項（231 unittest＋95 專區 pytest，原 33 項失敗全數修正）與隔離四庫資料／生命週期實測 103 項（23＋80，保留 TestReport V2 `REPLACEMENT_NOT_SUPPORTED`）全數 PASS；並透過共用 `tools.km_dev_ready run --rehearse-rollback` 完成 Web／Ingress／Worker 實際部署、Runtime SHA 對帳、Smoke 與失敗回復演練。真實 CSIT DEV 4 份合成文件 ACL 均回 200（均為 `CsitInternal`），但 4 個合成測試 Subject ID 回 404 且缺少跨部門測試文件與身分，故真實跨部門 E2E 待 CSIT 補充資源，Phase 1 維持 **PARTIAL**，不進入 Phase 2。

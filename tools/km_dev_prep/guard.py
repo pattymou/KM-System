@@ -343,7 +343,11 @@ def validate_dev_compose(
         if _contains_forbidden_formal_ref(str(svc_name)):
             errors.append(f"Service 名稱禁止參照正式命名: {svc_name}")
 
-        approved_dev_alias = svc_name == "dev_web" and svc.get("extra_hosts") == ["${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}"]
+        approved_dev_alias = svc_name == "dev_web" and svc.get("extra_hosts") in (
+            ["${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}"],
+            ["${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}","${KM_DEV_LLM_HOST_MAPPING:-dev_llm_unused:127.0.0.1}"],
+            ["${KM_DEV_IDP_HOST_MAPPING:-dev_idp_unused:127.0.0.1}","${KM_DEV_CSIT_HOST_MAPPING:-dev_csit_unused:127.0.0.1}","${KM_DEV_LLM_HOST_MAPPING:-dev_llm_unused:127.0.0.1}"],
+        )
         if svc.get("privileged") or svc.get("network_mode") or svc.get("devices") or (svc.get("extra_hosts") and not approved_dev_alias):
             errors.append(f"Service {svc_name} 禁止特權、host network、裝置與主機路由別名")
         cname = str(svc.get("container_name") or "")

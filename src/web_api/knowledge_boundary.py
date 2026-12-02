@@ -1,8 +1,9 @@
 """Fail-closed isolated DEV boundary, including legacy APIs and WebSockets."""
 from pathlib import Path
 import re
-from starlette.requests import Request
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from ..knowledge_access import AccessDenied, knowledge_scope, source_context
 from ..km_control import ControlRegistry, ControlError, verify_entry_session
 from ..instance_isolation import configured_instance_id
@@ -14,32 +15,57 @@ class KnowledgeBoundary:
         self.app, self.context_factory, self.frontend = app, context_factory, Path(frontend)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "websocket":
-            # Legacy chat/history sockets have no source-authority adapter.
+        # Reuse one ACL implementation for the older Wi-Fi frontend contract.
+        if scope.get('path','').startswith('/api/wifi8/'):
+            scope={**scope,'path':'/api/zones/wifi/'+scope['path'].removeprefix('/api/wifi8/')}
+        websocket=scope["type"]=="websocket"
+        if websocket:
+            import os
+            headers=dict(scope.get('headers',[]))
+            if headers.get(b'origin',b'').decode()!=os.environ.get('KM_DEV_PUBLIC_ORIGIN'):
+                return await send({'type':'websocket.close','code':4403})
+        if websocket and not re.fullmatch(r"/api/zones/[^/]+/agent/ws",scope['path']):
+            # Never proxy an unscoped legacy gateway/history socket.
             await send({"type": "websocket.close", "code": 4403})
             return
-        if scope["type"] != "http":
+        if scope["type"] not in {"http","websocket"}:
             return await self.app(scope, receive, send)
         path = scope["path"]
         static = (self.frontend / path.lstrip("/")).resolve()
         is_asset = not path.startswith(("/api/", "/ws")) and static.is_relative_to(self.frontend.resolve()) and static.is_file()
         if path in PUBLIC_PATHS or path in {"/api/auth/me", "/api/auth/logout", "/api/v1/version"} or is_asset:
             return await self.app(scope, receive, send)
-        request = Request(scope)
+        request = HTTPConnection(scope)
         try:
             instance = configured_instance_id()
             identity = verify_entry_session(request.cookies.get(SESSION_COOKIE, ""), instance)
             ControlRegistry.from_environment().validate_entry_claims(identity["sub"], instance, identity["role"], identity["epoch"])
+            scope.setdefault('state',{})['km_identity']=identity
         except ControlError:
+            if websocket:return await send({"type":"websocket.close","code":4401})
             return await JSONResponse({"detail": "KM instance authorization required"}, 401)(scope, receive, send)
         # Unadapted SQL, graph, CSIT proxy, file/export, WiFi and global history
         # routes cannot bypass the common gate via a different URL.
-        adapted = re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|documents(?:/.*)?|agent(?:/[^/]+(?:/events)?)?)", path)
+        adapted = (re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|graph|equipment/[^/]+/analyses|documents(?:/.*)?|files(?:/.*)?|agent-feedback/options|agent(?:/[^/]+(?:/events|/feedback)?)?)", path)
+                   or path.startswith('/api/rca/v1/') or path=='/api/llm/profiles')
         if not adapted:
             return await JSONResponse({"detail": "KM_SOURCE_AUTHORIZATION_NOT_ADAPTED"}, 403)(scope, receive, send)
         try:
-            context = self.context_factory(identity)
+            context = await run_in_threadpool(self.context_factory,identity)
             with knowledge_scope(context):
-                return await self.app(scope, receive, send)
+                async def guarded_send(message):
+                    if message['type'] in {'http.response.start','http.response.body','websocket.send'}:
+                        await run_in_threadpool(context.revalidate)
+                    if message['type']=='http.response.start':
+                        nonlocal started
+                        started=True
+                        headers=[h for h in message.get('headers',[]) if h[0].lower()!=b'cache-control']
+                        message={**message,'headers':headers+[(b'cache-control',b'no-store')]}
+                    await send(message)
+                started=False
+                return await self.app(scope, receive, guarded_send)
         except AccessDenied as exc:
+            if websocket:return await send({'type':'websocket.close','code':4403})
+            if locals().get('started'):
+                return await send({'type':'http.response.body','body':b'','more_body':False})
             return await JSONResponse({"detail": str(exc)}, 403)(scope, receive, send)

@@ -34,8 +34,16 @@ class V2Processor:
         try:
             with _Heartbeat(lambda:self.repo.renew_equipment_aggregate(row,s.lease_seconds),s.lease_seconds):
                 request=EquipmentAggregateRequest.model_validate(row["request_payload"])
-                source=V2JobMetadataSource(self.repo.v2_jobs_for_files([d.fileId for d in request.documents]))
+                from .access_policy import require_processing_policy
+                rows=self.repo.v2_jobs_for_files([d.fileId for d in request.documents])
+                referenced={(str(d.fileId),d.version) for d in request.documents}
+                selected=[r for r in rows if (str(r['document_id']),r['version']) in referenced]
+                if len({(str(r['document_id']),r['version']) for r in selected})!=len(referenced):
+                    raise IntegrationError('SOURCE_MANIFEST_INCOMPLETE','Every aggregate source must be available')
+                for source_job in selected:require_processing_policy(source_job)
+                source=V2JobMetadataSource(selected)
                 result=analyze(request,source)
+                for source_job in selected:require_processing_policy(source_job)
             self.repo.finish_equipment_aggregate(row,result,datetime.now(timezone.utc))
         except LeaseLost:pass
         except Exception as e:
@@ -84,6 +92,15 @@ class V2Processor:
         if not target:raise IntegrationError("TARGET_NOT_INDEXED","The document has no completed index to update")
         kind,row=target
         payload=metadata_payload(change["request_payload"])
+        import os
+        if os.getenv("KM_ENV")=="dev_isolated":
+            from src.csit_access import authority_client, ResourceRef
+            from src.knowledge_access import AccessDenied
+            try:
+                live=authority_client().policy(ResourceRef(str(change["document_id"]),change["version"],change["source_type"],str(change["source_entity_id"])))
+            except AccessDenied:
+                raise IntegrationError("ACCESS_POLICY_UNAVAILABLE","Live source policy is unavailable",True) from None
+            payload.update(access_policy=live,permission_version=live["permissionVersion"],policy_hash=live["policyHash"])
         payload["source_revision"]=change["source_revision"]
         try:
             if kind=="v2":
@@ -136,6 +153,8 @@ class V2Processor:
         if job["content_sha256"] and sha!=job["content_sha256"]:
             raise IntegrationError("SHA256_MISMATCH","The source hash CSIT reports differs from the file KM downloaded")
     def analysis_fields(self,job,corr):
+        from .access_policy import require_processing_policy
+        require_processing_policy(job,'TestReport')
         try:
             refs=job["storage_references"] or {}
             artifact=Path((refs.get("Storage") or {})["artifact"])
@@ -169,6 +188,7 @@ class V2Processor:
             "indexedAt":done.strftime("%Y-%m-%dT%H:%M:%SZ")},
           "warnings":warnings,
           "sourceSpecific":source_specific}
+        require_processing_policy(job,'TestReport')
         validate_result_v2(result)
         fields={"source_entity_id":corr["sourceEntityId"],"document_id":job["document_id"],"version":job["version"],
                 "csit_job_id":corr["csitJobId"],"km_job_id":str(job["job_id"]),"source_sha256":corr["sourceSha256"]}

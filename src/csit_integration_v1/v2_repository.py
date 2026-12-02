@@ -1,5 +1,6 @@
 """Durable v2 jobs, metadata changes, v2 deletions and the analysis-result queue (spec v1.4). Shares the v1.3 callback outbox."""
 from .job_ids import new_job_id
+from .access_policy import observe_event_policy
 import logging
 import uuid
 from psycopg.types.json import Jsonb
@@ -27,6 +28,7 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
         d, src = p["document"], p["source"]
         key = identity_key(src["type"], src["entityId"], d["id"], d["version"])
         with self.connect() as c:
+            observe_event_policy(c, p)
             if self.is_tombstoned(c, src["type"], key):
                 raise IntegrationError("DOCUMENT_DELETED", "Document version was deleted; ingestion refused")
             row = c.execute("SELECT * FROM km_csit_v2_jobs WHERE event_id=%s", (request.eventId,)).fetchone()
@@ -165,6 +167,7 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
         p = request.model_dump(mode="json")
         ident = (request.sourceType, request.sourceEntityId, request.version)
         with self.connect() as c:
+            observe_event_policy(c, p)
             key = request.key()
             if self.is_tombstoned(c, request.sourceType, key):
                 raise IntegrationError("DOCUMENT_DELETED", "Document version was deleted")

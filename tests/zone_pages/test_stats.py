@@ -35,6 +35,10 @@ class Conn:
         self.rows, self.sql, self.params = rows or [], [], []
 
     def execute(self, sql, params=None):
+        if sql.startswith("SELECT test_run_id,csit_id,source_record_id,document_version"):
+            import uuid
+            did=str(uuid.uuid5(uuid.NAMESPACE_DNS,'stats-fixture'))
+            return SimpleNamespace(fetchall=lambda:[('fixture-run',did,did+':v1','1')])
         self.sql.append(sql)
         self.params.append(params)
         cols = list(self.rows[0]) if self.rows else ["x"]
@@ -79,8 +83,10 @@ def test_the_query_refuses_what_is_not_on_its_lists():
 def test_the_catalog_lists_what_the_database_holds():
     class Cat(Conn):
         def execute(self, sql, params=None):
+            if sql.startswith("SELECT test_run_id,csit_id,source_record_id,document_version"):
+                return super().execute(sql,params)
             self.sql.append(sql)
-            if "FROM km_test.test_run r WHERE" in sql:
+            if "FROM km_test.test_run r WHERE" in sql or "FROM _km_scoped_test_run r WHERE" in sql:
                 rows = [{"report_type": "wifi_throughput", "product_id": "P1", "dut_model": "P1", "document_id": "D1", "project_id": "PRJ-1", "project_name": "案子一", "case_name": None,
                          "task_name": None}]
             elif "metric_dictionary md" in sql:
@@ -155,7 +161,7 @@ def test_a_failure_adds_nothing_and_no_match_is_said_plainly():
 
 class Catalog:
     def search(self, query, names, top_k=8, include_history=False):
-        return [{"doc": {"title": "報告", "revision_id": "r:1", "publisher": "測試報告（CSIT）", "analysis_eligible": True}, "chunk": {"location_label": "4.1", "content": "第 1 次：延遲 30→28 ms"}}]
+        return [{"doc": {"title": "報告", "revision_id": "r:1", "_source_key": "fixture-stats:report", "publisher": "測試報告（CSIT）", "analysis_eligible": True}, "chunk": {"location_label": "4.1", "content": "第 1 次：延遲 30→28 ms"}}]
 
 
 def ask_agent(complete, with_stats, st):

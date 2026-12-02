@@ -282,6 +282,13 @@ class GraphRAGPipeline:
         Returns:
             Dict: 查詢結果與上下文
         """
+        from ..knowledge_sources import enforced, graph_results
+        if enforced():
+            rows=graph_results(self.graph,question,top_k) if self.graph else []
+            if mode=="global":
+                import json
+                rows=[{"context":json.dumps(row,ensure_ascii=False)} for row in rows]
+            return {"status":"success","mode":mode,"results":rows,"question":question}
         if not self.graph:
             return {"status": "error", "message": "Neo4j 未連線"}
 

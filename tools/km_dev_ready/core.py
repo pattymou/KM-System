@@ -110,9 +110,18 @@ def overlay_source(base, changed, original, candidate, destination):
             p.write_bytes(after); p.chmod(0o600)
 
 
+REVIEWED_OVERRIDE_ALLOWLIST = frozenset({
+    'src/oidc_control.py',
+    'src/graphrag/__init__.py',
+    'src/report_numeric/graph.py',
+    'src/zone_pages/agent.py',
+    'src/zone_pages/stats.py',
+})
+
+
 def apply_reviewed_overrides(root, overrides, candidate):
-    """只套用逐一核對原始／候選 SHA 的 OIDC helper，不修改核准來源包。"""
-    require(not overrides or set(overrides) == {'src/oidc_control.py'}, 'RUNTIME_OVERRIDE_SCOPE')
+    """只套用逐一審查並核對原始／候選 SHA 的白名單檔案，不修改核准來源包。"""
+    require(not overrides or set(overrides) <= REVIEWED_OVERRIDE_ALLOWLIST, 'RUNTIME_OVERRIDE_SCOPE')
     for name, approved in overrides.items():
         target = Path(root) / name
         data = candidate(name)

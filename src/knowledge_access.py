@@ -6,7 +6,7 @@ classification and model-extracted metadata are never authorization evidence.
 """
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 from uuid import UUID
 
@@ -55,6 +55,7 @@ class ResourceGrant:
     current: bool
     policy_version: str
     report: bool = False       # includes Benchmark, RCA and derived report data
+    explicit_grant: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,30 @@ class AccessContext:
     principal: Principal
     verify_subject: Callable[[Principal], bool]
     resolve: Callable[[Principal, str, str], ResourceGrant | None]
+    references: dict = field(default_factory=dict, compare=False)
+    dependencies: set = field(default_factory=set, compare=False)
+
+    def register(self, source_key, revision, reference):
+        old = self.references.get((source_key, revision))
+        if old is not None and old != reference:
+            raise AccessDenied("KM_SOURCE_REFERENCE_CONFLICT")
+        self.references[source_key, revision] = reference
+
+    def register_payload(self, source_key, revision, payload, source_type=None):
+        from .csit_access import ResourceRef
+        kind = payload.get("source_type") or source_type
+        did = payload.get("document_id") or payload.get("document_file_id")
+        version = payload.get("document_version") or 1
+        if payload.get("source_record_id"):
+            did, _, suffix = payload["source_record_id"].rpartition(":v")
+            version = int(suffix)
+        self.register(source_key, revision, ResourceRef(str(did), int(version), kind, payload.get("source_entity_id")))
+
+    def revalidate(self):
+        if not self.verify_subject(self.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
+        for source_key, revision in tuple(self.dependencies):
+            self.require(source_key, revision)
 
     def require(self, source_key: str, revision: str) -> ResourceGrant:
         p = self.principal
@@ -75,7 +100,9 @@ class AccessContext:
             raise AccessDenied("KM_SOURCE_ACCESS_DENIED")
         # Reports and every derived result keep their exact source department.
         if grant.report or grant.scope == "department":
-            allowed = bool(grant.department) and grant.department == p.department
+            allowed = bool(grant.department) and grant.department.strip().casefold() == p.department.strip().casefold()
+            if not grant.report:
+                allowed = allowed or grant.explicit_grant
         elif grant.scope == "shared":
             allowed = True     # explicit source approval, never a technology label
         elif grant.scope == "csit_internal":
@@ -84,6 +111,7 @@ class AccessContext:
             allowed = False
         if not allowed:
             raise AccessDenied("KM_DEPARTMENT_ACCESS_DENIED")
+        self.dependencies.add((source_key, revision))
         return grant
 
 
@@ -122,14 +150,48 @@ def subject_stamp():
 def revalidate_result(value):
     if value.get("_authority_subject") != subject_stamp():
         raise AccessDenied("KM_CACHED_AUTHORITY_STALE")
+    from .csit_access import ResourceRef
+    for key, revision, ref in value.get("_authority_references", []):
+        current_access().register(key, revision, ResourceRef(**ref))
     for source_key, revision in value.get("_authority_sources", []):
         current_access().require(source_key, revision)
+    if value.get("_authority_userfiles"):
+        from .web_api.wifi8_routes import _user_file_store
+        for file_id, digest in value["_authority_userfiles"]:
+            record = _user_file_store().get(value["owner"], file_id)
+            if not record or record.get("sha256") != digest:
+                raise AccessDenied("KM_USER_FILE_REVOKED")
     if not current_access().verify_subject(current_access().principal):
         raise AccessDenied("KM_SUBJECT_REVOKED")
     return value
 
 
-def source_context(_identity):
-    # CSIT DEV's current delivery contract has no authoritative resource ACL or
-    # revocation adapter. Do not invent one or interpret analysis output as ACL.
-    raise AccessDenied("KM_SOURCE_ACL_UNAVAILABLE")
+def source_context(identity):
+    import json, os
+    from .km_control import ControlRegistry
+    from .csit_access import authority_client
+    issuer = os.environ.get("KM_OIDC_ISSUER", "")
+    binding = ControlRegistry.from_environment().bound_identity_for_user(identity["sub"], issuer)
+    if not isinstance(binding, dict):
+        raise AccessDenied("KM_SOURCE_IDENTITY_BINDING_REQUIRED")
+    try:
+        principal = Principal.from_verified_claims(issuer, binding["subject"], json.loads(binding["profile_json"]))
+    except (KeyError,TypeError,ValueError):
+        raise AccessDenied("KM_SUBJECT_AUTHORITY_UNAVAILABLE") from None
+    client = authority_client()
+    if not client.verify(principal):
+        raise AccessDenied("KM_SUBJECT_REVOKED")
+    def resolve(who, key, revision):
+        ref = context.references.get((key, revision))
+        if ref is None: raise AccessDenied("KM_SOURCE_REFERENCE_REQUIRED")
+        return client.grant(who, ref, key, revision)
+    def verify(who):
+        from .km_control import ControlError
+        try:
+            registry=ControlRegistry.from_environment()
+            registry.validate_entry_claims(identity["sub"],identity["instance_id"],identity["role"],identity["epoch"])
+            current=registry.bound_identity_for_user(identity["sub"],issuer)
+            return bool(current and current["subject"]==who.subject and client.verify(who))
+        except ControlError:return False
+    context = AccessContext(principal, verify, resolve)
+    return context

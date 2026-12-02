@@ -12,7 +12,7 @@ import time
 from typing import Any, Callable
 
 from .catalog import ZoneCatalog
-from ..knowledge_access import current_access, subject_stamp, revalidate_result
+from ..knowledge_access import current_access, subject_stamp, revalidate_result, AccessDenied
 
 PASSAGES = 8
 FILE_PASSAGES = 3
@@ -96,7 +96,11 @@ class TaskStore:
         return f"zonepages:agent:result:{task_id}"
 
     def save(self, task_id: str, value: dict) -> None:
-        value = {**value, "_authority_subject": subject_stamp()}
+        from dataclasses import asdict
+        value = {**value, "_authority_sources": value.get("_authority_sources", list(current_access().dependencies))}
+        value = {**value, "_authority_subject": subject_stamp(), "_authority_references":
+                 [[key, revision, asdict(ref)] for (key, revision), ref in current_access().references.items()
+                  if (key, revision) in current_access().dependencies]}
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
     def get(self, task_id: str) -> dict | None:
@@ -133,8 +137,7 @@ class ZoneAgent:
                emit: Callable[[dict], None], with_stats: bool = False) -> dict[str, Any]:
         started = self.clock()
         access = current_access()
-        # Numeric catalog/stats has no source-document ACL adapter yet.
-        consult = None
+        consult = self.stats.consult(question, history) if with_stats and self.stats is not None and self.complete is not None else None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             return self._ask(task_id, question, owner, consult["ask"], started, emit)
         trace = [{"tool": "search_documents"}]
@@ -143,8 +146,15 @@ class ZoneAgent:
         passages = [{"source": h["doc"]["title"], "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"]} for h in hits]
         if file_records:
-            # Uploading a copy cannot grant access to a revoked source document.
-            raise PermissionError("KM_USER_FILE_AUTHORIZATION_NOT_ADAPTED")
+            # The route loads only this authenticated owner's temporary files.
+            # These passages never become shared indexed knowledge.
+            for record in file_records.values():
+                if record.get("_source_owner_stamp") != subject_stamp():
+                    raise AccessDenied("KM_USER_FILE_PROVENANCE_REQUIRED")
+                self.catalog.authorize_file_hash(record.get("sha256"))
+            emit({"type": "tool", "label": "讀取你上傳的檔案"})
+            trace.append({"tool": "search_user_files"})
+            passages += file_passages(file_records, question)
         passages = passages[:PASSAGES + FILE_PASSAGES]
         scope = None
         if consult:
@@ -156,6 +166,7 @@ class ZoneAgent:
                 scope = numbers[0].get("scope")
         main, followups, cited = NOTHING, [], []
         if passages and self.complete is not None:
+            access.revalidate()
             for hit in hits:
                 access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
             emit({"type": "tool", "label": "讀取引用段落"})
@@ -178,8 +189,10 @@ class ZoneAgent:
         docs = [c for c in cited if c["publisher"] != "使用者上傳"]
         for hit in hits:
             access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
+        access.revalidate()
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
-                  "_authority_sources": list({(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits}),
+                  "_authority_sources": list(access.dependencies),
+                  "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
                   "stop_reason": "end_turn（完成）", "trace": trace, "grounding": grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"])),
                   "extension": {"related": ("相關文件：" + "、".join(dict.fromkeys(c["source"] for c in docs[:3]))) if docs else "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}

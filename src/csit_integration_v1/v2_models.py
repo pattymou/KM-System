@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 from jsonschema import Draft202012Validator
-from pydantic import AfterValidator, BaseModel, Field, StrictInt, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictInt, field_validator, model_validator, model_serializer
 from .doclib_models import (Wire, Classification, DOCUMENT_TYPES, CLEANUP_ITEMS, RESULT_SCHEMA, _ts)
 from .models import safe_filename
 
@@ -78,7 +78,27 @@ class V2Supersedes(Wire):
     oldSha256: str
     _sha = field_validator("oldSha256")(_sha)
 
-class DocumentJobRequest(Wire):
+class AccessPolicyCarrier(Wire):
+    accessPolicy: dict | None = None
+
+    @field_validator("accessPolicy")
+    @classmethod
+    def authoritative_policy(cls, value):
+        if value is not None:
+            from src.csit_access import validate_policy
+            from src.knowledge_access import AccessDenied
+            try: validate_policy(value)
+            except AccessDenied: raise ValueError("invalid authoritative accessPolicy") from None
+        return value
+
+    @model_serializer(mode="wrap")
+    def serialize_policy(self, handler):
+        value = handler(self)
+        if self.accessPolicy is None: value.pop("accessPolicy", None)
+        return value
+
+
+class DocumentJobRequest(AccessPolicyCarrier):
     schemaVersion: Literal["2.0"]
     eventId: UUID
     csitJobId: UUID
@@ -93,6 +113,11 @@ class DocumentJobRequest(Wire):
     _tz = field_validator("occurredAt")(_tz)
     @model_validator(mode="after")
     def consistent(self):
+        if self.accessPolicy is not None:
+            from src.csit_access import ResourceRef, validate_policy
+            from src.knowledge_access import AccessDenied
+            try: validate_policy(self.accessPolicy, ResourceRef(str(self.document.id), self.document.version, self.source.type, str(self.source.entityId)))
+            except AccessDenied: raise ValueError("accessPolicy source identity mismatch") from None
         if EVENT_SOURCE[self.eventType] != self.source.type:
             raise ValueError("eventType does not match source.type")
         if self.source.type in ("VendorFile", "EquipmentAttachment", "DocumentLibraryFile") and self.source.entityId != self.document.id:
@@ -118,7 +143,7 @@ class Attributes(Wire):
     modelNumbers: list[str] = Field(default_factory=list, max_length=200)
     vendorReference: Optional[str] = Field(default=None, max_length=512)
 
-class MetadataChangeRequest(Wire):
+class MetadataChangeRequest(AccessPolicyCarrier):
     schemaVersion: Literal["2.0"]
     changeId: UUID
     sourceSystem: Literal["CSIT"]
@@ -132,6 +157,14 @@ class MetadataChangeRequest(Wire):
     attributes: Attributes
     changedFields: list[str] = Field(default_factory=list, max_length=100)
     _tz = field_validator("occurredAt")(_tz)
+    @model_validator(mode="after")
+    def consistent_policy(self):
+        if self.accessPolicy is not None:
+            from src.csit_access import ResourceRef, validate_policy
+            from src.knowledge_access import AccessDenied
+            try: validate_policy(self.accessPolicy, ResourceRef(str(self.documentId), self.version, self.sourceType, str(self.sourceEntityId)))
+            except AccessDenied: raise ValueError("accessPolicy source identity mismatch") from None
+        return self
     def key(self):
         return identity_key(self.sourceType, self.sourceEntityId, self.documentId, self.version)
 

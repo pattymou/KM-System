@@ -513,6 +513,11 @@ class ControlRegistry:
             row = connection.execute(self._sql("SELECT * FROM km_external_identities WHERE identity_id = ?"), (identity_id,)).fetchone()
         return dict(row) if row else None
 
+    def bound_identity_for_user(self, user_id: str, issuer: str) -> dict | None:
+        with self._connection() as connection:
+            rows = connection.execute(self._sql("SELECT * FROM km_external_identities WHERE user_id = ? AND provider_issuer = ? AND binding_status = 'bound'"), (user_id, issuer)).fetchall()
+        return dict(rows[0]) if len(rows) == 1 else None
+
     def _require_binding_admin(self, connection: object, actor_user_id: str) -> None:
         actor = self._user(connection.execute(self._sql("SELECT user_id, username, status, is_admin, session_epoch FROM km_users WHERE user_id = ?"), (actor_user_id,)).fetchone())
         if not actor or actor.status != "active" or not actor.is_admin:

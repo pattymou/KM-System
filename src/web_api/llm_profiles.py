@@ -145,6 +145,10 @@ class Registry:
     # ---- loading
     @classmethod
     def load(cls, path: str | os.PathLike | None = None, env=os.environ, **kw) -> "Registry":
+        if env.get("KM_ENV")=="dev_isolated":
+            # DEV's automatic path is the Owner-approved, bounded shared model;
+            # production/experimental providers cannot be selected by a caller.
+            return cls([],env=env,**kw)
         file = Path(path or env.get("KM_LLM_PROFILES_FILE") or DEFAULT_FILE)
         if not file.is_file():
             return cls([], env=env, **kw)

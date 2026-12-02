@@ -48,9 +48,7 @@ class Thresholds:
 
 
 def _rows(conn, sql: str, params: dict) -> list[dict]:
-    cur = conn.execute(sql, params)
-    cols = [d.name for d in cur.description]
-    return [dict(zip(cols, r)) for r in cur.fetchall()]
+    return q._rows(conn, sql, params)
 
 
 def load_runs(conn, run_ids: list[str], roles=q.DEFAULT_ROLES) -> list[dict]:
@@ -72,8 +70,8 @@ def load_runs(conn, run_ids: list[str], roles=q.DEFAULT_ROLES) -> list[dict]:
     for i in ids:
         r = dict(by_id[i])
         r["test_date"] = r["test_date"].isoformat() if r["test_date"] is not None else None
-        quality = conn.execute("SELECT quality FROM km_test.report_package WHERE test_run_id = %(r)s", {"r": i}).fetchone()
-        r["error_summary"] = error_summary(quality[0] if quality else None)
+        quality = _rows(conn,"SELECT quality FROM km_test.report_package WHERE test_run_id = %(r)s", {"r": i})
+        r["error_summary"] = error_summary(quality[0]["quality"] if quality else None)
         r["measurements"] = _rows(conn, """SELECT test_case_id, test_case_name, metric_name, value, unit, value_basis, band, bandwidth_mhz, channel, direction, attenuation_db,
                                                   angle_deg, traffic_mode, protocol, statistic, sample_index, wireless_mode, time_slot, source_sheet, source_cell_range
                                            FROM km_test.test_measurement WHERE test_run_id = %(r)s""", {"r": i})
