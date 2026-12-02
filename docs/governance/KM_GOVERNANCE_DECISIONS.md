@@ -34,3 +34,7 @@ Antigravity 沿用根目錄 AGENTS.md／GEMINI.md；2026-11-30 核對 [官方 Ru
 | R7 | 本階段政策為文件，非技術強制機制 | 最小權限、sandbox、保護分支、安全 scanner 與 Gate enforcement 需後續實作核准 |
 
 風險不以文件勾選消除。Runtime／契約現況有變時更新 observed_at 與 evidence ID；不明確成功就保留限制，不能將 UNKNOWN 改為 PASS。
+
+## 2026-12-02：舊鑑權值暴露安全待辦
+
+`GIT-CREDENTIAL-EXPOSURE`：舊 Git／PUBLIC 歷史內含硬編碼 Neo4j 鑑權值，本輪亦曾誤顯示於工具輸出。去敏來源已移除並改環境參照；原始歷史僅留受控本機，原 PUBLIC 倉依 Owner 指令不修改。是否仍有效為 UNKNOWN，未登入正式資料庫驗證，不宣稱已輪替或已消除舊公開暴露。由 Owner 另行安排確認及必要輪替／公開暴露處理，本任務不得自行修改正式服務或資料庫；本文與對照檔不保存值。

@@ -1,6 +1,16 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-02：GitHub 版控接管準備（BLOCKED，Runtime 不變）
+## 2026-12-02：KM-System Private 去敏接管（目前適用）
+
+Owner 已核准原始完整 Git 歷史留本機、新倉採去敏歷史與 SHA 對照，並實際以 pattymou 完成官方裝置授權。已建立 `https://github.com/pattymou/KM-System` 且實查 Private／Owner admin；沒有複製 CSIT Token／SSH 私鑰。原始 bundle 0400、受控目錄0700且校驗通過，原始159個 refs 另留 refs/original-history/，原物件、原作者與時間皆完整保留。去敏的1211個提交逐一核對 parent 順序／作者／時間，保留空提交與合併關係；對照在 docs/governance/KM_GIT_SHA_MAP.json，不以 squash 抹去歷史。
+
+Workspace 原為 linked worktree，為避免連動原共用庫，已只將 Git 管理資訊隔離至獨立 gitdir，原共用庫159個 refs與原 origin已恢復，原 linked 管理資料一併受控保全；沒有重新 Clone 或搬動 Workspace。目前 patty/first-task 指向去敏來源，main 為接管基線，舊 main 以 archive/anderson/main 保留。origin 與私有 DEV Ready remote 契約改新倉，anderson-public 只讀且 push URL 禁用。必要的 pre-push 保護拒絕原始未去敏提交與封存 refs，禁止 mirror 或 no-verify；掃描例外僅為兩項精確誤報。AGENTS.md／GEMINI.md 引用同一權威規範，Antigravity 依既有入口接續，不增加另一套設定。
+
+只改鑑權常值為環境／Secret 參照，並從去敏歷史排除正式 Runtime outputs、data、內部人工作報表；原始內容仍在本機封存。一般掃描原先兩項候選經覆核：image SHA 及空 Token 後的另一個環境欄位名稱皆為誤報；補充低熵檢查找到的 Neo4j 鑑權常值才是真正需去敏項目。去敏匯出完整歷史、Commit／Tag 訊息、物件／封裝及移除路徑已檢查，修改的 Python 通過語法驗證，不執行應用或完整功能測試。舊值是否仍有效 UNKNOWN，未使用或連正式 DB；本輪工具曾誤顯示，已列既有風險登錄待 Owner 後續處理，不擅自輪替正式帳密。
+
+Runtime 仍為原始370f2af64edcb65727067a8dd15106266bff7a38，去敏新 SHA 未 Build／部署、未標示已部署。本地原 DEV Ready Tag 轉受控原史保存；新倉 runtime-evidence-20261202013127-370f2af6 僅關聯原 Runtime 驗收與去敏來源，不冒稱新 SHA Dev Ready。確認只有 Stub 具有兩個 Workspace bind，五個去敏入口與該掛載不相交，Runtime檔案不受 checkout 影響；本輪不修改既有容器、DB、正式環境、3030或 Anderson GitHub Repo。新倉 Actions 在歷史匯入期間停用，不觸發任何遠端部署。最終 Push／Private／遠端 SHA／Tag 對帳以實際 GitHub refs 與受控 acceptance 收據為準；本記憶記錄政策與已驗證遷移事實，不以文字替代遠端查詢。
+
+## 2026-12-02：GitHub 版控接管準備（歷史阻擋，已由本次核准接續）
 
 本次核對 spark-7546、既有 KM Workspace、patty/first-task 與 Runtime 基準 370f2af64edcb65727067a8dd15106266bff7a38 全部相符，起始乾淨。Owner 核准建立 Private `pattymou/KM-System`，保留原 PUBLIC 倉，不 Clone／搬 Workspace／部署。CSIT GitHub 唯讀實查為 main＋任務分支、lightweight dev-ready 時間戳 tag；其 visibility 為 PUBLIC、未查到 branch protection 或 rulesets，不把此狀態套用到 KM（KM 必須 Private）。
 

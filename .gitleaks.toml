@@ -1,0 +1,31 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "已核對的歷史 image SHA 誤報，限原檔案與完整摘要"
+condition = "AND"
+paths = ['''^(PROJECT_MEMORY\.md|\.gitleaks\.toml)$''']
+regexTarget = "secret"
+regexes = ['''^64c88c2b463a798034a6e18ff45d9665cfcd48cdc7da65ec270d480f9aa6df33$''']
+
+[[allowlists]]
+description = "空白 Token 後的欄位名稱誤報，限特定範例及精確相鄰欄位"
+condition = "AND"
+paths = ['''^config/csit-notification\.env\.example$''']
+regexTarget = "match"
+regexes = ['''(?m)^KM_CSIT_NOTIFICATION_AUTH_TOKEN=[ \t]*\r?\nKM_CSIT_NOTIFICATION_ELIGIBILITY\b''']
+
+
+[[rules]]
+id = "km-hardcoded-neo4j-password"
+description = "禁止硬編碼 Neo4j 密碼，包含低熵值"
+regex = '''(?i)neo4j_password["']?\s*[:=]\s*["']([^\s"'${}]{4,})["']'''
+secretGroup = 1
+entropy = 0
+[[rules.allowlists]]
+paths = ['''(^|/)(tests|fixtures)/''']
+
+
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''(?i)^(your[_-].*|change.?me|replace.*|dummy.*|test[-_].*|example.*)$''']

@@ -118,3 +118,13 @@ Owner 指定唯一接管目標為 `pattymou/KM-System`，必須先實際確認 P
 此次只做版控管理，Owner 明確禁止重 Clone、搬移 Workspace、重部署或修改 Runtime；因此本次管理文件提交不觸發 DEV 部署。Runtime／DEV Ready Tag 必須仍指向實際已驗證的來源 Commit，不能把新管理文件提交或去敏後的新 SHA 假稱為已部署。CSIT 實際模式為 main＋任務分支＋`dev-ready-YYYYMMDDHHMMSS-<short-sha>` lightweight tag；沒有查到 branch protection／rulesets，不能宣稱已有保護。
 
 接管前須檢查全部可達 Git 物件、Commit／Tag 訊息、封裝內文、待上傳 refs 及一般掃描器可能漏掉的低熵密碼。現已發現目前來源及歷史的硬編碼資料庫鑑權值、歷史實驗認證候選、內部報表與 Runtime 產物；不得因新倉為 Private 就原樣上傳。原始完整歷史及有效成果維持本機，不自行 rewrite、刪除 refs 或上傳不合格來源；去敏歷史會改變 SHA，需保留舊新 SHA 與原 Runtime 驗收對照，不能隱藏不同步。GitHub 登入或此項歷史處置未就緒時，Repository／Remote 狀態保留 BLOCKED，不得宣稱完成切換。
+
+## 2026-12-02 KM-System Private 接管生效規則
+
+Owner 已核准去敏歷史及原 SHA → 新 SHA 對照，並完成 pattymou 官方 GitHub CLI 授權。唯一現行 Repository 為 `https://github.com/pattymou/KM-System`，已實查 Private；本機 origin 與 DEV Ready remote 契約指向該倉。Anderson PUBLIC 倉只保留讀取，禁止 Push／改設定。Codex、Gemini、Antigravity 均沿本共同規範，不使用歷史交接的舊倉當成新發布目標。
+
+原 Workspace 曾為 linked worktree；本次只將 Git metadata 隔離，沒有 Clone 或搬動 Workspace，原共用庫 refs／origin 已恢復。完整原始歷史以受控唯讀 bundle、原 linked 管理資料與 `refs/original-history/` 保存，不重寫、不刪除；所有原始提交皆有 [SHA 對照](KM_GIT_SHA_MAP.json)，保留作者、時間、空提交與 merge parent 順序。去敏歷史移除鑑權常值及敏感產物；密碼入口改讀 `NEO4J_PASSWORD` 等環境參照，不提交 Secret。舊原始封存不可推送，禁止 `--mirror`／`--no-verify`；本機 pre-push 限定新倉並拒絕原始未去敏提交，搭配內建規則與低熵 Neo4j 檢查。兩個窄範圍誤報例外僅限已核對的 image 摘要與空白 Token 後的設定欄位，不放寬真實憑證掃描。
+
+新倉採 main＋原有任務／歷史分支與 Tag；Anderson 原 main 另保留為歷史分支。去敏後的 SHA **未部署**。原 Runtime 與 DEV Ready 均仍是原始 370f2af64edcb65727067a8dd15106266bff7a38；新倉 `runtime-evidence-20261202013127-370f2af6` 只記錄原驗收與去敏來源對照，不能當成新 SHA 已部署或完整 E2E PASS。新版本回溯須明確區分原 Runtime 映像回復與去敏來源 checkout，正式操作仍另需核准。
+
+此次明確不 Build／部署、不跑完整功能測試；匯入期間新倉 Actions 停用，避免歷史 workflow 自動執行。遠端 SHA、Private、Tag 與 Runtime 狀態須用實際 GitHub refs／受控驗收對帳，不能僅依本文宣稱同步。本機全面 --all 會包含原始封存；發布檢查須針對待推送的去敏 refs，原始封存即使在 Private 也不得上傳。
