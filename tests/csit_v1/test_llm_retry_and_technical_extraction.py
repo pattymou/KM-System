@@ -240,3 +240,15 @@ def test_build_result_v2_warns_specifically_when_the_model_never_produced_parsea
                          {"_extraction_parse_failed": True}, "i", 1, datetime.now(timezone.utc))
     assert any("could not be parsed" in w for w in r["warnings"])
     assert r["technical"]["modelNumbers"] == []
+
+
+def test_configured_output_limit_is_sent_to_gateway(monkeypatch,key_file):
+    _request("KM_CSIT_LLM",{"key_file":key_file},monkeypatch)
+    monkeypatch.setenv("KM_CSIT_LLM_MAX_TOKENS","2048")
+    sent=[]
+    def post(url,**kw):
+        sent.append(kw["json"])
+        return _ok_response("bounded")
+    monkeypatch.setattr(httpx,"post",post)
+    assert doclib_llm._chat_once("KM_CSIT_LLM","synthetic") == "bounded"
+    assert sent[0]["max_tokens"] == 2048

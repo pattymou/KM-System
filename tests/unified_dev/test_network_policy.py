@@ -98,3 +98,20 @@ class OIDCEntryRouteTests(unittest.TestCase):
         script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
         self.assertIn('proof.oidc !== Boolean(c.oidc_enabled)',script)
         self.assertIn('input[type=password]',script)
+
+
+class SharedLLMNetworkTests(unittest.TestCase):
+ def env(self):return {'KM_DEV_SHARED_LLM_AUTHORIZED':'true','KM_CSIT_LLM_BASE_URL':'http://gateway.dev.invalid:18080/v1','KM_DEV_SHARED_LLM_EGRESS_JSON':'[{"host":"gateway.dev.invalid","ip":"198.51.100.10","ports":[18080]}]'}
+ def test_exact_approved_gateway_without_expanding_csit_ports(self):
+  with patch.object(guard.socket,'getaddrinfo',return_value=[(None,None,None,None,('198.51.100.10',0))]):
+   self.assertEqual(guard.shared_llm_targets(self.env()),[('198.51.100.10','18080')])
+   with self.assertRaises(ValueError):guard.external_targets(self.env()['KM_DEV_SHARED_LLM_EGRESS_JSON'])
+ def test_default_deny_and_mismatched_endpoint(self):
+  self.assertEqual(guard.shared_llm_targets({}),[])
+  for key,value in [('KM_DEV_SHARED_LLM_AUTHORIZED','false'),('KM_CSIT_LLM_BASE_URL','http://other.invalid:18080/v1'),('KM_CSIT_LLM_BASE_URL','http://gateway.dev.invalid:18081/v1')]:
+   with self.assertRaises(ValueError):guard.shared_llm_targets({**self.env(),key:value})
+ def test_only_gateway_port_rule_is_added(self):
+  env=self.env()
+  with patch.object(guard.socket,'getaddrinfo',return_value=[(None,None,None,None,('198.51.100.10',0))]):
+   commands=NetworkPolicyTests().commands(env)
+  self.assertIn(['iptables','-A','OUTPUT','-d','198.51.100.10/32','-p','tcp','--dport','18080','-j','ACCEPT'],commands)

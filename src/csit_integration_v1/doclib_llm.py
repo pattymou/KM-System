@@ -63,6 +63,10 @@ def _chat_once(prefix,prompt,*,extra=None,floor=0):
     key=open(os.environ[prefix+"_API_KEY_FILE"],encoding="utf-8").read().strip()
     body={**(extra or {}),"model":os.environ[prefix+"_MODEL"],"messages":[{"role":"user","content":prompt}],"temperature":0}
     if floor:body["max_tokens"]=floor
+    if os.getenv(prefix+"_MAX_TOKENS"):
+        limit=int(os.environ[prefix+"_MAX_TOKENS"])
+        if limit<=0:raise ValueError("max_tokens must be positive")
+        body["max_tokens"]=limit
     r=httpx.post(os.environ[prefix+"_BASE_URL"].rstrip("/")+"/chat/completions",headers={"Authorization":"Bearer "+key},
         timeout=float(os.getenv(prefix+"_TIMEOUT","60")),json=body)
     r.raise_for_status()

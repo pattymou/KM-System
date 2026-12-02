@@ -14,9 +14,16 @@ services:
       KM_WORKER_CONSUME_FORMAL_QUEUE: 'false'
       KM_DEV_ALLOWED_SERVICE_HOSTS: dev_control_db,dev_timescaledb,dev_qdrant,dev_neo4j,dev_redis
     extra_hosts:
+    - host.docker.internal:host-gateway
     - ${KM_DEV_IDP_HOST_MAPPING:?必須核定 DEV IdP 的名稱與位址}
     - ${KM_DEV_CSIT_HOST_MAPPING:?必須核定 CSIT DEV 的名稱與位址}
     volumes:
+    - type: bind
+      source: ${KM_DEV_LLM_SECRET_FILE:?必須引用 Owner 核准的既有唯讀 Secret}
+      target: /run/dev-llm/api-key
+      read_only: true
+      bind:
+        create_host_path: false
     - type: bind
       source: ${KM_DEV_CSIT_SECRET_FILE:?必須完成加密交付}
       target: /run/dev-csit/client-secret

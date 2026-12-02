@@ -1,6 +1,14 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
-## 2026-12-02：OIDC 啟用與剩餘語意／設備功能（目前適用）
+## 2026-12-02：Owner 核准沿用共用 LLM（目前適用）
+
+本次基準 7a0642b10bc691d49a51fb185d718300d5972dbd；Owner 明確核准隔離 DEV 沿用 Anderson 既有 Gateway、生成式模型與受控唯讀 API Key，不再要求獨立 Key 或 Anderson 再確認。此授權取代下段「尚缺模型授權」的舊阻礙，但只放行指定 Worker 的精確模型目的地；不授權修改 Gateway、正式 KM／DB、CSIT Production 或 3030，也不擴大其他服務出站。
+
+沿用既有 doclib_llm／語意 mapper／設備 evidence 聚合／outbox Callback；只增加 DEV 的精確出站及既有 Secret 唯讀 mount、模型範圍檢核與本地推論限制。並行 1、單次逾時 60 秒、單次最多 4096 輸出 tokens、單次輸入 20000 字元、每日 UTC 最多 12 次／100000 輸入字元；嘗試前計次，跨執行緒與程序鎖、重啟不歸零，紀錄損毀拒絕推論，失敗也計次。禁止未核准備援／Vision／正式 Queue；所有 DB、Volume、文件及佇列維持 DEV 專用。這些是本地限制，既有 Key 與 Gateway／算力／總配額仍共用，不能宣稱完全資源隔離；沒有查改 Gateway 管理設定。
+
+必要變更測試為 unified_dev 26 與既有 LLM retry／technical extraction 18，共 44 PASS；只重驗受影響範圍，其他有效證據沿用。後續實際語意結果／設備 manifest／Callback 與最終 image／SHA、既有服務指紋由 Git 外受控驗收結果對帳。起始 DEV 只有一筆已完成合成文件工作，沒有已投遞的設備聚合 manifest；不得自行猜測 CSIT apparatus／analysisResultId／manifestHash，不能重設已完成工作或偽造上游權威關聯。若未取得合法投遞與 Callback 對帳，必須維持聯測待驗，不以直接模型回覆或空聚合宣稱完整 E2E PASS。
+
+## 2026-12-02：OIDC 啟用與剩餘語意／設備功能（歷史，模型授權已由上段取代）
 
 本次主機／Workspace／DEV Runtime 與 1593dea070c83aa04d02b8174d9f04bd74b0e09b 相符，起始乾淨。Owner 提供 CSIT Runtime 7398157fd9e8508957ec8bef87dcdc4368d8cb6b、832/832 及真實 PDF 投遞／下載／解析／向量化／Completed Callback 已成功，沿用該上游成果，不重跑。3030 不操作，既有 Secret 不重新產生／交付。
 
