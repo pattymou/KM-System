@@ -1,5 +1,15 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
+## 2026-12-02：GitHub 版控接管準備（BLOCKED，Runtime 不變）
+
+本次核對 spark-7546、既有 KM Workspace、patty/first-task 與 Runtime 基準 370f2af64edcb65727067a8dd15106266bff7a38 全部相符，起始乾淨。Owner 核准建立 Private `pattymou/KM-System`，保留原 PUBLIC 倉，不 Clone／搬 Workspace／部署。CSIT GitHub 唯讀實查為 main＋任務分支、lightweight dev-ready 時間戳 tag；其 visibility 為 PUBLIC、未查到 branch protection 或 rulesets，不把此狀態套用到 KM（KM 必須 Private）。
+
+完整原始可達歷史為 1210 commits、4241 blobs、4786 trees、2 annotated tag objects，158 refs；原始 refs 及成果保留本機、不重寫。Gitleaks 官方校驗版本完成全歷史、Commit／Tag 訊息及 1828 個封裝內文項目掃描。2 個一般掃描命中：1 個是 image SHA 的誤報，另 1 個是非目前分支的歷史鑑權候選；未使用或輸出值。補充低熵檢查確認目前 src/main.py 及歷史 Compose／設定／啟動腳本有同一硬編碼 Neo4j 鑑權值，是否仍有效 UNKNOWN，不連正式 DB 驗證；目前 Runtime Commit 的祖先因此不能直接推送。歷史另有內部人工作報表及 Runtime outputs 需排除；沒有查到 SQLite／PostgreSQL dump／Redis snapshot 的二進位 magic，但不把這一點當成所有資料皆安全的保證。去敏原始掃描與遮蔽報告保存在 Git 外受控驗收目錄，Git 只記分類。
+
+主機原有 GitHub CLI 身分為 kyocarlos，對 pattymou/CSIT-System 只有 pull，無法用該身分建立 pattymou 個人 Repository；已啟動官方裝置登入，待 Owner 以正確帳號完成，沒有複製 CSIT Token／SSH 私鑰。目標 Repo 尚未建立或確認 Private；目前 origin 與 DEV Ready remote 契約都保持原值，不先切到不存在的倉。另已集中詢問 Owner 是否核准「新倉去敏歷史＋舊新 SHA 對照、完整原始歷史留本機、Runtime 不變」；未回答不視為核准，暫不 Push。
+
+依 CSIT 同一命名方式建立本地 DEV Ready Tag `dev-ready-20261202013127-370f2af6`，精確指向 370f2af64edcb65727067a8dd15106266bff7a38，來源是既有 PASS 的 Runtime 驗收與 Build 時間戳，不把管理文件的新 HEAD 標為已部署；Tag 尚未上傳。原 Runtime source／image／container identity、啟動時間與 restart count 已保存前快照，收尾須唯讀比對。這次只提交既有治理／記憶，不做功能測試、Build 或部署；Runtime 未改動。若後續完成登入與歷史處置，先確認新倉 Private 並防止匯入歷史 workflow 自動觸發部署，再推送合格 refs、對帳 GitHub SHA／Tag、更新 origin 與 DEV Ready 契約；舊公開 Remote 僅保留讀取且禁止 Push。全程不修改 CSIT 或原 PUBLIC Repository。
+
 ## 2026-12-02：Owner 核准沿用共用 LLM（目前適用）
 
 本次基準 7a0642b10bc691d49a51fb185d718300d5972dbd；Owner 明確核准隔離 DEV 沿用 Anderson 既有 Gateway、生成式模型與受控唯讀 API Key，不再要求獨立 Key 或 Anderson 再確認。此授權取代下段「尚缺模型授權」的舊阻礙，但只放行指定 Worker 的精確模型目的地；不授權修改 Gateway、正式 KM／DB、CSIT Production 或 3030，也不擴大其他服務出站。

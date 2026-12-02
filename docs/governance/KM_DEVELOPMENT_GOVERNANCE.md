@@ -110,3 +110,11 @@ Owner 已授權沿用僅合成資料 KM DEV，自動執行必要測試、安全�
 ## 2026-12-01 統一 DEV 授權補充
 
 本次 Owner 核准獨立 LAN HTTPS 與指定 CSIT DEV Integration／Worker／OIDC，並不授權正式環境或其他 Worker。精確來源 ACL 必須在發布之容器 namespace 與代理實際生效，明確設定 DEV hostname、IP 及 HTTPS Port；不以 LAN 名稱或非 RFC1918 位址推論安全。Client Secret 只經專用 age 交付，OIDC／會消費工作的 Worker 在 Secret、身分／授權及測試齊備前保持關閉，保留 Local Login。舊「禁止 Worker／只用 Stub」限制只對本次明確核准之 DEV 整合有條件調整；正式 Queue／DB／NAS／LLM／GPU 仍禁止。每次修改仍走共用 DEV Ready，受阻項目獨立標示，不可標真實 E2E PASS。
+
+## 2026-12-02 GitHub 正式接管授權（遷移 Gate 未解除前不得推送）
+
+Owner 指定唯一接管目標為 `pattymou/KM-System`，必須先實際確認 Private 與適當帳號權限，才可將經掃描的來源及 DEV Ready refs 推送至該倉；不再沿用舊文件「任何 Private 建立／Push 均未授權」作為一律停止的理由。Anderson 的 `kyocarlos/knowledge-base-agent-source` 維持原狀，禁止對其 Push、刪除或更改設定。Codex、Gemini、Antigravity 及後續 Agent 均沿本權威來源判斷，不建立各工具獨立規則。
+
+此次只做版控管理，Owner 明確禁止重 Clone、搬移 Workspace、重部署或修改 Runtime；因此本次管理文件提交不觸發 DEV 部署。Runtime／DEV Ready Tag 必須仍指向實際已驗證的來源 Commit，不能把新管理文件提交或去敏後的新 SHA 假稱為已部署。CSIT 實際模式為 main＋任務分支＋`dev-ready-YYYYMMDDHHMMSS-<short-sha>` lightweight tag；沒有查到 branch protection／rulesets，不能宣稱已有保護。
+
+接管前須檢查全部可達 Git 物件、Commit／Tag 訊息、封裝內文、待上傳 refs 及一般掃描器可能漏掉的低熵密碼。現已發現目前來源及歷史的硬編碼資料庫鑑權值、歷史實驗認證候選、內部報表與 Runtime 產物；不得因新倉為 Private 就原樣上傳。原始完整歷史及有效成果維持本機，不自行 rewrite、刪除 refs 或上傳不合格來源；去敏歷史會改變 SHA，需保留舊新 SHA 與原 Runtime 驗收對照，不能隱藏不同步。GitHub 登入或此項歷史處置未就緒時，Repository／Remote 狀態保留 BLOCKED，不得宣稱完成切換。
