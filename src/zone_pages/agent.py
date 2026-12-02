@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable
 
 from .catalog import ZoneCatalog
+from ..knowledge_access import current_access, subject_stamp, revalidate_result
 
 PASSAGES = 8
 FILE_PASSAGES = 3
@@ -95,13 +96,14 @@ class TaskStore:
         return f"zonepages:agent:result:{task_id}"
 
     def save(self, task_id: str, value: dict) -> None:
+        value = {**value, "_authority_subject": subject_stamp()}
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
     def get(self, task_id: str) -> dict | None:
         raw = self.redis.get(self._key(task_id))
         if raw is None:
             return None
-        return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        return revalidate_result(json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw))
 
 
 class ZoneAgent:
@@ -110,7 +112,9 @@ class ZoneAgent:
 
     def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict]) -> list[dict]:
         context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}）\n{p['content'][:p.get('limit', MAX_PASSAGE_CHARS)]}" for i, p in enumerate(passages, 1))
-        turns = [{"role": t["role"], "content": str(t["content"])[:1500]} for t in history[-HISTORY_TURNS:] if t.get("role") in ("user", "assistant")]
+        # Client-supplied history can contain data authorized in an older session.
+        # Rebuild the model context from the current source-authorized passages.
+        turns = []
         return [{"role": "system", "content": SYSTEM.format(zone=zone_label)}, *turns, {"role": "user", "content": f"資料：\n{context}\n\n問題：{question}"}]
 
     def _ask(self, task_id: str, question: str, owner: dict, ask: dict, started: float, emit: Callable[[dict], None]) -> dict[str, Any]:
@@ -128,7 +132,9 @@ class ZoneAgent:
     def answer(self, *, task_id: str, zone_label: str, zone_names: list[str], question: str, history: list[dict], owner: dict, file_records: dict[str, dict],
                emit: Callable[[dict], None], with_stats: bool = False) -> dict[str, Any]:
         started = self.clock()
-        consult = self.stats.consult(question, history) if with_stats and self.stats is not None and self.complete is not None else None
+        access = current_access()
+        # Numeric catalog/stats has no source-document ACL adapter yet.
+        consult = None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             return self._ask(task_id, question, owner, consult["ask"], started, emit)
         trace = [{"tool": "search_documents"}]
@@ -137,9 +143,8 @@ class ZoneAgent:
         passages = [{"source": h["doc"]["title"], "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"]} for h in hits]
         if file_records:
-            emit({"type": "tool", "label": "讀取你上傳的檔案"})
-            trace.append({"tool": "search_user_files"})
-            passages += file_passages(file_records, question)
+            # Uploading a copy cannot grant access to a revoked source document.
+            raise PermissionError("KM_USER_FILE_AUTHORIZATION_NOT_ADAPTED")
         passages = passages[:PASSAGES + FILE_PASSAGES]
         scope = None
         if consult:
@@ -151,6 +156,8 @@ class ZoneAgent:
                 scope = numbers[0].get("scope")
         main, followups, cited = NOTHING, [], []
         if passages and self.complete is not None:
+            for hit in hits:
+                access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
             emit({"type": "tool", "label": "讀取引用段落"})
             trace.append({"tool": "read_chunks"})
             reply = self.complete(self._messages(zone_label, question, history, passages))
@@ -169,7 +176,10 @@ class ZoneAgent:
         trace.append({"tool": "check_grounding"})
         text = "\n".join(passages[int(c["ref"][1:]) - 1]["content"] for c in cited)
         docs = [c for c in cited if c["publisher"] != "使用者上傳"]
+        for hit in hits:
+            access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
+                  "_authority_sources": list({(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits}),
                   "stop_reason": "end_turn（完成）", "trace": trace, "grounding": grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"])),
                   "extension": {"related": ("相關文件：" + "、".join(dict.fromkeys(c["source"] for c in docs[:3]))) if docs else "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}

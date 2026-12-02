@@ -147,6 +147,25 @@ class DockerBackend:
         require(not changed_runtime or bool(set(suites) - set(core_suites)), 'RELATED_TEST_SUITE_REQUIRED')
         for directory in suites:
             require(directory.startswith('tests/') and '..' not in Path(directory).parts and (self.repo / directory).is_dir(), 'TEST_SCOPE_REQUIRED')
+            if directory in self.c.get('pytest_suites', []):
+                dependency = self.c.get('test_dependency_path', '')
+                require(not dependency or (Path(dependency).is_absolute() and Path(dependency).is_dir()), 'TEST_DEPENDENCY_PATH')
+                # 沿用既有 pytest 測試；禁止載入上層正式 DB fixture／外部 plugin。
+                script = """import os,sys
+if sys.argv[2]:sys.path.append(sys.argv[2])
+os.environ['PYTEST_DISABLE_PLUGIN_AUTOLOAD']='1'
+import pytest
+class Count:
+ def pytest_sessionfinish(self,session,exitstatus):print('KM_TEST_COUNT='+str(session.testscollected))
+code=pytest.main(['--noconftest','-q','-p','no:cacheprovider',sys.argv[1]],plugins=[Count()])
+print('KM_TEST_SUCCESS='+str(int(code==0)))
+"""
+                output = self.cmd(['python3', '-B', '-c', script, directory, dependency], log=self.state / ('pytest-' + uuid.uuid4().hex + '.log'))
+                require('KM_TEST_SUCCESS=1' in output.splitlines(), 'RELATED_REGRESSION_FAILED')
+                count = int(output.split('KM_TEST_COUNT=')[-1].splitlines()[0])
+                require(count > 0, 'EMPTY_TEST_SUITE')
+                self.test_counts[directory] = count
+                continue
             # unittest discovery 明確限定，不載入專案 root conftest／正式 DB fixture。
             script = "import unittest,sys; r=unittest.TextTestRunner(verbosity=1).run(unittest.TestLoader().discover(sys.argv[1]));print('KM_TEST_COUNT='+str(r.testsRun));sys.exit(not r.wasSuccessful())"
             output = self.cmd(['python3', '-B', '-W', 'error::ResourceWarning', '-c', script, directory])
@@ -192,8 +211,21 @@ class DockerBackend:
         runtime_changes = [n for n in changed if n.startswith(('app/', 'src/', 'km_credentials/', 'frontend/')) or (n.startswith('config/') and not n.startswith(('config/recovery/', 'config/dev-ready/')))]
         if self.c.get('integration_inbound_only'):
             runtime_changes = [n for n in runtime_changes if not n.startswith('src/csit_integration_v1/')]
+        # 逐檔核准的私有差異由下方原始／候選雙 SHA Gate 套用，不能先以一般 overlay 覆寫。
+        runtime_changes = [n for n in runtime_changes if n not in self.c.get('reviewed_runtime_overrides', {})]
         overlay_source(src, runtime_changes, lambda n: self.blob(self.c['approved_git_base'], n), lambda n: self.blob(tree, n), directory)
         apply_reviewed_overrides(directory, self.c.get('reviewed_runtime_overrides', {}), lambda name: self.blob(tree, name))
+        # 沿用 Worker 已核准的 CPU 模型；離線複製到唯讀映像，不下載、不新增服務或掛載。
+        model_dest = directory / 'dev-offline-model'
+        model = self.c.get('offline_embedding')
+        if model:
+            model_src = private_path(model['directory'], directory=True)
+            files = {str(p.relative_to(model_src)): p for p in model_src.rglob('*') if p.is_file()}
+            require(not any(p.is_symlink() for p in model_src.rglob('*')), 'OFFLINE_MODEL_SYMLINK')
+            require(set(files) == set(model['manifest']) and all(digest_file(p) == model['manifest'][n] for n, p in files.items()), 'OFFLINE_MODEL_DRIFT')
+            shutil.copytree(model_src, model_dest)
+        else:
+            model_dest.mkdir(mode=0o700)
         integration_root = directory / 'km_dev_integration'
         integration_root.mkdir(mode=0o700, exist_ok=True)
         if self.c.get('integration_inbound_only'):

@@ -1,4 +1,5 @@
 """Durable document-library jobs, deletion jobs, tombstones and the ordered callback outbox (spec v1.3)."""
+from .job_ids import new_job_id
 import uuid
 import psycopg
 from psycopg.rows import dict_row
@@ -52,7 +53,7 @@ class DocLibRepository:
         with self.connect() as c:
             if self.is_tombstoned(c, "DocumentLibraryFile", str(request.documentFileId)):
                 raise IntegrationError("DOCUMENT_DELETED", "Document was deleted; ingestion refused")
-            km_job = "KM-DOC-%06d" % c.execute("SELECT nextval('km_csit_doclib_job_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("DOC", c.execute("SELECT nextval('km_csit_doclib_job_seq') AS n").fetchone()["n"])
             row = c.execute("""INSERT INTO km_csit_doclib_jobs(csit_job_id,km_job_id,document_file_id,request_payload,original_file_name,
                   standard_file_name,content_type,file_size_bytes,expected_sha256,occurred_at,status)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'Accepted')
@@ -197,7 +198,7 @@ class DocLibRepository:
         resource = request.resource.wire()
         stype, skey = request.resource.sourceType, request.resource.key()
         with self.connect() as c:
-            km_job = "KM-DEL-%06d" % c.execute("SELECT nextval('km_csit_deletion_job_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("DEL", c.execute("SELECT nextval('km_csit_deletion_job_seq') AS n").fetchone()["n"])
             row = c.execute("""INSERT INTO km_csit_deletion_jobs(deletion_request_id,km_deletion_job_id,request_payload,reason_code,
                 source_type,source_key,resource,requested_at,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Accepted')
                 ON CONFLICT(deletion_request_id) DO NOTHING RETURNING *""",

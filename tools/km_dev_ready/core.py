@@ -96,7 +96,13 @@ def overlay_source(base, changed, original, candidate, destination):
         p = dest / name
         before, after = original(name), candidate(name)
         actual = p.read_bytes() if p.is_file() else None
-        require(actual in (before, after), 'PRIVATE_SOURCE_REVIEW_REQUIRED')
+        same_text = False
+        if actual is not None and before is not None and b'\0' not in actual + before:
+            try:
+                same_text = actual.decode('utf-8').replace('\r\n', '\n') == before.decode('utf-8').replace('\r\n', '\n')
+            except UnicodeDecodeError:
+                pass
+        require(actual in (before, after) or same_text, 'PRIVATE_SOURCE_REVIEW_REQUIRED')
         if after is None:
             p.unlink(missing_ok=True)
         else:

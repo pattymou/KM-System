@@ -80,7 +80,7 @@ class OIDCSettings:
             raise OIDCError("invalid KM_OIDC_CLAIM_MAPPING_JSON") from exc
         if not isinstance(mapping, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in mapping.items()):
             raise OIDCError("claim mapping must be a string map")
-        allowed_fields = {"account", "name", "email", "email_verified", "department", "team"}
+        allowed_fields = {"account", "name", "email", "email_verified", "department", "team", "csit_roles", "security_version", "authorization_version", "data_access_level"}
         if not set(mapping).issubset(allowed_fields):
             raise OIDCError("claim mapping contains unsupported profile fields")
         for forbidden in ("department", "team"):

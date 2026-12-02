@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Annotated
@@ -52,11 +53,26 @@ def _owner(identity: dict) -> dict:
 
 @lru_cache(maxsize=1)
 def _catalog() -> ZoneCatalog:
-    from ..vector_store import VectorStore
-    store = VectorStore()
-    if not store.available or store.client is None:
-        raise HTTPException(status_code=503, detail="向量檢索目前無法使用")
-    return ZoneCatalog(store.client, store.encode)
+    # Retrieval must not create an old/default collection or download a model.
+    import os
+    from qdrant_client import QdrantClient
+    from ..collection_registry import CollectionRegistry
+    registry = CollectionRegistry.from_environment()
+    client = QdrantClient(url=os.environ["QDRANT_URL"], api_key=os.environ["QDRANT_API_KEY"], timeout=10)
+    def encode(texts):
+        return _embedding_model().encode(texts)
+    return ZoneCatalog(client, encode, sources=registry.sources())
+
+
+@lru_cache(maxsize=1)
+def _embedding_model():
+    import os
+    from pathlib import Path
+    model = os.environ.get("KM_CSIT_EMBEDDING_MODEL", "")
+    if not Path(model).is_absolute() or not Path(model).is_dir():
+        raise HTTPException(status_code=503, detail="核准的離線模型無法使用")
+    from sentence_transformers import SentenceTransformer
+    return SentenceTransformer(model, device="cpu", local_files_only=True)
 
 
 def _redis():
@@ -88,9 +104,9 @@ def _stats(complete) -> ReportStats:
     return ReportStats(complete, source)
 
 
-@lru_cache(maxsize=1)
 def _digest() -> DigestService:
-    return DigestService(_complete(), _redis())
+    # Cached generated highlights lack a complete source dependency manifest.
+    return DigestService(None)
 
 
 @router.get("/overview")
@@ -216,7 +232,7 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
         raise llm_profiles.http_error(exc) from exc
     task_id = str(uuid.uuid4())
     progress.register(_redis(), task_id, owner)
-    _pool.submit(_run, task_id, label, names, body, owner, records, zone_id == "verification", custom, profile)
+    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, False, custom, profile)
     return {"task_id": task_id, "status": "submitted", "stream": True, "feedback": _feedback_enabled()}
 
 
@@ -224,6 +240,13 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
 async def zone_events(zone: str, task_id: str, request: Request, after: int = 0):
     owner = _owner(_identity(request))
     _zone(zone)
+    # No partial answer leaves Redis before all of its dependencies are known
+    # and reauthorized; old cached answers without a manifest are rejected.
+    result = TaskStore(_redis()).get(task_id)
+    if result is None:
+        return {"events": [], "next": after, "done": False}
+    if result.get("owner") != owner:
+        raise HTTPException(status_code=404, detail="task not found")
     value = progress.read(_redis(), task_id, owner, after)
     if value is None:
         raise HTTPException(status_code=404, detail="task not found")
@@ -242,7 +265,7 @@ async def zone_result(zone: str, task_id: str, request: Request):
         return {"task_id": task_id, "status": "pending"}
     if value.get("owner") != owner:
         raise HTTPException(status_code=404, detail="task not found")
-    return {k: v for k, v in value.items() if k != "owner"}
+    return {k: v for k, v in value.items() if k != "owner" and not k.startswith("_authority_")}
 
 
 # ---------- feedback ----------

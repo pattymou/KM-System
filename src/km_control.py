@@ -495,7 +495,7 @@ class ControlRegistry:
             raise ControlError("OIDC issuer and subject are required")
         now = _now()
         # Profile claims are display references only, never binding keys/grants.
-        safe_profile = {key: profile.get(key) for key in ("account", "name", "email", "email_verified", "department", "team")}
+        safe_profile = {key: profile.get(key) for key in ("account", "name", "email", "email_verified", "department", "team", "csit_roles", "security_version", "authorization_version", "data_access_level")}
         encoded = json.dumps(safe_profile, separators=(",", ":"), sort_keys=True)
         with self._connection() as connection:
             cursor = connection.execute(self._sql("INSERT INTO km_external_identities (identity_id, provider_issuer, subject, user_id, binding_status, profile_json, requested_at, verified_at, approved_at, approved_by, reviewed_by, reviewed_at, reject_reason, updated_at) VALUES (?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?) ON CONFLICT(provider_issuer, subject) DO NOTHING"),

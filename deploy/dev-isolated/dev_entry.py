@@ -48,4 +48,5 @@ if os.getenv("KM_DEV_CSIT_INBOUND_ENABLED") == "true":
     from km_dev_integration.runtime import application
     app.mount("/integration", application())
 
-app.mount("/", data_app)
+from src.web_api.knowledge_boundary import KnowledgeBoundary
+app.mount("/", KnowledgeBoundary(data_app))

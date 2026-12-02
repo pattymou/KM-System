@@ -128,3 +128,16 @@ Owner 已核准去敏歷史及原 SHA → 新 SHA 對照，並完成 pattymou �
 新倉採 main＋原有任務／歷史分支與 Tag；Anderson 原 main 另保留為歷史分支。去敏後的 SHA **未部署**。原 Runtime 與 DEV Ready 均仍是原始 370f2af64edcb65727067a8dd15106266bff7a38；新倉 `runtime-evidence-20261202013127-370f2af6` 只記錄原驗收與去敏來源對照，不能當成新 SHA 已部署或完整 E2E PASS。新版本回溯須明確區分原 Runtime 映像回復與去敏來源 checkout，正式操作仍另需核准。
 
 此次明確不 Build／部署、不跑完整功能測試；匯入期間新倉 Actions 停用，避免歷史 workflow 自動執行。遠端 SHA、Private、Tag 與 Runtime 狀態須用實際 GitHub refs／受控驗收對帳，不能僅依本文宣稱同步。本機全面 --all 會包含原始封存；發布檢查須針對待推送的去敏 refs，原始封存即使在 Private 也不得上傳。
+
+
+## 2026-12-02 功能開發 Phase 1：統一資料授權
+
+此功能階段不重新編號接手 Phase 0–7。Owner 核准共享技術供所有已授權 KM 部門使用；共享必須由來源明確核准，技術分類、模型抽出的部門及 KM 手動部門表均不構成授權。測試報告、數據、Benchmark、RCA 與其衍生結果只限來源所屬部門，Admin、Team Leader、系統管理者不得繞過；CSIT 內部資料另須符合 CSIT 的來源授權。未知部門、來源授權、刪除、過期版本或撤銷狀態一律拒絕。
+
+權威契約已核對 CSIT DEV Ready source `7398157fd9e8508957ec8bef87dcdc4368d8cb6b` 的 SharedIdentityClaimsAdapter、SharedIdentitySessionValidator、SystemAuthorization、DocumentLibraryController 與 KmIntegration DTO；CSIT main 與此 DEV source 不相同。實際身分欄位為 `sub`、`account`、`department`、`csit_roles`、`security_version`、`authorization_version`、`data_access_level`。身分綁定仍採 `(iss, sub)` 與既有人工核准／Local Grants；不得自動新增授權。
+
+目前 CSIT 投遞 DTO 沒有足夠的來源文件 ACL、明確共享核准及部門授權／撤銷契約。`ResourceGrant` 僅為 KM 內部授權投影，不是新增 CSIT wire field；不得把索引 payload 或分析輸出的 department 當成來源 ACL。KM 自有 Client 對既有 session-status 機制的使用權限亦未確認，不得借用 CSIT Client 認證。來源 adapter 尚未完成前，候選版知識入口維持 fail-closed；未適配的 SQL／圖譜／匯出／全域聊天／附件與 WebSocket 入口拒絕。
+
+檢索、Chunk、引用與送入 LLM 前皆須檢查同一份來源授權；向量搜尋限制在已授權的文件版本，再對回傳結果重驗。快取及工作結果保存完整來源依賴與身分版本，取回時重驗；不把客戶端舊對話、未授權數值來源或附件當成可直接送入模型的內容。此處是候選實作及安全標準，不能解讀為真實 CSIT 功能已驗收。
+
+沿用 Collection Registry 統一入庫／檢索／換版／刪除設定，隔離 DEV 禁止舊正式 Collection fallback。新跨系統 Job ID 保留種類前綴，加入可配置環境 namespace 與 UUID；既有 ID、Completed 紀錄及冪等鍵不改寫。DEV Ready 必須執行既有專區 pytest 回歸，回歸失敗禁止部署；不能只以新單元測試或登入 Smoke 通過宣稱本功能 Ready。Public Repository 發布限制持續生效，本次不 Push。

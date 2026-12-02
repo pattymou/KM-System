@@ -1,5 +1,6 @@
 """Durable equipment-aggregate-analysis requests (CSIT requirement doc, 2026-11-17). Shares the v1.3/v1.4 callback outbox: the Completed/
 Failed callback goes through the same km_csit_v13_callbacks table and worker every other v1.3/v1.4 callback already uses."""
+from .job_ids import new_job_id
 import uuid
 from psycopg.types.json import Jsonb
 from .errors import IntegrationError, LeaseLost
@@ -21,7 +22,7 @@ class EquipmentAggregateRepository:
                 if row["request_payload"] != p:
                     raise IntegrationError("REQUEST_CONFLICT", "requestId already used for a different request")
                 return row
-            km_job = "KM-EQAGG-%06d" % c.execute("SELECT nextval('km_csit_equipment_aggregate_job_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("EQAGG", c.execute("SELECT nextval('km_csit_equipment_aggregate_job_seq') AS n").fetchone()["n"])
             return c.execute("""INSERT INTO km_csit_equipment_aggregate_requests(request_id,km_job_id,module_code,apparatus_id,
                   manifest_hash,analysis_version,request_payload,requested_at,status)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Accepted') RETURNING *""",

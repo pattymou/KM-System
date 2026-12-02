@@ -83,3 +83,16 @@ Stub 端對端全數 PASS：既有單元／整合測試 724 PASS、真實臨時 
 Owner 核准獨立 LAN 入口與指定 CSIT DEV 整合，不改 Phase 0–7 編號。沿用既有程式、隔離 DB 與 Phase 6 部署；inbound-only API、/32 雙重來源限制、精確 HTTPS 出站、專用 age 交付及 Worker 設定已準備。正式環境與原 PUBLIC 遠端不動。OIDC／Worker 仍待加密 Secret、內部 DNS 與雙方真實驗證，Phase 7 保持 PARTIAL；不得把個別安全前置 PASS 擴大為統一 DEV E2E PASS。
 
 本次安全交付：142 測試、實際 Build／DEV Ready 部署／嚴格 HTTPS Local Login／登出、7 API × 2 拒絕案例、獨立 metadata DB health、IdP Discovery／JWKS、入口來源 ACL 與精確出站實測 PASS。Worker 尚未啟動，OIDC 維持 disabled；缺加密 Secret、內部 DNS 及雙方真實驗證。最終收尾同流程部署並驗故障回復，精確 SHA／結果留 Git 外驗收；正式環境未改，無 Push／Merge。
+
+
+## 2026-12-02 功能開發 Phase 1：統一權限與一致性（候選，未部署）
+
+接手 Phase 0–7 編號與歷史狀態保留；本節是 Owner 新增的功能階段。基準 Git `a89ad6c6f31b391f4e80fdf3aa4804892bc0d606`，既有 Runtime `370f2af64edcb65727067a8dd15106266bff7a38`。
+
+已完成本地候選：共用資料授權投影與 fail-closed 邊界、DEV Collection Registry、環境區隔 Job ID、檢索及引用／快取／LLM Context 檢查；沿用既有離線 CPU 模型、Build、Secret 與部署工具。未新增帳號或部門權威來源。新測試使用合成資料；來源 ACL 缺失時不能以 fixture 權限代替真實 CSIT 權威。
+
+驗收目前為 PARTIAL／DEV Ready BLOCKED。必要 unittest 213 項通過；獨立臨時 schema 的相關 PostgreSQL 測試 12 項、新增 Job ID／實際 DEV Qdrant 測試 3 項通過。既有專區回歸 62 PASS／33 FAIL，已納入共用 DEV Ready Gate，未改舊測試預期來取得 PASS。原 Runtime 的 HTTPS／登入／登出 Smoke 與正式連線阻擋驗證通過，不能視為新權限功能驗收。
+
+剩餘必要事項：CSIT 提供可驗證的每份文件／版本共享核准、部門、使用者授權及撤銷契約，確認 KM 自有 Client 的身分版本驗證權限；KM 完成真正來源 adapter、數值／圖譜／匯出等適配及既有專區回歸。V2 TestReport 尚無 V1 數值、圖譜、向量共同換版與復原流程，保留 `REPLACEMENT_NOT_SUPPORTED`，不能僅移除 Guard。本人 SSO／入口切換未驗收 Gate 保留。
+
+正式環境、3030、現行 Runtime、既有資料與正式資料庫不改；本次不部署、不 Push／Merge。候選設定、Build manifest、真實來源對照、原始失敗報告與敏感測試證據均在工作區外受控保存。

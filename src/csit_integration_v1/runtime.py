@@ -87,15 +87,15 @@ def worker():
         from .v2_worker import V2Processor
         from .doclib_metadata import make_semantic_extractor
         drepo=V2Repository(s.db_url);drepo.check_schema()
-        collection=os.getenv("KM_CSIT_DOCLIB_QDRANT_COLLECTION") or os.environ["KM_CSIT_QDRANT_COLLECTION"]
+        collection=collections.documents
         qwriter=DocLibQdrantWriter(vector.client,collection,vector.encode,s.chunk_size);qwriter.ensure_index()
-        v2writer=V2QdrantWriter(vector.client,collection,vector.encode,s.chunk_size,extra_collections=tuple(x for x in (os.getenv("KM_CSIT_QDRANT_COLLECTION"),"ai_km_knowledge_v1") if x));v2writer.ensure_index()
+        v2writer=V2QdrantWriter(vector.client,collection,vector.encode,s.chunk_size,extra_collections=collections.reports);v2writer.ensure_index()
         semantic=None
         if os.getenv("KM_CSIT_DOCLIB_LLM")=="1":
             from .doclib_llm import complete
             semantic=make_semantic_extractor(complete)
         dclient=DocLibClient(s,auth)
-        report_collections=tuple(x for x in (os.getenv("KM_CSIT_QDRANT_COLLECTION"),"ai_km_knowledge_v1") if x)
+        report_collections=collections.reports
         executor=DeletionExecutor(drepo,s.storage_root,qdrant=vector.client,doclib_collection=collection,report_collections=report_collections,
             neo4j_driver=driver if os.getenv("KM_CSIT_NEO4J_URI") else None,neo4j_database=os.getenv("KM_CSIT_NEO4J_DATABASE"),
             timescale_connect=(lambda:psycopg.connect(dsn)) if os.getenv("KM_CSIT_TIMESCALE_DSN_FILE") else None,cache_clear=_cache_clear,cache_check=_cache_check)

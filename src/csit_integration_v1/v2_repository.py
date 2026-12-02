@@ -1,4 +1,5 @@
 """Durable v2 jobs, metadata changes, v2 deletions and the analysis-result queue (spec v1.4). Shares the v1.3 callback outbox."""
+from .job_ids import new_job_id
 import logging
 import uuid
 from psycopg.types.json import Jsonb
@@ -43,7 +44,7 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
                 raise IntegrationError("V1_JOB_EXISTS", "This source version was already delivered through the v1 route")
             if src["type"] == "DocumentLibraryFile" and c.execute("SELECT 1 FROM km_csit_doclib_jobs WHERE document_file_id=%s", (d["id"],)).fetchone():
                 raise IntegrationError("V1_JOB_EXISTS", "This source version was already delivered through the v1 route")
-            km_job = "KM-ING-%06d" % c.execute("SELECT nextval('km_csit_v2_job_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("ING", c.execute("SELECT nextval('km_csit_v2_job_seq') AS n").fetchone()["n"])
             new_row = c.execute("""INSERT INTO km_csit_v2_jobs(event_id,csit_job_id,km_job_id,event_type,source_type,source_entity_id,document_id,
                   version,request_payload,original_file_name,content_type,file_size_bytes,expected_sha256,occurred_at,status)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'Accepted') RETURNING *""",
@@ -182,7 +183,7 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
                 AND version=%s AND status<>'Cancelled'""", ident).fetchone()["m"]
             if top is not None and request.sourceRevision <= top:
                 raise IntegrationError("STALE_REVISION", "sourceRevision is not newer than the last accepted revision")
-            km_job = "KM-CHANGE-%06d" % c.execute("SELECT nextval('km_csit_v2_change_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("CHANGE", c.execute("SELECT nextval('km_csit_v2_change_seq') AS n").fetchone()["n"])
             return c.execute("""INSERT INTO km_csit_v2_changes(change_id,km_change_job_id,source_type,source_entity_id,document_id,version,
                   source_revision,request_payload,occurred_at,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'Accepted') RETURNING *""",
                 (request.changeId, km_job, request.sourceType, request.sourceEntityId, request.documentId, request.version,
@@ -283,7 +284,7 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
                                   (res.sourceEntityId, res.documentId, res.version)).fetchall()
                 if known and (all(k["expected_sha256"] != res.sha256 for k in known) or all(k["event_id"] != res.canonicalIngestionEventId for k in known)):
                     raise IntegrationError("RESOURCE_MISMATCH", "sha256 or canonicalIngestionEventId does not match the analysed version")
-            km_job = "KM-DEL-%06d" % c.execute("SELECT nextval('km_csit_deletion_job_seq') AS n").fetchone()["n"]
+            km_job = new_job_id("DEL", c.execute("SELECT nextval('km_csit_deletion_job_seq') AS n").fetchone()["n"])
             row = c.execute("""INSERT INTO km_csit_deletion_jobs(deletion_request_id,km_deletion_job_id,request_payload,reason_code,
                 source_type,source_key,resource,requested_at,status,api_version) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Accepted','v2') RETURNING *""",
                 (request.deletionRequestId, km_job, Jsonb(p), request.reasonCode, stype, skey, Jsonb(res.exec_resource()), request.requestedAt)).fetchone()

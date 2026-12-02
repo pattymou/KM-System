@@ -9,13 +9,10 @@ import re
 import threading
 import time
 from typing import Any, Callable
+from ..collection_registry import CollectionRegistry
+from ..knowledge_access import current_access, permits
 
 # (collection, named vector or None, payload key of the passage text, extra must conditions)
-SOURCES = (
-    ("km_csit_docs", None, "content", ()),
-    ("knowledge_base", None, "content", ()),
-    ("ai_km_knowledge_v1", "dense", "chunk_text", (("source_system", "CSIT"),)),   # shared with legacy documents: only CSIT's points
-)
 TYPE_ZH = {"Specification": "規格文件", "Manual": "手冊", "TestReport": "測試報告", "SOP": "作業程序", "MeetingMinutes": "會議紀錄", "IssueAnalysis": "問題分析",
            "Presentation": "簡報", "Other": "其他"}
 TYPE_DESCRIPTION = {"規格文件": "技術規格與標準", "手冊": "操作與使用手冊", "測試報告": "測試結果與判定", "作業程序": "標準作業流程", "會議紀錄": "會議與討論紀錄",
@@ -63,8 +60,8 @@ def _zone_filter(zone_names: list[str], extra=(), must_not_superseded=False):
 
 
 class ZoneCatalog:
-    def __init__(self, client, encode: Callable, sources=SOURCES, ttl: float = 15.0, clock: Callable[[], float] = time.monotonic):
-        self.client, self.encode, self.sources, self.ttl, self.clock = client, encode, sources, ttl, clock
+    def __init__(self, client, encode: Callable, sources=None, ttl: float = 15.0, clock: Callable[[], float] = time.monotonic):
+        self.client, self.encode, self.sources, self.ttl, self.clock = client, encode, sources if sources is not None else CollectionRegistry.from_environment().sources(), ttl, clock
         self._cache: dict[tuple, tuple[float, list[dict]]] = {}
         self._lock = threading.Lock()
 
@@ -74,32 +71,31 @@ class ZoneCatalog:
         while True:
             try:
                 points, offset = self.client.scroll(collection, scroll_filter=flt, limit=PAGE, offset=offset, with_payload=True, with_vectors=False)
-            except Exception:                                   # a collection that does not exist yet: nothing delivered into it so far
-                return
+            except Exception:
+                raise RuntimeError("KM_VECTOR_READ_FAILED") from None
             yield from points
             if offset is None:
                 return
 
     def documents(self, zone_names: list[str], fresh: bool = False) -> list[dict]:
-        key = tuple(zone_names)
-        with self._lock:
-            hit = self._cache.get(key)
-            if hit and not fresh and self.clock() - hit[0] < self.ttl:
-                return hit[1]
+        current_access()  # no shared document/ACL cache; recheck authority on every read
         docs: dict[str, dict] = {}
         for collection, _using, text_key, extra in self.sources:
             for point in self._points(collection, _zone_filter(zone_names, extra)):
                 p = point.payload or {}
                 ident = identity(collection, p)
-                d = docs.get(ident["revision_id"])
+                source_key = f"{collection}:{ident['revision_id']}"
+                if p.get("index_state") in {"Deleted", "Superseded"} or not permits(source_key, ident["revision_id"]):
+                    continue
+                d = docs.get(source_key)
                 if d is None:
-                    d = docs[ident["revision_id"]] = {
+                    d = docs[source_key] = {
                         "revision_id": ident["revision_id"], "family": ident["family"], "version_label": ident["version_label"], "source_type": ident["source_type"],
                         "title": ident["title"], "publisher": SOURCE_ZH.get(ident["source_type"], str(ident["source_type"] or "")),
                         "document_type": p.get("document_type") or ("TestReport" if ident["source_type"] == "TestReport" else None), "summary": p.get("summary"),
                         "keywords": list(p.get("keywords") or []), "indexed_at": p.get("indexed_at"), "superseded_at": p.get("superseded_at"),
                         "analysis_eligible": p.get("index_state") != "Superseded", "topic_zone": p.get("topic_zone"), "zone_basis": p.get("zone_basis"),
-                        "classification": p.get("classification") or {}, "chunks": 0, "_collection": collection, "_match": ident["match"]}
+                        "classification": p.get("classification") or {}, "chunks": 0, "_source_key": source_key, "_collection": collection, "_match": ident["match"]}
                 d["chunks"] += 1
                 for field in ("summary", "indexed_at", "document_type", "superseded_at"):   # the first point may predate a later one that carries the field
                     if not d.get(field) and p.get(field):
@@ -114,8 +110,6 @@ class ZoneCatalog:
                 d["document_role"] = UNCLASSIFIED + "（待確認）"
             out.append(d)
         out.sort(key=lambda d: (d["document_date"] or "", d["title"] or ""), reverse=True)
-        with self._lock:
-            self._cache[key] = (self.clock(), out)
         return out
 
     def document(self, zone_names: list[str], revision_id: str) -> dict | None:
@@ -125,29 +119,43 @@ class ZoneCatalog:
         return sorted((d for d in self.documents(zone_names) if d["family"] == doc["family"]), key=lambda d: d["document_date"] or "", reverse=True)
 
     def chunks(self, doc: dict, count: int = 8) -> tuple[list[dict], int]:
+        current_access().require(doc["_source_key"], doc["revision_id"])
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         flt = Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in doc["_match"]])
         text_key = next(t for c, _u, t, _e in self.sources if c == doc["_collection"])
         rows = [{"chunk_index": (p.payload or {}).get("chunk_index") or 0, "location_label": location(doc["_collection"], p.payload or {}), "content": (p.payload or {}).get(text_key) or ""}
-                for p in self._points(doc["_collection"], flt)]
+                for p in self._points(doc["_collection"], flt)
+                if (p.payload or {}).get("index_state") not in {"Deleted", "Superseded"}
+                and permits(doc["_source_key"], doc["revision_id"])]
         rows.sort(key=lambda r: r["chunk_index"])
         return rows[:count], len(rows)
 
     # ---------- search ----------
     def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False) -> list[dict]:
-        docs = {d["revision_id"]: d for d in self.documents(zone_names)}
+        docs = {d["_source_key"]: d for d in self.documents(zone_names)}
+        if not docs:
+            return []
         vector = list(map(float, self.encode([query])[0]))
         hits = []
         for collection, using, text_key, extra in self.sources:
+            from qdrant_client.models import FieldCondition, Filter, MatchValue
+            allowed = [d for d in docs.values() if d["_collection"] == collection]
+            if not allowed:
+                continue
+            flt = _zone_filter(zone_names, extra, True)
+            flt.must.append(Filter(should=[Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in d["_match"]]) for d in allowed]))
             try:
-                points = self.client.query_points(collection, query=vector, using=using, query_filter=_zone_filter(zone_names, extra, not include_history),
+                points = self.client.query_points(collection, query=vector, using=using, query_filter=flt,
                                                   limit=CANDIDATES, with_payload=True).points
             except Exception:
-                continue
+                raise RuntimeError("KM_VECTOR_READ_FAILED") from None
             for point in points:
                 p = point.payload or {}
-                doc = docs.get(identity(collection, p)["revision_id"])
-                if doc is not None:
+                revision = identity(collection, p)["revision_id"]
+                source_key = f"{collection}:{revision}"
+                doc = docs.get(source_key)
+                if (doc is not None and p.get("index_state") not in {"Deleted", "Superseded"}
+                        and permits(source_key, revision)):
                     hits.append({"score": float(getattr(point, "score", 0) or 0), "doc": doc, "chunk": {
                         "chunk_index": p.get("chunk_index") or 0, "location_label": location(collection, p), "content": p.get(text_key) or ""}})
         hits.sort(key=lambda h: h["score"], reverse=True)
