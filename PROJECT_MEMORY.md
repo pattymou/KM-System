@@ -1,5 +1,17 @@
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前已完成獨立 Workspace 與僅合成資料 Phase 5 DEV Runtime；不代表正式資料還原或正式部署獲准。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
+## 2026-12-02：OIDC 啟用與剩餘語意／設備功能（目前適用）
+
+本次主機／Workspace／DEV Runtime 與 1593dea070c83aa04d02b8174d9f04bd74b0e09b 相符，起始乾淨。Owner 提供 CSIT Runtime 7398157fd9e8508957ec8bef87dcdc4368d8cb6b、832/832 及真實 PDF 投遞／下載／解析／向量化／Completed Callback 已成功，沿用該上游成果，不重跑。3030 不操作，既有 Secret 不重新產生／交付。
+
+真實 Authorization Code＋PKCE S256 授權請求經核定 LAN／嚴格 TLS 已 HTTP 302 轉往 Shared Identity /account/login，確認指定 Client／Redirect 不再被拒絕。啟用 OIDC 並增加限核准 issuer／client／redirect／logout／Secret file 的 DEV Gate；release 保存 oidc_enabled，Smoke 依實際版本判斷，回復舊版時不把新狀態套在舊版。既有私有 handler 的管理列表、核准及首次驗證路由補 canonical alias，沿用同一受保護 handler，不改權限判斷、不自動綁定或授予 grant。瀏覽器驗證 Local Login／既有 dev grant／匿名管理拒絕／管理者列表／登出，以及真實轉往 IdP 登入畫面；互動式登入後的 code exchange／本人身分綁定／Local grants 與登出仍須 Owner 在既有 DEV Profile 操作一次，不索取帳密。合成測試不冒充本人實際登入。
+
+既有語意抽取仍由 doclib_llm＋原語意 mapper 處理；目前受控 DEV 設定沒有核准的生成式端點、model ID 或 credential 參照，也無核准紀錄。已重用的 CPU embedding 不能生成 title／summary／keywords／specifications，不以模板或假內容填欄位，不借正式 LLM Gateway、不下載／部署生成式模型。唯一模型阻礙是取得可驗證已核准的 DEV 生成式模型接入資料及使用配額（現有資源的 endpoint／model／Secret 受控參照／網路與算力範圍）；未取得前語意分析與真實語意 Callback 保留 BLOCKED。
+
+設備綜合 API／Worker 開關已啟用，沿用原 request／manifest／聚合／outbox／callback 實作，不重新設計。其資料源為既有 Completed.result 的技術證據；現在單檔語意內容為空，不能宣稱產出有效規格／真實綜合結果。不得自行猜測設備與文件關聯或重建 CSIT 權威 manifest；模型接入後由 CSIT 重送原授權合成 manifest 聯測即可，不重新盤點或手工篡改成功狀態。未將空聚合當成驗收 PASS。
+
+本次受影響套件為 control_v1 30、dev_ready 32、unified_dev 19，共 81 PASS；未受影響的 recovery 67、dev_prep 26、phase7 6 共 99 沿用。最終 Build／Commit／DEV Ready／Smoke 與 Web／入口／Worker SHA 以私有本次驗收結果對帳，Worker 使用同一 image 更新並保留所有既有已完成工作／資料 Volume，未重新處理已完成 PDF。正式系統、正式 DB、CSIT Production 不變，無 Push／Merge。整體 PARTIAL：OIDC 啟用與功能開關交付，不把缺模型的項目標 PASS。
+
 ## 2026-12-01：統一 DEV 最終整合接續（28443 固定，真實 E2E 尚未通過）
 
 本次核對基準 Runtime d097e54e2c9d6f8f413043e4257751b4c565d276、主機／Workspace／隔離環境相符。無完整 3030 釋出與來源限制新證據，保持舊入口及 DA40／TEST 不動，聯測固定既有網域 28443，不再準備切換到 3030、不申請新域名。既有 Secret 與真實 M2M PASS 證據沿用，不重新交付或產生 Secret。

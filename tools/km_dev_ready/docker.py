@@ -117,7 +117,14 @@ class DockerBackend:
         env = parse_env_contract(Path(self.c['app_env']))
         require(validate_env_contract(env, require_real_secrets=True).passed, 'DEV_ENV_GATE')
         require(env.get('KM_INSTANCE_ID') == 'dev' and env.get('KM_DEV_PUBLIC_ORIGIN') == self.c['public_url'], 'AUTH_ORIGIN_MISMATCH')
-        require(env.get('KM_OIDC_ENABLED') == 'false', 'OIDC_UNAPPROVED')
+        if env.get('KM_OIDC_ENABLED') == 'true':
+            approval = self.c.get('oidc_registration', {})
+            require(approval.get('approved') is True and approval.get('client_id') == env.get('KM_OIDC_CLIENT_ID') == 'km-dev-iso', 'OIDC_UNAPPROVED')
+            require(env.get('KM_OIDC_ISSUER') == approval.get('issuer') and env.get('KM_OIDC_CLIENT_AUTH_METHOD') == 'client_secret_basic', 'OIDC_ISSUER_OR_AUTH_METHOD')
+            require(env.get('KM_OIDC_REDIRECT_URI') == approval.get('redirect_uri') == self.c['public_url']+'/oidc/callback', 'OIDC_REDIRECT_MISMATCH')
+            require(env.get('KM_OIDC_POST_LOGOUT_REDIRECT_URI') == self.c['public_url']+'/signed-out' and env.get('KM_OIDC_CLIENT_SECRET_FILE') == '/run/dev-tls/oidc-client.secret', 'OIDC_SECRET_OR_LOGOUT_SCOPE')
+        else:
+            require(env.get('KM_OIDC_ENABLED') == 'false', 'OIDC_UNAPPROVED')
         require(validate_dev_compose(self.repo / 'deploy/dev-isolated/docker-compose.dev.yml', runtime_authorized=True, max_mem_gib=10).passed, 'COMPOSE_GATE')
         m = metrics(self.state)
         require(m['free_bytes'] >= 40 * 1024**3 and m['available_memory_bytes'] >= 20 * 1024**3 and m['load_per_cpu'] <= .7, 'RESOURCE_HEADROOM')
@@ -251,7 +258,7 @@ class DockerBackend:
         meta = validate_release_identity(source_commit=commit, release_id=name, image_digest=web_id, build_timestamp=datetime.now(timezone.utc).isoformat())
         self.env_copy(self.c['app_env'], root / 'app.env', {})
         policy = {k: self.c[k] for k in ('network_mode', 'bind_ip', 'tailscale_ip', 'approved_ingress_sources', 'approved_csit_egress') if k in self.c}
-        release = {'oidc_entry_routes': True, 'integration_inbound_only': bool(self.c.get('integration_inbound_only')), 'network_policy': policy, 'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
+        release = {'oidc_enabled': parse_env_contract(Path(self.c['app_env'])).get('KM_OIDC_ENABLED') == 'true', 'oidc_entry_routes': True, 'integration_inbound_only': bool(self.c.get('integration_inbound_only')), 'network_policy': policy, 'directory': str(root), 'commit': commit, 'tree': tree, 'web_tag': web_tag, 'web_image': web_id, 'ingress_tag': ingress_tag,
                    'ingress_image': ingress_id, 'web_revision': commit, 'ingress_revision': commit, 'metadata': meta,
                    'manifest_file': str(root / 'source-manifest.json'), 'manifest_sha': manifest_sha, 'approved_git_base': self.c['approved_git_base'], 'approved_manifest_sha': digest_file(self.c['approved_manifest']), 'dependency_image_id': self.c['dependency_image_id'], 'data': self.data_state(),
                    'web_base': str(frozen / 'docker-compose.dev.yml'), 'ingress_base': str(frozen / 'ingress/docker-compose.ingress.yml'),
@@ -381,7 +388,7 @@ print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
     def browser(self, release):
         run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
         policy = release.get('network_policy', self.c)
-        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes'))}
+        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes')), 'oidc_enabled': bool(release.get('oidc_enabled'))}
         atomic_json(run / 'browser-config.json', effective)
         env = {**self.env, 'KM_DEV_READY_CONFIG': str(run / 'browser-config.json'), 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
         try:

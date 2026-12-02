@@ -16,6 +16,11 @@ from app.control_main import app as control_app
 # 舊 Runtime 重複了 router prefix；直接重用同一個受保護 handler，避免依賴 FastAPI 內部路由表結構。
 from src.control_auth_routes import oidc_binding_status
 control_app.add_api_route("/api/auth/oidc/binding", oidc_binding_status, methods=["GET"])
+from src.control_auth_routes import list_oidc_bindings, approve_oidc_binding, oidc_binding_verify
+control_app.add_api_route("/api/auth/admin/oidc-bindings", list_oidc_bindings, methods=["GET"])
+control_app.add_api_route("/api/auth/admin/oidc-bindings/{identity_id}/approve", approve_oidc_binding, methods=["POST"])
+control_app.add_api_route("/api/auth/oidc/binding/verify", oidc_binding_verify, methods=["POST"])
+
 from app.main import app as data_app
 from src.web_api.instance_auth_routes import InstanceAuthMiddleware
 if not any(m.cls is InstanceAuthMiddleware for m in data_app.user_middleware):

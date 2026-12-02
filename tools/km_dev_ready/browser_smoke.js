@@ -9,7 +9,7 @@ const fs = require('fs'), path = require('path');
   fs.writeFileSync(path.join(dir, 'plan.md'), '# DEV Ready 登入驗收\n\n- 固定私有 HTTPS／匿名 401\n- 真實表單登入／固定網址 callback／DEV 身分／API Commit\n- Secure Cookie／登出後 401\n');
   const {chromium} = require(c.playwright_module);
   const host = new URL(c.public_url).hostname;
-  const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${(c.bind_ip || c.tailscale_ip)}`]});
+  const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${(c.bind_ip || c.tailscale_ip)}, MAP ${new URL(c.oidc_registration?.issuer || 'https://identity.invalid').hostname} ${c.approved_csit_egress?.[0]?.ip || '127.0.0.1'}`]});
   const ctx = await browser.newContext({ignoreHTTPSErrors: false, viewport: {width: 1280, height: 1800}});
   const page = await ctx.newPage(), errors = [], failed = [], log = [];
   let phase = 'initial-load';
@@ -25,6 +25,8 @@ const fs = require('fs'), path = require('path');
     const boundary = await page.evaluate(async () => Promise.all(['/signed-out','/oidc/binding.html','/_control/api/auth/oidc/binding'].map(async path => (await fetch(path)).status)));
     if (boundary.join(',') !== '200,200,401') throw Error('OIDC_PUBLIC_PAGE_OR_AUTH_BOUNDARY');
     }
+    const anonymousAdmin = await page.evaluate(async () => (await fetch('/_control/api/auth/admin/oidc-bindings')).status);
+    if (c.oidc_enabled && ![401,403].includes(anonymousAdmin)) throw Error('OIDC_ADMIN_ANONYMOUS_ACCESS');
     const anonymous = await page.evaluate(async () => (await fetch('/api/auth/me')).status);
     if (anonymous !== 401) throw Error('ANONYMOUS_ACCESS');
     if (c.integration_inbound_only) {
@@ -42,7 +44,7 @@ const fs = require('fs'), path = require('path');
         const availability = await (await fetch('/oidc/availability')).json();
         return {health:health.status,integrationEnabled:body.integrationEnabled,denied,oidc:availability.enabled};
       });
-      if (proof.health !== 200 || proof.integrationEnabled !== false || proof.oidc !== false || !proof.denied.every(s=>s===401)) throw Error('INBOUND_ONLY_AUTH_GATE');
+      if (proof.health !== 200 || proof.integrationEnabled !== false || proof.oidc !== Boolean(c.oidc_enabled) || !proof.denied.every(s=>s===401)) throw Error('INBOUND_ONLY_AUTH_GATE');
       fs.writeFileSync(path.join(dir,'integration-result.json'),JSON.stringify(proof));
       step('整合 API：獨立 metadata DB health 200，七個入口匿名／偽造 Token 皆 401，未啟用攝入或 OIDC。');
     }
@@ -58,6 +60,11 @@ const fs = require('fs'), path = require('path');
     const identity = await page.evaluate(async () => {const r = await fetch('/api/auth/me'); return {status: r.status, data: await r.json()};});
     const version = await page.evaluate(async () => {const r = await fetch('/api/v1/version'); return {status: r.status, data: await r.json()};});
     if (identity.status !== 200 || identity.data.instance_id !== 'dev') throw Error('DEV_IDENTITY');
+    if (c.oidc_enabled) {
+      const adminStatus = await page.evaluate(async () => (await fetch('/_control/api/auth/admin/oidc-bindings')).status);
+      if (adminStatus !== 200) throw Error('EXISTING_DEV_ADMIN_BINDING_ACCESS');
+    }
+
     if (version.status !== 200 || version.data.data.commit !== expected) throw Error('API_RUNTIME_COMMIT_MISMATCH');
     const cookies = await ctx.cookies();
     for (const name of ['km_control_session', 'km_entry_session']) {
@@ -71,7 +78,16 @@ const fs = require('fs'), path = require('path');
     const logout = await page.goto(c.public_url + '/chat-v2.html');
     if (logout.status() !== 401) throw Error('LOGOUT_OR_CACHE');
     await page.screenshot({path: path.join(dir, 'screenshots/3_logout.png')});
-    const canceled = failed.filter(r => r.reason === 'net::ERR_ABORTED' && ['login-transition', 'logout-transition'].includes(r.phase));
+    if (c.oidc_enabled) {
+      phase = 'oidc-transition';
+      await page.goto(c.public_url + '/oidc/login');
+      await page.waitForURL(url => url.hostname === new URL(c.oidc_registration.issuer).hostname && url.pathname.toLowerCase() === '/account/login');
+      if (await page.locator('input[type=password]').count() < 1) throw Error('OIDC_IDP_LOGIN_UI');
+      await page.screenshot({path:path.join(dir,'screenshots/4_identity_login.png')});
+      step('OIDC 已啟用，真實瀏覽器已轉往 Shared Identity 登入頁；未輸入帳密或自動核准。');
+    }
+
+    const canceled = failed.filter(r => r.reason === 'net::ERR_ABORTED' && ['login-transition', 'logout-transition', 'oidc-transition'].includes(r.phase));
     const unexpected = failed.filter(r => !canceled.includes(r));
     if (errors.length || unexpected.length) throw Error('BROWSER_ERRORS');
     step('step 3 action: 登出後拒絕、沒有頁面例外或非預期網路失敗；導頁取消另列。');

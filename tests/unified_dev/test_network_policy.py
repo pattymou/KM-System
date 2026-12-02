@@ -90,3 +90,11 @@ class OIDCEntryRouteTests(unittest.TestCase):
         entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
         self.assertIn('from src.control_auth_routes import oidc_binding_status',entry)
         self.assertIn('oidc_binding_status, methods=["GET"]',entry)
+
+    def test_oidc_enable_is_opt_in_and_bound_to_release(self):
+        backend=(ROOT/'tools/km_dev_ready/docker.py').read_text()
+        self.assertIn("approval.get('approved') is True",backend)
+        self.assertIn("'oidc_enabled': bool(release.get('oidc_enabled'))",backend)
+        script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
+        self.assertIn('proof.oidc !== Boolean(c.oidc_enabled)',script)
+        self.assertIn('input[type=password]',script)
