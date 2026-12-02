@@ -6,11 +6,11 @@
 
 沿用既有 doclib_llm／語意 mapper／設備 evidence 聚合／outbox Callback；只增加 DEV 的精確出站及既有 Secret 唯讀 mount、模型範圍檢核與本地推論限制。並行 1、單次逾時 60 秒、單次最多 4096 輸出 tokens、單次輸入 20000 字元、每日 UTC 最多 12 次／100000 輸入字元；嘗試前計次，跨執行緒與程序鎖、重啟不歸零，紀錄損毀拒絕推論，失敗也計次。禁止未核准備援／Vision／正式 Queue；所有 DB、Volume、文件及佇列維持 DEV 專用。這些是本地限制，既有 Key 與 Gateway／算力／總配額仍共用，不能宣稱完全資源隔離；沒有查改 Gateway 管理設定。
 
-實際部署後，原合成 PDF 的既有正常化文字與 SHA 核對通過；在真正 Worker namespace 使用原語意 mapper 呼叫核定 Gateway，單次推論成功產出 summary、19 個原文 keywords、7 筆有原文佐證的 specifications（含頻率、溫度、濕度、功率、校驗週期）。沒有模板／Stub 替代，沒有重新解析或覆寫已完成工作。原 V2 builder 的 title 仍為既有固定 null，未擴充資料契約。受控 proof 與本地用量紀錄均在 Git 外，Secret 內容未輸出或複製。
+實際部署後，原合成 PDF 的既有正常化文字與 SHA 核對通過；在真正 Worker namespace 使用原語意 mapper 呼叫核定 Gateway，單次推論成功產出 summary、19 個原文 keywords、7 筆有原文佐證的 specifications（含頻率、溫度、濕度、功率、校驗週期）。沒有模板／Stub 替代，沒有重新解析或覆寫已完成工作。另查明原 V1／V2 builder 將 title 固定為 null，已補現有欄位的最小抽取與傳遞：只接受原文標題，正規化空白及 PDF／Markdown 括號 escape，不從檔名猜測、不增 API 欄位。第二次真實候選驗證因括號 escape 比對而失敗，保留原始證據並補回歸；修正後第三次實際推論通過，title、summary、19 個 keywords、7 筆 specifications 與 V2 wire schema 都 PASS。本輪總共 3 次小量推論，含失敗驗證均計入同一持久化用量上限。最後以受測程式檔案 SHA 與實際部署逐檔比對，不重複推論。受控 proof 與本地用量紀錄均在 Git 外，Secret 內容未輸出或複製。
 
 完整 Callback／設備跨文件聚合仍 UNVERIFIED：唯一既有事件已 Completed，同事件重投遞只會回傳原 kmJobId，同 source version 的新事件會被 CANONICAL_JOB_EXISTS 拒絕；不得直接改寫終態或偽造新的 CSIT job。DEV 尚無任何設備聚合 request／權威 manifest，缺少 CSIT 自有 analysisResultId 等關聯。需要 CSIT Agent 用既有合成設備／文件的正常 DEV 流程產生可追溯新版本與新合法工作，投遞 v2/document-jobs 並核對真實 Completed.result 及 callback；至少兩份已成功分析的授權合成附件就緒後，由 CSIT 產生 manifestHash／analysisResultId 並投遞 v1/equipment-aggregate-analyses，核對 v2/equipment-aggregate-analyses/status 與畫面。KM 不借用 CSIT 自持 inbound Secret，也沒有可建立 CSIT 業務工作／manifest 的服務權限，因此不能在本端代造；不要將模型直接回覆算成 Callback 或跨文件 E2E PASS。入口維持原網域 28443，CSIT Base URL 與所有 OIDC URI 不變；Internal Workspace 入口切換應在本人登入與雙方聯測通過後由 CSIT DEV 執行，不能修改 Production。
 
-必要變更測試為 unified_dev 26 與既有 LLM retry／technical extraction 18，共 44 PASS；只重驗受影響範圍，其他有效證據沿用。後續實際語意結果／設備 manifest／Callback 與最終 image／SHA、既有服務指紋由 Git 外受控驗收結果對帳。起始 DEV 只有一筆已完成合成文件工作，沒有已投遞的設備聚合 manifest；不得自行猜測 CSIT apparatus／analysisResultId／manifestHash，不能重設已完成工作或偽造上游權威關聯。若未取得合法投遞與 Callback 對帳，必須維持聯測待驗，不以直接模型回覆或空聚合宣稱完整 E2E PASS。
+必要變更測試為 unified_dev 26 與 LLM retry／technical extraction／原文標題及 V1／V2 欄位回歸 20，共 46 PASS；只重驗受影響範圍，其他有效證據沿用。後續實際語意結果／設備 manifest／Callback 與最終 image／SHA、既有服務指紋由 Git 外受控驗收結果對帳。起始 DEV 只有一筆已完成合成文件工作，沒有已投遞的設備聚合 manifest；不得自行猜測 CSIT apparatus／analysisResultId／manifestHash，不能重設已完成工作或偽造上游權威關聯。若未取得合法投遞與 Callback 對帳，必須維持聯測待驗，不以直接模型回覆或空聚合宣稱完整 E2E PASS。
 
 ## 2026-12-02：OIDC 啟用與剩餘語意／設備功能（歷史，模型授權已由上段取代）
 

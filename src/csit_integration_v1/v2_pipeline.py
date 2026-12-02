@@ -143,7 +143,7 @@ def build_result_v2(job,extraction,suffix,source_path,semantic,index_id,chunk_co
     if warning:warnings.append(warning)
     result={
       "metadataSchemaVersion":"2.0",
-      "document":{"title":None,"documentType":sem["documentType"],"summary":sem["summary"],"language":detect_language(text),
+      "document":{"title":sem["title"],"documentType":sem["documentType"],"summary":sem["summary"],"language":detect_language(text),
         "documentDate":None,"authors":[],"department":None,"documentVersionLabel":None,"keywords":sem["keywords"],"tags":[]},
       "technical":{"productNames":sem["productNames"],"modelNumbers":sem["modelNumbers"],"vendorNames":sem["vendorNames"],
         "technologies":sem["technologies"],"standards":sem["standards"],"softwareVersions":sem["softwareVersions"],

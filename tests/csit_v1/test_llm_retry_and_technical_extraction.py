@@ -252,3 +252,22 @@ def test_configured_output_limit_is_sent_to_gateway(monkeypatch,key_file):
     monkeypatch.setattr(httpx,"post",post)
     assert doclib_llm._chat_once("KM_CSIT_LLM","synthetic") == "bounded"
     assert sent[0]["max_tokens"] == 2048
+
+
+def test_title_is_grounded_and_not_invented_from_a_filename():
+    text="Synthetic Equipment Specification\nModel: SYNTH-001"
+    assert clean_semantic({"title":"Synthetic  Equipment Specification"},text)["title"] == "Synthetic Equipment Specification"
+    assert clean_semantic({"title":"Synthetic (DEV)"},r"Synthetic \(DEV\)")["title"] == "Synthetic (DEV)"
+    for raw in [{},{"title":"Invented Title"},{"title":123}]:
+        assert clean_semantic(raw,text)["title"] is None
+
+
+def test_both_result_contracts_carry_the_existing_grounded_title_field():
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from src.csit_integration_v1.doclib_metadata import build_result
+    text="Synthetic Equipment Specification\nModel: SYNTH-001"
+    sem={"title":"Synthetic Equipment Specification"}
+    for build in [build_result,build_result_v2]:
+        result=build({"source_type":"EquipmentAttachment"},Extraction(text=text),".txt",Path("unit.txt"),sem,"synthetic-index",1,datetime.now(timezone.utc))
+        assert result["document"]["title"] == sem["title"]

@@ -112,7 +112,7 @@ def _free_text_list(items,limit,max_len):
 
 def clean_semantic(raw,text):
     """Validate model output. Anything not provable from the extracted text is dropped."""
-    out={"documentType":"Other","summary":None,"keywords":[],"zone_hint":None,"technology":None,
+    out={"title":None,"documentType":"Other","summary":None,"keywords":[],"zone_hint":None,"technology":None,
          **{field:[] for field in TECHNICAL_LIST_FIELDS},"measurements":[],
          "specifications":[],"capabilitySummary":None,"limitations":[]}
     if not isinstance(raw,dict):return out
@@ -126,6 +126,14 @@ def clean_semantic(raw,text):
     summary=raw.get("summary")
     if isinstance(summary,str) and summary.strip():out["summary"]=" ".join(summary.split())[:MAX_SUMMARY]
     lowered=text.lower()
+    title=raw.get("title")
+    if isinstance(title,str):
+        title=" ".join(title.split())
+        # PDF／Markdown 可能保留括號的 escape；只正規化排版，不放寬原文佐證。
+        title_text=" ".join(re.sub(r"\\([()])",r"\1",text[:SEMANTIC_INPUT_CHARS]).split()).lower()
+        title_match=re.sub(r"\\([()])",r"\1",title).lower()
+        if title and len(title)<=200 and title_match in title_text:
+            out["title"]=title
     seen=set()
     for kw in raw.get("keywords") or []:
         if not isinstance(kw,str):continue
@@ -169,7 +177,7 @@ def build_result(job,extraction,suffix,source_path,semantic,index_id,chunk_count
     expected_ct=job.get("content_type") or ""
     result={
       "metadataSchemaVersion":"1.0",
-      "document":{"title":None,"documentType":sem["documentType"],"summary":sem["summary"],"language":detect_language(text),
+      "document":{"title":sem["title"],"documentType":sem["documentType"],"summary":sem["summary"],"language":detect_language(text),
         "documentDate":None,"authors":[],"department":None,"documentVersionLabel":None,"keywords":sem["keywords"],"tags":[]},
       "technical":{"productNames":[],"modelNumbers":[],"vendorNames":[],"technologies":[],"standards":[],"softwareVersions":[],
         "hardwareVersions":[],"projectNames":[],"testItems":[],"measurements":[],"issueKeys":[],"errorCodes":[]},
@@ -186,11 +194,12 @@ def llm_prompt(text,*,retry=False):
     body=text[:SEMANTIC_INPUT_CHARS]
     retry_note="\n（上一次回覆不是合法 JSON，這次請只回傳一個 JSON 物件，不要加其他文字或說明。）" if retry else ""
     return ("你是文件分類與技術擷取器。只根據下列文件內容回答，不得臆測；文件沒有明確提到的欄位一律留空或空陣列。"+retry_note+"\n"
-        "輸出一個 JSON 物件，鍵為 documentType、summary、keywords、zone、technology、"
+        "輸出一個 JSON 物件，鍵為 title、documentType、summary、keywords、zone、technology、"
         "productNames、modelNumbers、vendorNames、technologies、standards、softwareVersions、hardwareVersions、"
         "projectNames、testItems、measurements、issueKeys、errorCodes、specifications、capabilitySummary、limitations。\n"
         "technology：文件主要談的技術，只能是 "+"、".join(TECHNOLOGY_TAGS)+" 其中之一（CPE 屬於 Cellular）；看不出來或跨多種技術就留空。\n"
         "documentType 只能是："+"、".join(DOCUMENT_TYPES)+"。\n"
+        "title：文件明確標題的原文，最多 200 字；沒有明確標題填 null，不得根據檔名或內容另行編造標題。\n"
         "summary：不超過 "+str(MAX_SUMMARY)+" 字，使用文件原語言。\n"
         "keywords：最多 "+str(MAX_KEYWORDS)+" 個，必須是文件中實際出現的字詞。\n"
         "zone：這份文件該放進哪個知識專區，只能是下列名稱之一，或「"+GIVE_UP+"」。依文件內容的主題判斷，不看檔名。\n"
