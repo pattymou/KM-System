@@ -337,6 +337,7 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                    'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {'KM_DEV_BUILD_CONTEXT': context, 'KM_DEV_SOURCE_SHA': commit, 'KM_DEV_SOURCE_MANIFEST_SHA': manifest_sha, 'KM_DEV_APP_ENV_FILE': root / 'app.env'}),
                    'ingress_env': self.env_copy(self.c['ingress_env'], root / 'ingress.env', {'KM_DEV_INGRESS_SHA': commit})}
         release['testreport_pilot_enabled']=bool(self.c.get('testreport_pilot_enabled'))
+        release['ui_shell_required']=True
         release['mounts']=copy.deepcopy(self.c.get('candidate_mounts',self.c['mounts']))
         if self.worker_managed:self.freeze_worker(release)
         self.write_overrides(release)
@@ -524,7 +525,7 @@ print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
     def browser(self, release):
         run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
         policy = release.get('network_policy', self.c)
-        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes')), 'oidc_enabled': bool(release.get('oidc_enabled')), 'testreport_pilot_enabled':bool(release.get('testreport_pilot_enabled'))}
+        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes')), 'oidc_enabled': bool(release.get('oidc_enabled')), 'testreport_pilot_enabled':bool(release.get('testreport_pilot_enabled')), 'ui_shell_required':bool(release.get('ui_shell_required'))}
         atomic_json(run / 'browser-config.json', effective)
         env = {**self.env, 'KM_DEV_READY_CONFIG': str(run / 'browser-config.json'), 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
         try:

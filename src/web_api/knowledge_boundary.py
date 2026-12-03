@@ -32,6 +32,7 @@ class KnowledgeBoundary:
             return await self.app(scope, receive, send)
         path = scope["path"]
         static = (self.frontend / path.lstrip("/")).resolve()
+        if static.is_dir():static=(static/'index.html').resolve()
         is_asset = not path.startswith(("/api/", "/ws")) and static.is_relative_to(self.frontend.resolve()) and static.is_file()
         if path in PUBLIC_PATHS or path in {"/api/auth/me", "/api/auth/logout", "/api/v1/version"} or is_asset:
             return await self.app(scope, receive, send)

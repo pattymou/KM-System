@@ -11,10 +11,11 @@ const fs = require('fs'), path = require('path');
   const host = new URL(c.public_url).hostname;
   const browser = await chromium.launch({headless: true, args: ['--disable-gpu', `--host-resolver-rules=MAP ${host} ${(c.bind_ip || c.tailscale_ip)}, MAP ${new URL(c.oidc_registration?.issuer || 'https://identity.invalid').hostname} ${c.approved_csit_egress?.[0]?.ip || '127.0.0.1'}`]});
   const ctx = await browser.newContext({ignoreHTTPSErrors: false, viewport: {width: 1280, height: 1800}});
-  const page = await ctx.newPage(), errors = [], failed = [], log = [];
+  const page = await ctx.newPage(), errors = [], failed = [], consoleErrors = [], log = [];
   let phase = 'initial-load';
   const step = s => { log.push(s); fs.writeFileSync(path.join(dir, 'final_script_log.txt'), log.join('\n')); };
   page.on('pageerror', () => errors.push('PAGE_ERROR'));
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push('CONSOLE_ERROR'); });
   page.on('requestfailed', r => failed.push({path: new URL(r.url()).pathname, reason: r.failure()?.errorText, phase}));
   try {
     const r = await page.goto(c.public_url + '/control-login.html');
@@ -55,8 +56,14 @@ const fs = require('fs'), path = require('path');
     await page.locator('input[name=password]').fill(cred.password);
     phase = 'login-transition';
     await page.getByRole('button', {name: '登入', exact: true}).click();
-    await page.waitForURL(c.public_url + '/chat-v2.html', {timeout: 30000});
+    await page.waitForURL(c.public_url + (c.ui_shell_required ? '/hub/' : '/chat-v2.html'), {timeout: 30000});
     await page.waitForLoadState('networkidle', {timeout: 10000}).catch(() => {});
+    if (c.ui_shell_required) {
+      await page.getByRole('heading', {name:'CSIT 知識管理系統', exact:true}).waitFor();
+      const shell = await page.evaluate(async () => {const response=await fetch('/hub/');return {status:response.status,type:response.headers.get('content-type')};});
+      if (shell.status !== 200 || !shell.type?.includes('text/html')) throw Error('FRONTEND_SHELL_UNAVAILABLE');
+      step('step 2 action: 真實登入導向 /hub/，HTML 200 與知識中樞標題可見。');
+    }
     phase = 'dashboard';
     const identity = await page.evaluate(async () => {const r = await fetch('/api/auth/me'); return {status: r.status, data: await r.json()};});
     const version = await page.evaluate(async () => {const r = await fetch('/api/v1/version'); return {status: r.status, data: await r.json()};});
@@ -73,6 +80,7 @@ const fs = require('fs'), path = require('path');
       if (!cookie?.secure || !cookie.httpOnly) throw Error('COOKIE_SECURITY');
     }
     await page.screenshot({path: path.join(dir, 'screenshots/2_ready.png')});
+    fs.writeFileSync(path.join(dir,'console-summary.json'),JSON.stringify({consoleErrorCount:consoleErrors.length}));
     step('step 2 action: 固定網址登入、DEV 身分、API Commit 與 Secure Cookie 通過。');
     phase = 'logout-transition';
     if (c.oidc_enabled) {
