@@ -10,6 +10,7 @@ import threading
 import uuid
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import lru_cache
 from typing import Annotated
 
@@ -259,7 +260,7 @@ def _run(task_id: str, zone_label: str, names: list[str], body: AgentBody, owner
     store = TaskStore(redis)
     try:
         complete = custom if custom is not None else _complete()     # custom: the model the asker chose (already checked against the zone's policy)
-        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None)
+        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
                               owner=owner, file_records=records, emit=emit, with_stats=with_stats)
         if profile is not None:
@@ -433,19 +434,31 @@ async def zone_delete_file(zone: str, file_id: str, request: Request):
     return {"deleted": file_id}
 
 
-@router.get('/graph')
-def zone_graph(zone: str,request: Request,keyword: str=Query(default='',max_length=200)):
+@contextmanager
+def _source_graph():
     import os
-    from neo4j import GraphDatabase
-    from ..knowledge_sources import graph_results
-    _identity(request);_zone(zone)
-    # Exact environment-selected DEV store, no legacy GraphRAG default URI.
+    from neo4j import GraphDatabase, Query as GraphQuery
+    # Use this instance's existing store; never initialize a graph or use a default URI.
     with GraphDatabase.driver(os.environ['NEO4J_URI'],auth=(os.getenv('NEO4J_USER','neo4j'),os.environ['NEO4J_PASSWORD'])) as driver:
         class Graph:
             def query(self,statement,params=None):
-                with driver.session(default_access_mode='READ') as session:
-                    return [dict(r) for r in session.run(statement,params or {})]
-        return {'results':graph_results(Graph(),keyword)}
+                with driver.session(database=os.getenv('NEO4J_DATABASE') or None, default_access_mode='READ') as session:
+                    return [dict(r) for r in session.run(GraphQuery(statement, timeout=8),params or {})]
+        yield Graph()
+
+
+def _graph_passages(question, documents):
+    from ..knowledge_sources import graph_passages
+    with _source_graph() as graph:
+        return graph_passages(graph, question, documents)
+
+
+@router.get('/graph')
+def zone_graph(zone: str,request: Request,keyword: str=Query(default='',max_length=200)):
+    from ..knowledge_sources import graph_results
+    _identity(request);_zone(zone)
+    with _source_graph() as graph:
+        return {'results':graph_results(graph,keyword)}
 
 
 @router.get('/equipment/{apparatus_id}/analyses')
@@ -494,7 +507,7 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
         task_id=str(uuid.uuid4())
         def answer():
             complete=custom if custom is not None else _complete()
-            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None).answer(
+            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages).answer(
                 task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification')
         value=await run_in_threadpool(answer)
         current_access().revalidate()

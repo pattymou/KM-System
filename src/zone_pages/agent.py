@@ -20,6 +20,7 @@ MAX_PASSAGE_CHARS = 700
 HISTORY_TURNS = 6
 RESULT_TTL = 2 * 3600
 HISTORY_WORDS = re.compile(r"歷史|舊版|前一版|之前的版本|版本差異")
+GRAPH_WORDS = re.compile(r"GraphRAG|知識圖譜|圖譜|關聯|關係", re.IGNORECASE)
 REF = re.compile(r"\[S(\d+)\]")
 NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?![\w])")
 
@@ -111,8 +112,9 @@ class TaskStore:
 
 
 class ZoneAgent:
-    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None):
+    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None):
         self.catalog, self.complete, self.clock, self.stats = catalog, complete, clock, stats   # stats: zone_pages.stats.ReportStats, for the zones that hold test reports
+        self.graph_search = graph_search
 
     def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict]) -> list[dict]:
         context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}）\n{p['content'][:p.get('limit', MAX_PASSAGE_CHARS)]}" for i, p in enumerate(passages, 1))
@@ -147,6 +149,13 @@ class ZoneAgent:
         hits = self.catalog.search(question, zone_names, top_k=PASSAGES, include_history=bool(HISTORY_WORDS.search(question)))
         passages = [{"source": h["doc"]["title"], "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"]} for h in hits]
+        if self.graph_search is not None and GRAPH_WORDS.search(question):
+            emit({"type":"tool", "label":"查詢來源授權的知識圖譜"})
+            graph = self.graph_search(question, [h['doc'] for h in hits])
+            for passage in graph:
+                access.require(passage['_source_key'], passage['revision_id'])
+            trace.append({'tool':'query_graph', 'sources':len(graph)})
+            passages = (graph + passages)[:PASSAGES]
         if file_records:
             # The route loads only this authenticated owner's temporary files.
             # These passages never become shared indexed knowledge.

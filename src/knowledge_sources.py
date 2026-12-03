@@ -57,28 +57,74 @@ def numeric_scope(conn, statement, params):
     return "WITH "+", ".join(ctes)+" "+scoped, {**params, "_km_allowed_runs": allowed}
 
 
-def graph_results(graph, keyword, limit=20):
+def graph_results(graph, keyword, limit=20, *, include_sources=False, source_references=None):
     import json
     context = current_access()
     metadata = graph.query("MATCH (n:CsitKnowledgeEntity) RETURN DISTINCT n.sourceVersion AS source,n.lineage AS lineage LIMIT 2001")
     if len(metadata) > 2000: raise AccessDenied("KM_GRAPH_SCOPE_LIMIT")
-    allowed = []
+    allowed = {}
     for item in metadata:
         try:
             lineage = json.loads(item["lineage"])
             if lineage.get("sourceSystem") != "CSIT": continue
-            require_reference(ResourceRef(str(lineage["documentId"]),int(lineage["version"]),"TestReport"))
-            allowed.append(item["source"])
+            if not isinstance(item.get('source'), str) or not item['source']: continue
+            ref = ResourceRef(str(lineage["documentId"]), int(lineage["version"]),
+                              lineage.get("sourceType") or "TestReport", lineage.get("sourceEntityId"))
+            if source_references is not None and ref not in source_references:
+                continue
+            require_reference(ref)
+            if item["source"] in allowed and allowed[item["source"]] != ref:
+                raise AccessDenied("KM_SOURCE_REFERENCE_CONFLICT")
+            allowed[item["source"]] = ref
         except (ValueError,TypeError,KeyError):continue
         except AccessDenied as exc:
-            if str(exc) in {"KM_SOURCE_AUTHORITY_UNAVAILABLE","KM_SUBJECT_REVOKED","KM_SOURCE_POLICY_FENCE_UNAVAILABLE"}:raise
+            if str(exc) in {"KM_SOURCE_AUTHORITY_UNAVAILABLE","KM_SUBJECT_REVOKED","KM_SOURCE_POLICY_FENCE_UNAVAILABLE","KM_SOURCE_REFERENCE_CONFLICT"}:raise
     if not allowed:return []
     # Legacy Entity/Community records have no source-complete attribute lineage;
     # never use them as a fallback, including global GraphRAG summaries.
     rows=graph.query("""MATCH (a:CsitKnowledgeEntity)-[:CSIT_RELATION_SOURCE]->(r:CsitKnowledgeRelation)-[:CSIT_RELATION_TARGET]->(b:CsitKnowledgeEntity)
         WHERE a.sourceVersion IN $sources AND b.sourceVersion IN $sources AND r.sourceVersion IN $sources
-          AND (a.name CONTAINS $keyword OR b.name CONTAINS $keyword)
-        RETURN a.name AS entity,a.kind AS type,collect({neighbor:b.name,relation:r.kind}) AS connections LIMIT $limit""",
-        params={"sources":list(set(allowed)),"keyword":str(keyword)[:200],"limit":max(1,min(int(limit),100))})
+          AND a.sourceVersion=r.sourceVersion AND b.sourceVersion=r.sourceVersion
+          AND (toLower(a.name) CONTAINS toLower($keyword) OR toLower(b.name) CONTAINS toLower($keyword))
+        RETURN a.sourceVersion AS source_version,a.name AS entity,a.kind AS type,
+            collect({neighbor:b.name,relation:r.kind}) AS connections LIMIT $limit""",
+        params={"sources":list(allowed),"keyword":str(keyword)[:200],"limit":max(1,min(int(limit),100))})
+    if include_sources:
+        from dataclasses import asdict
+        for row in rows:
+            ref = allowed.get(row.get('source_version'))
+            if ref is None:
+                raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+            require_reference(ref)
+            row['_source_reference'] = asdict(ref)
     context.revalidate()
     return rows
+
+
+def graph_passages(graph, question, documents, limit=4):
+    """Source-complete graph evidence, limited to documents retrieved in this zone."""
+    import json
+    context = current_access()
+    docs = {}
+    for doc in documents:
+        context.require(doc['_source_key'], doc['revision_id'])
+        ref = context.references.get((doc['_source_key'], doc['revision_id']))
+        if ref is None:
+            raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+        docs.setdefault(ref, doc)
+    if not docs:
+        return []
+    words = re.findall(r'[A-Za-z][A-Za-z0-9_-]{2,}', question)
+    keyword = next((w for w in words if w.lower() not in {'graphrag','graph','the','and','for','with','report'}), '')
+    rows = graph_results(graph, keyword, limit, include_sources=True, source_references=docs)
+    passages = []
+    for row in rows:
+        ref = ResourceRef(**row['_source_reference'])
+        doc = docs[ref]
+        passages.append({'source':doc['title'], 'revision_id':doc['revision_id'],
+            'location_label':'知識圖譜關係（原文來源）', 'publisher':doc['publisher'],
+            'analysis_eligible':doc['analysis_eligible'], '_source_key':doc['_source_key'],
+            'content':json.dumps({'entity':row['entity'], 'type':row.get('type'),
+                                  'connections':row['connections']}, ensure_ascii=False)})
+    context.revalidate()
+    return passages
