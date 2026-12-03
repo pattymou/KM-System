@@ -57,10 +57,13 @@ def create_app(settings, repository, validator=None, doclib=None):
         try:repository.check_schema()
         except Exception:raise HTTPException(503,'Metadata DB unavailable') from None
         # csitMode says which CSIT this KM is wired to (real | sim); set by deploy/csit-mode, never switchable at runtime
-        return {'status':'ok','integrationEnabled':settings.enabled,'documentIntegrationEnabled':settings.doclib_enabled,'csitMode':os.getenv('KM_CSIT_MODE','real')}
+        return {'status':'ok','integrationEnabled':settings.enabled,'documentIntegrationEnabled':settings.doclib_enabled,
+                'testReportPilotEnabled':settings.testreport_ingestion_enabled,'csitMode':os.getenv('KM_CSIT_MODE','real')}
     @app.post(ROUTE,status_code=202,response_model=JobResponse)
     async def submit(request:Request):
-        authorize(request,validator)
+        identity=authorize(request,validator)
+        if settings.testreport_ingestion_enabled and identity.client_id not in settings.service_clients:
+            raise HTTPException(403,'Client outside approved TestReport pilot')
         try:
             raw=bytearray()
             async for chunk in request.stream():
@@ -78,7 +81,18 @@ def create_app(settings, repository, validator=None, doclib=None):
             request.state.csit_validation_evidence.update(schema_validation='FAIL',validation_errors=errors)
             raise HTTPException(422,{'code':'INVALID_CSIT_CONTRACT','errors':errors})
         # Hard gate before submit/DB mutation regardless of authentication or payload validity.
-        if not settings.enabled:raise HTTPException(503,'Integration disabled; no ingestion jobs accepted')
+        if not settings.enabled and not settings.testreport_ingestion_enabled:
+            raise HTTPException(503,'Integration disabled; no ingestion jobs accepted')
+        if os.getenv('KM_ENV')=='dev_isolated':
+            if not settings.testreport_ingestion_enabled:
+                raise HTTPException(503,'TestReport pilot disabled')
+            if str(payload.documentId) not in settings.testreport_document_ids:
+                raise HTTPException(403,'TestReport document outside approved pilot')
+            # Validate live source authority before creating a job, not from DTO ACL.
+            from .access_policy import require_processing_policy
+            try:require_processing_policy({'document_id':str(payload.documentId),'version':payload.version},'TestReport')
+            except IntegrationError as e:
+                raise HTTPException(503 if e.retryable else 403,{'code':e.code}) from None
         try:return repository.response(repository.submit(payload))
         except IntegrationError as e:raise HTTPException(409,{'code':e.code,'message':e.message}) from None
         except Exception:raise HTTPException(503,'Metadata DB unavailable') from None

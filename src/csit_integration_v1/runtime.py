@@ -51,21 +51,41 @@ def worker():
     from .writers import StorageWriter,QdrantWriter,Neo4jWriter,TimescaleWriter
     s=Settings.from_env();s.validate()
     if not s.enabled:raise SystemExit("Integration disabled; M2M Client Credentials pending")
+    from src.collection_registry import CollectionRegistry
+    collections=CollectionRegistry.from_environment()
     repo=Repository(s.db_url);repo.check_schema()
     auth=ClientCredentialsProvider(s);client=CsitIntegrationClient(s,auth)
     writers={"storage":StorageWriter(s.storage_root)}
+    # The isolated pilot reuses existing DEV credentials; no formal defaults.
+    isolated_pilot=os.getenv('KM_ENV')=='dev_isolated' and s.testreport_ingestion_enabled
+    graph_uri=os.getenv('KM_CSIT_NEO4J_URI') or (os.getenv('NEO4J_URI') if isolated_pilot else None)
+    graph_database=os.getenv('KM_CSIT_NEO4J_DATABASE','neo4j')
+    dsn=None
+    if isolated_pilot:
+        from urllib.parse import urlsplit
+        if urlsplit(graph_uri or '').hostname!='dev_neo4j' or urlsplit(os.getenv('TIMESCALEDB_URL','')).hostname!='dev_timescaledb':
+            raise SystemExit('TestReport pilot requires isolated graph and numeric writers')
     # Mandatory downstream settings belong to the approved target KM data-zone deployment.
     from src.vector_store import VectorStore
     vector=VectorStore()
     if not vector.available or vector.client is None:raise SystemExit("Qdrant unavailable")
     writers["qdrant"]=QdrantWriter(vector.client,os.environ["KM_CSIT_QDRANT_COLLECTION"],vector.encode,s.chunk_size)
-    if os.getenv("KM_CSIT_NEO4J_URI"):
+    if graph_uri:
         from neo4j import GraphDatabase
-        secret=Path(os.environ["KM_CSIT_NEO4J_SECRET_FILE"]).read_text().strip()
-        driver=GraphDatabase.driver(os.environ["KM_CSIT_NEO4J_URI"],auth=(os.environ["KM_CSIT_NEO4J_USER"],secret))
-        writers["neo4j"]=Neo4jWriter(driver,os.environ["KM_CSIT_NEO4J_DATABASE"])
+        secret=Path(os.environ['KM_CSIT_NEO4J_SECRET_FILE']).read_text().strip() if os.getenv('KM_CSIT_NEO4J_SECRET_FILE') else (os.environ['NEO4J_PASSWORD'] if isolated_pilot else '')
+        if not secret:raise SystemExit('Graph writer credential required')
+        driver=GraphDatabase.driver(graph_uri,auth=(os.getenv('KM_CSIT_NEO4J_USER',os.getenv('NEO4J_USER','neo4j')),secret))
+        writers["neo4j"]=Neo4jWriter(driver,graph_database)
     if os.getenv("KM_CSIT_TIMESCALE_DSN_FILE"):
         dsn=Path(os.environ["KM_CSIT_TIMESCALE_DSN_FILE"]).read_text().strip()
+    elif isolated_pilot:
+        dsn=os.environ['TIMESCALEDB_URL']
+    if dsn:
+        if isolated_pilot:
+            from psycopg.conninfo import conninfo_to_dict
+            target=conninfo_to_dict(dsn)
+            if target.get('host')!='dev_timescaledb' or not target.get('dbname','').startswith('km_dev_iso_'):
+                raise SystemExit('TestReport pilot numeric DSN outside isolated DEV')
         writers["timescale"]=TimescaleWriter(lambda:psycopg.connect(dsn))
     rules=json.loads(Path(os.environ["KM_CSIT_NUMERIC_RULES_FILE"]).read_text())
     reports=None
@@ -97,8 +117,8 @@ def worker():
         dclient=DocLibClient(s,auth)
         report_collections=collections.reports
         executor=DeletionExecutor(drepo,s.storage_root,qdrant=vector.client,doclib_collection=collection,report_collections=report_collections,
-            neo4j_driver=driver if os.getenv("KM_CSIT_NEO4J_URI") else None,neo4j_database=os.getenv("KM_CSIT_NEO4J_DATABASE"),
-            timescale_connect=(lambda:psycopg.connect(dsn)) if os.getenv("KM_CSIT_TIMESCALE_DSN_FILE") else None,cache_clear=_cache_clear,cache_check=_cache_check)
+            neo4j_driver=driver if graph_uri else None,neo4j_database=graph_database,
+            timescale_connect=(lambda:psycopg.connect(dsn)) if dsn else None,cache_clear=_cache_clear,cache_check=_cache_check)
         from .image_reader import ImageReader
         vision=None
         if os.getenv("KM_CSIT_VISION_ENABLED")=="1" and os.getenv("KM_CSIT_LLM_BASE_URL"):
@@ -114,8 +134,12 @@ def worker():
     threads=[]
     if doclib_worker is not None:
         t=threading.Thread(target=doclib_worker.run,args=(stop,),daemon=True);t.start();threads.append(t)
+    # The model marker alone precedes downstream setup and is not worker readiness.
+    ready=Path('/tmp/km-worker-runtime-ready') if os.getenv('KM_ENV')=='dev_isolated' else None
+    if ready is not None:ready.write_text('ready')
     try:Worker(s,repo,client,pipeline,tombstones=worker_obj_tombstones if doclib_worker is not None else None).run(stop)
     finally:
+        if ready is not None:ready.unlink(missing_ok=True)
         stop.set()
         for t in threads:t.join(10)
         client.close();auth.close()

@@ -106,6 +106,18 @@ class DockerBackend:
     def working_stamp(self):
         return {name: digest_file(self.repo / name) if (self.repo / name).is_file() else None for name in sorted(self.pending())}
 
+    def stopped_worker_recovery(self):
+        expected=self.c.get('stopped_worker_recovery')
+        if not expected:return False
+        require(self.worker_managed, 'WORKER_RECOVERY_UNAPPROVED')
+        d=self.inspect(WORKER)
+        require(set(expected)=={'id','image','revision'} and
+                d['Id']==expected['id'] and d['Image']==expected['image'] and
+                d['Config']['Labels'].get('org.opencontainers.image.revision')==expected['revision'] and
+                d['State']['Status']=='exited', 'WORKER_RECOVERY_BASELINE_MISMATCH')
+        for name in (WEB, INGRESS): self.assert_process_safety(self.inspect(name))
+        return True
+
     def preflight(self):
         require(Path(self.git('rev-parse', '--show-toplevel').strip()) == self.repo == Path(self.c['workspace']), 'WORKSPACE_MISMATCH')
         require(self.git('branch', '--show-current').strip() == self.c['branch'] != 'main', 'BRANCH_MISMATCH')
@@ -137,9 +149,12 @@ class DockerBackend:
         self.protected, self.inputs = self.fingerprints(), self.input_hashes()
         journal = self.state / 'active.json'
         recovering = journal.exists() and json.loads(private_path(journal).read_text()).get('status') in ('MUTATING', 'ROLLBACK_FAILED')
+        # Only a pinned failed DEV worker may use static checks before repair;
+        # every deployed candidate still passes the complete process gate.
+        stopped_worker = self.stopped_worker_recovery()
         previous = self.state / 'last_good.json'
         mounts = json.loads(private_path(previous).read_text()).get('mounts',self.c['mounts']) if previous.exists() else self.c['mounts']
-        self.assert_runtime_safety(allow_stopped=recovering,expected_mounts=mounts)
+        self.assert_runtime_safety(allow_stopped=recovering or bool(stopped_worker),expected_mounts=mounts)
         atomic_json(self.state / 'preflight.json', {'status': 'PASS', 'head': self.head(), 'protected_container_count': len(self.protected), 'inputs_sha256': self.inputs})
 
     def tests(self):
@@ -171,8 +186,10 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                 self.test_counts[directory] = count
                 continue
             # unittest discovery 明確限定，不載入專案 root conftest／正式 DB fixture。
-            script = "import unittest,sys; r=unittest.TextTestRunner(verbosity=1).run(unittest.TestLoader().discover(sys.argv[1]));print('KM_TEST_COUNT='+str(r.testsRun));sys.exit(not r.wasSuccessful())"
-            output = self.cmd(['python3', '-B', '-W', 'error::ResourceWarning', '-c', script, directory])
+            dependency = self.c.get('test_dependency_path', '')
+            require(not dependency or (Path(dependency).is_absolute() and Path(dependency).is_dir()), 'TEST_DEPENDENCY_PATH')
+            script = "import unittest,sys;sys.path.extend([sys.argv[2]] if sys.argv[2] else []);r=unittest.TextTestRunner(verbosity=1).run(unittest.TestLoader().discover(sys.argv[1]));print('KM_TEST_COUNT='+str(r.testsRun));sys.exit(not r.wasSuccessful())"
+            output = self.cmd(['python3', '-B', '-W', 'error::ResourceWarning', '-c', script, directory, dependency])
             count = int(output.split('KM_TEST_COUNT=')[-1].strip())
             require(count > 0, 'EMPTY_TEST_SUITE')
             self.test_counts[directory] = count
@@ -319,6 +336,7 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                    'web_base': str(frozen / 'docker-compose.dev.yml'), 'ingress_base': str(frozen / 'ingress/docker-compose.ingress.yml'),
                    'web_env': self.env_copy(self.c['compose_env'], root / 'compose.env', {'KM_DEV_BUILD_CONTEXT': context, 'KM_DEV_SOURCE_SHA': commit, 'KM_DEV_SOURCE_MANIFEST_SHA': manifest_sha, 'KM_DEV_APP_ENV_FILE': root / 'app.env'}),
                    'ingress_env': self.env_copy(self.c['ingress_env'], root / 'ingress.env', {'KM_DEV_INGRESS_SHA': commit})}
+        release['testreport_pilot_enabled']=bool(self.c.get('testreport_pilot_enabled'))
         release['mounts']=copy.deepcopy(self.c.get('candidate_mounts',self.c['mounts']))
         if self.worker_managed:self.freeze_worker(release)
         self.write_overrides(release)
@@ -366,6 +384,7 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                 require(actual_hosts == expected_hosts, 'CSIT_HOST_PIN_MISMATCH')
                 require(json.loads(e.get('KM_DEV_SHARED_LLM_EGRESS_JSON','[]')) == policy.get('approved_shared_llm_egress',[]),'LLM_EGRESS_APPROVAL_MISMATCH')
                 require(e.get('KM_INSTANCE_ID') == 'dev' and e.get('KM_CSIT_ENABLED') == 'false' and e.get('KM_CSIT_CALLBACK_ENABLED') == 'false' and e.get('KM_WORKER_CONSUME_FORMAL_QUEUE') == 'false', 'RENDERED_FORMAL_FLAGS')
+                require((e.get('KM_CSIT_TESTREPORT_INGESTION_ENABLED')=='true')==bool(release.get('testreport_pilot_enabled')), 'RENDERED_TESTREPORT_PILOT')
                 require(e.get('KM_GIT_COMMIT') == release['commit'] or release.get('baseline'), 'RENDERED_REVISION')
             for port in s.get('ports', []):
                 require(port['host_ip'] in ('127.0.0.1', bind_ip), 'RENDERED_PUBLISHING')
@@ -404,7 +423,7 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
             require(d['Config']['Labels'].get('org.opencontainers.image.revision')==release.get('worker_revision',release['commit']),'WORKER_SHA_MISMATCH')
             if d['State']['Status'] in ('exited','dead'):raise GateError('WORKER_EXITED')
             try:
-                if self.cmd(['docker','exec',WORKER,'python','-c',"from pathlib import Path;print(Path('/tmp/km-worker-model-ready').read_text())"]).strip()=='384':return
+                if self.cmd(['docker','exec',WORKER,'python','-c',"from pathlib import Path;print(Path('/tmp/km-worker-model-ready').read_text() if Path('/tmp/km-worker-runtime-ready').read_text()=='ready' else '')"]).strip()=='384':return
             except GateError:pass
             time.sleep(.5)
         raise GateError('WORKER_HEALTH_TIMEOUT')
@@ -505,7 +524,7 @@ print(json.dumps({'discovery':'PASS','jwks':'PASS','strict_tls':True}))'''
     def browser(self, release):
         run = Path(release['directory']) / ('browser-' + uuid.uuid4().hex); run.mkdir(mode=0o700)
         policy = release.get('network_policy', self.c)
-        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes')), 'oidc_enabled': bool(release.get('oidc_enabled'))}
+        effective = {**self.c, **policy, 'integration_inbound_only': bool(release.get('integration_inbound_only')), 'oidc_entry_routes': bool(release.get('oidc_entry_routes')), 'oidc_enabled': bool(release.get('oidc_enabled')), 'testreport_pilot_enabled':bool(release.get('testreport_pilot_enabled'))}
         atomic_json(run / 'browser-config.json', effective)
         env = {**self.env, 'KM_DEV_READY_CONFIG': str(run / 'browser-config.json'), 'KM_DEV_EXPECTED_COMMIT': json.dumps(release['metadata'].get('KM_GIT_COMMIT')), 'KM_DEV_SMOKE_OUTPUT': str(run)}
         try:

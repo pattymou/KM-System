@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 class Settings:
     enabled: bool = False
     doclib_enabled: bool = False
+    testreport_ingestion_enabled: bool = False
+    testreport_document_ids: tuple[str,...] = ()
     db_url: str = field(default="", repr=False)
     csit_base_url: str = ""
     authority: str = ""
@@ -80,6 +82,18 @@ class Settings:
             if p.scheme!="https" or not p.netloc or p.username or p.password or p.query or p.fragment:
                 raise ValueError("protected inbound HTTPS URL required: "+key)
     def validate(self):
+        if self.testreport_ingestion_enabled:
+            from uuid import UUID
+            if os.getenv('KM_ENV')!='dev_isolated':raise ValueError('TestReport pilot requires isolated DEV')
+            if not 1<=len(self.testreport_document_ids)<=3 or len(set(self.testreport_document_ids))!=len(self.testreport_document_ids):
+                raise ValueError('Explicit TestReport pilot allowlist required')
+            for value in self.testreport_document_ids:
+                if str(UUID(value))!=value:raise ValueError('Invalid TestReport pilot document')
+            if self.client_id!='km-csit-integration-dev-iso' or self.service_clients!=('csit-km-ingestion-dev-iso',):
+                raise ValueError('TestReport pilot requires approved DEV clients')
+            if urlparse(self.db_url).hostname!='dev_control_db' or not urlparse(self.db_url).path.startswith('/km_dev_iso_'):
+                raise ValueError('TestReport pilot requires isolated metadata DB')
+            if self.storage_root!='/var/lib/km/dev-integration':raise ValueError('TestReport pilot storage required')
         try:
             from psycopg.conninfo import conninfo_to_dict
             parsed=conninfo_to_dict(self.db_url)
@@ -89,7 +103,7 @@ class Settings:
             if getattr(self,key)<=0: raise ValueError("positive setting required: "+key)
         if not self.retry_delays or not self.callback_retry_delays or any(x<0 for x in self.retry_delays+self.callback_retry_delays):
             raise ValueError("retry delays must be configured")
-        if self.enabled:
+        if self.enabled or self.testreport_ingestion_enabled:
             for key in ("csit_base_url","authority","audience","outbound_audience","jwks_uri","token_url","client_id","secret_file","storage_root"):
                 if not getattr(self,key): raise ValueError("M2M configuration required: "+key)
             if not self.service_clients: raise ValueError("approved service clients required")

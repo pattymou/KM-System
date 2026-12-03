@@ -13,6 +13,12 @@ def validate_environment(env):
     if not env.get('KM_CSIT_QDRANT_COLLECTION', '').startswith('dev_iso_'): raise RuntimeError('拒絕非 DEV collection')
     if env.get('KM_CSIT_EMBEDDING_MODEL') != '/run/dev-model': raise RuntimeError('僅允許核准離線模型')
     if any(env.get(k, '0').lower() in ('1','true') for k in ('KM_CSIT_VISION_ENABLED','KM_WORKER_CONSUME_FORMAL_QUEUE')): raise RuntimeError('禁止正式 Queue／Vision')
+    if env.get('KM_CSIT_TESTREPORT_INGESTION_ENABLED')=='true':
+        numeric=urlsplit(env.get('TIMESCALEDB_URL',''))
+        if urlsplit(env.get('NEO4J_URI','')).hostname!='dev_neo4j' or not env.get('NEO4J_PASSWORD'):
+            raise RuntimeError('TestReport 僅允許既有 DEV 圖譜認證')
+        if numeric.hostname!='dev_timescaledb' or not numeric.path.startswith('/km_dev_iso_'):
+            raise RuntimeError('TestReport 僅允許隔離 DEV 數值庫')
     if env.get('KM_CSIT_DOCLIB_LLM', '0').lower() in ('1','true'):
         if env.get('KM_DEV_SHARED_LLM_AUTHORIZED') != 'true': raise RuntimeError('共用模型尚未核准')
         if env.get('KM_CSIT_LLM_MODEL') != env.get('KM_DEV_LLM_APPROVED_MODEL') or not env.get('KM_CSIT_LLM_MODEL'): raise RuntimeError('模型與核准範圍不符')

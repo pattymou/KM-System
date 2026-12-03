@@ -19,6 +19,15 @@ class WorkerEnvironmentTests(unittest.TestCase):
    e=self.env();e[k]=v
    with self.assertRaises(RuntimeError):m.validate_environment(e)
 
+ def test_pilot_graph_and_numeric_targets_must_both_be_isolated(self):
+  e={**self.env(),'KM_CSIT_TESTREPORT_INGESTION_ENABLED':'true','NEO4J_URI':'bolt://dev_neo4j:7687',
+     'NEO4J_PASSWORD':'synthetic-only','TIMESCALEDB_URL':'postgresql://test@dev_timescaledb/km_dev_iso_test'}
+  m.validate_environment(e)
+  for k,v in [('NEO4J_URI','bolt://formal.invalid:7687'),('NEO4J_PASSWORD',''),
+              ('TIMESCALEDB_URL','postgresql://test@formal.invalid/km_dev_iso_test'),
+              ('TIMESCALEDB_URL','postgresql://test@dev_timescaledb/formal')]:
+   with self.assertRaises(RuntimeError):m.validate_environment({**e,k:v})
+
  def test_existing_constructor_and_actual_dimension_are_explicit(self):
   source=p.read_text()
   self.assertIn('super().__init__(model_name="/run/dev-model")',source)

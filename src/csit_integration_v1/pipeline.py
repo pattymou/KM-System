@@ -182,6 +182,9 @@ class Pipeline:
         self.extractor=extractor # controlled service returns typed content; never receives writer tools
         self.numeric_rules=numeric_rules
     def run(self,job):
+        import os
+        if os.getenv('KM_ENV')=='dev_isolated' and self.settings.testreport_ingestion_enabled and str(job['document_id']) not in self.settings.testreport_document_ids:
+            raise IntegrationError('TESTREPORT_OUTSIDE_PILOT','TestReport document outside approved pilot')
         from .access_policy import require_processing_policy
         require_processing_policy(job,"TestReport")
         s=self.settings
@@ -193,6 +196,9 @@ class Pipeline:
         self.repo.set_hash(job,digest)
         self.repo.phase(job,"Validating")
         suffix=validate_file(path,job,s)
+        if suffix=='.pdf' and s.testreport_ingestion_enabled:
+            from .v2_pipeline import validate_v2_file
+            validate_v2_file(path,suffix,job['file_name'],s)
         if self.reports is not None and self.reports.matches(job,path):return self.run_report(job,path)
         checkpoint=self.repo.checkpoints(job)
         canonical=root/("extracted-"+str(job["lease_token"])+".json")
@@ -207,6 +213,9 @@ class Pipeline:
         else:
             self.repo.phase(job,"Parsing")
             extraction=self.parser.parse(path,suffix)
+            if suffix=='.pdf' and s.testreport_ingestion_enabled:
+                from .pdf_report import labeled_pdf_report
+                extraction=labeled_pdf_report(extraction,job)
             if self.extractor:
                 self.repo.phase(job,"Extracting")
                 require_processing_policy(job,"TestReport")

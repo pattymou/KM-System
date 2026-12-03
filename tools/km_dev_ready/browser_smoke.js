@@ -42,9 +42,10 @@ const fs = require('fs'), path = require('path');
           }
         }
         const availability = await (await fetch('/oidc/availability')).json();
-        return {health:health.status,integrationEnabled:body.integrationEnabled,denied,oidc:availability.enabled};
+        return {health:health.status,integrationEnabled:body.integrationEnabled,testReportPilotEnabled:body.testReportPilotEnabled || false,denied,oidc:availability.enabled};
       });
       if (proof.health !== 200 || proof.integrationEnabled !== false || proof.oidc !== Boolean(c.oidc_enabled) || !proof.denied.every(s=>s===401)) throw Error('INBOUND_ONLY_AUTH_GATE');
+      if (proof.testReportPilotEnabled !== Boolean(c.testreport_pilot_enabled)) throw Error('TESTREPORT_PILOT_GATE');
       fs.writeFileSync(path.join(dir,'integration-result.json'),JSON.stringify(proof));
       step('整合 API：獨立 metadata DB health 200，七個入口匿名／偽造 Token 皆 401，OIDC 狀態與本次 release 一致。');
     }
