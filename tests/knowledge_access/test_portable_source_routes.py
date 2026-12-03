@@ -17,10 +17,10 @@ class PortableSourceTests(unittest.TestCase):
         self.identity = {'sub':'fixture', 'instance_id':'da40', 'role':'user', 'epoch':3}
         self.context = AccessContext(subject(), lambda _: True, lambda *_: None)
         self.app = FastAPI()
-        @self.app.get('/read', dependencies=[Depends(source_authorization)])
+        @self.app.get('/read', dependencies=[Depends(source_authorization, scope='function')])
         def read():
             return {'account':current_access().principal.account}
-        @self.app.websocket('/socket', dependencies=[Depends(source_authorization)])
+        @self.app.websocket('/socket', dependencies=[Depends(source_authorization, scope='function')])
         async def socket(ws: WebSocket):
             await ws.accept(); await ws.send_json({'account':current_access().principal.account}); await ws.close()
         self.client = TestClient(self.app); self.addCleanup(self.client.close)
@@ -65,3 +65,16 @@ class PortableSourceTests(unittest.TestCase):
         authority_client.cache_clear(); self.addCleanup(authority_client.cache_clear)
         with patch.dict(os.environ,{'KM_ENV':'dev'}), patch('src.csit_integration_v1.config.Settings.from_env',return_value=SimpleNamespace(db_url='')):
             with self.assertRaisesRegex(AccessDenied,'FENCE_UNAVAILABLE'):authority_client()
+
+    def test_revocation_during_work_is_rejected_before_the_response_is_sent(self):
+        active=[True]
+        context=AccessContext(subject(),lambda _:active[0],lambda *_:None)
+        app=FastAPI()
+        @app.get('/compute',dependencies=[Depends(source_authorization,scope='function')])
+        def compute():
+            active[0]=False
+            return {'value':'SENTINEL_REVOKED_DURING_COMPUTATION'}
+        with patch('src.web_api.knowledge_boundary.verify_entry_session',return_value=self.identity),patch('src.web_api.knowledge_boundary.ControlRegistry.from_environment'),patch('src.web_api.knowledge_boundary.source_context',return_value=context):
+            response=TestClient(app).get('/compute')
+        self.assertEqual(response.status_code,403)
+        self.assertNotIn('SENTINEL',response.text)

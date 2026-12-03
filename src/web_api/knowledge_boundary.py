@@ -39,6 +39,7 @@ async def source_authorization(connection: HTTPConnection):
         with knowledge_scope(context):
             await run_in_threadpool(context.revalidate)
             yield
+            await run_in_threadpool(context.revalidate)
     except ControlError:
         raise denied(401, 'KM instance authorization required') from None
     except AccessDenied as exc:

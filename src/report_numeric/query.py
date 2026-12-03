@@ -148,10 +148,20 @@ def compare_metric(conn, products: list[str], metric: str, band: str, bandwidth_
                   "ang": angle_deg, "proto": protocol})
     missing = sorted(set(pids) - {r["product_id"] for r in rows})
     units = {r["unit"] for r in rows}
+    from .compare import load_directions
+    higher_is_better = load_directions(conn).get(metric)
+    if higher_is_better is True:
+        note = "指標字典定義同一條件下數值越高越佳；不同測試條件不可據此比較。"
+    elif higher_is_better is False:
+        note = "指標字典定義同一條件下數值越低越佳；不同測試條件不可據此比較。"
+    else:
+        higher_is_better = None
+        note = "指標字典尚未定義好壞方向，不得用『較佳／較差』描述。"
     return {"condition": {"metric": metric, "band": band, "bandwidth_mhz": bandwidth_mhz, "direction": direction, "channel": channel, "report_type": report_type,
                           "attenuation_db": attenuation_db, "angle_deg": angle_deg, "protocol": protocol},
             "rows": rows, "products_without_data": missing, "comparable": len(units) <= 1,
-            "note": "各設備數值取自同一條件；higher_is_better 尚未定義，不得用『較佳／較差』描述。" + ("" if len(units) <= 1 else " 單位不一致，不可比較。")}
+            "higher_is_better": higher_is_better,
+            "note": note + ("" if len(units) <= 1 else " 單位不一致，不可比較。")}
 
 
 def list_results(conn, product: str, band: str | None = None, bandwidth_mhz: int | None = None, result: str | None = None, report_type: str | None = None,

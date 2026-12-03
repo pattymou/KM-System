@@ -16,10 +16,12 @@ import os
 from pathlib import Path
 from typing import Callable, Protocol
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..report_numeric import compare, query, rca_service
+from ..instance_isolation import configured_instance_id
+from .knowledge_boundary import source_authorization
 
 logger = logging.getLogger("km.rca")
 ANALYZE_TASK = "tasks.rca_analyze_task"
@@ -94,18 +96,24 @@ def default_llm() -> Callable[[list[dict]], str]:
         raise RuntimeError("no primary LLM configured")
     # The shared default (60 s) suits short chat answers; an analysis of a large comparison needs longer. Only this task's own client is changed.
     client.timeout = float(os.getenv("KM_RCA_LLM_TIMEOUT_SECONDS", "300"))
-    call = lambda messages: client.chat.completions.create(messages=messages, temperature=0).choices[0].message.content or ""
+    def call(messages):
+        from ..knowledge_sources import enforced
+        from ..knowledge_access import current_access
+        if enforced(): current_access().revalidate()
+        answer = client.chat.completions.create(messages=messages, temperature=0).choices[0].message.content or ""
+        if enforced(): current_access().revalidate()
+        return answer
     call.client = client  # lets the task shorten a later call so the whole analysis stays inside its budget
     return call
 
 
 def create_router(connect: Callable | None = None, tasks: TaskQueue | None = None, roles: Callable[[], list[str]] | None = None,
                   analyze_enabled: Callable[[], bool] | None = None) -> APIRouter:
-    router = APIRouter(prefix="/api/rca/v1", tags=["RCA"])
+    router = APIRouter(prefix="/api/rca/v1", tags=["RCA"], dependencies=[Depends(source_authorization, scope="function")])
     connect_ = connect or default_connect
     roles_ = roles or default_roles
-    if tasks is None and os.getenv('KM_ENV')=='dev_isolated':
-        class IsolatedTasks:
+    if tasks is None and configured_instance_id():
+        class SourceAuthorizedTasks:
             def submit(self,run_ids,question,owner,focus=None):
                 import uuid
                 from contextvars import copy_context
@@ -126,7 +134,7 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
                 from .zone_routes import _redis
                 from ..zone_pages.agent import TaskStore
                 return TaskStore(_redis()).get(task_id)
-        queue=IsolatedTasks()
+        queue=SourceAuthorizedTasks()
     else:queue = tasks or CeleryTasks()
     can_analyze = analyze_enabled or (lambda: tasks is not None or os.getenv("KM_RCA_ANALYZE") == "1")
 
