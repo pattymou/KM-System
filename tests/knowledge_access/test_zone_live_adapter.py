@@ -63,8 +63,11 @@ vm.runInNewContext(fs.readFileSync('frontend'+asset,'utf8'),sandbox);
                 self.assertEqual(len(value['calls']), 1)
                 self.assertNotIn('documents', value['data'])
 
-    def test_existing_non_dev_demo_contract_is_preserved(self):
-        value = self.run_case({'identity': 'test', 'path': 'documents'})
-        self.assertEqual(value['status'], 200)
-        self.assertEqual(value['data']['documents'], [])
-        self.assertEqual(len(value['calls']), 1)
+    def test_existing_instances_use_the_same_real_source_contract(self):
+        for instance in ['test', 'da40', 'rd2']:
+            with self.subTest(instance=instance):
+                value = self.run_case({'identity': instance, 'path': 'documents'})
+                self.assertEqual(value['status'], 200)
+                self.assertTrue(value['data'].get('actual'))
+                self.assertEqual(len(value['calls']), 2)
+                self.assertEqual(value['calls'][-1]['url'], 'https://km.test/api/zones/csit/documents')

@@ -113,10 +113,8 @@ const runtimeIdentity = realFetch('/api/auth/me', { credentials: 'same-origin', 
     if (!response.ok) return { status: response.status };
     const identity = await response.json();
     if (!['dev', 'test', 'da40', 'rd2'].includes(identity.instance_id)) return { status: 503 };
-    if (identity.instance_id === 'dev') {
-      const footer = document.querySelector('.page-footer span:last-child');
-      if (footer) footer.textContent = '內容依目前匯入版本提供';
-    }
+    const footer = document.querySelector('.page-footer span:last-child');
+    if (footer) footer.textContent = '內容依目前匯入版本提供';
     return { status: 200, instance: identity.instance_id };
   }).catch(() => ({ status: 503 }));
 window.fetch = async (input, init = {}) => {
@@ -126,11 +124,6 @@ window.fetch = async (input, init = {}) => {
   if (runtime.status !== 200) return new Response(JSON.stringify({ detail: 'KM instance authentication unavailable' }), {
     status: runtime.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
-  if (runtime.instance === 'dev') {
-    url.pathname = '/api/zones/' + encodeURIComponent(zoneId) + '/' + url.pathname.slice('/api/wifi8/'.length);
-    return realFetch(input instanceof Request ? new Request(url, input) : url.href, init);
-  }
-  await new Promise((resolve) => setTimeout(resolve, 120 + Math.random() * 180));
-  const [status, payload] = await route((init.method || 'GET').toUpperCase(), url, init);
-  return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
+  url.pathname = '/api/zones/' + encodeURIComponent(zoneId) + '/' + url.pathname.slice('/api/wifi8/'.length);
+  return realFetch(input instanceof Request ? new Request(url, input) : url.href, init);
 };

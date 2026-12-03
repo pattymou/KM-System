@@ -180,8 +180,13 @@ class AuthorityClient:
 @lru_cache(maxsize=1)
 def authority_client():
     import os, psycopg
-    if os.environ.get("KM_ENV") != "dev_isolated": raise AccessDenied("KM_SOURCE_ENVIRONMENT_UNKNOWN")
-    from km_dev_integration.config import Settings
-    from km_dev_integration.auth import ClientCredentialsProvider
+    if os.environ.get("KM_ENV") == "dev_isolated":
+        from km_dev_integration.config import Settings
+        from km_dev_integration.auth import ClientCredentialsProvider
+    else:
+        from .csit_integration_v1.config import Settings
+        from .csit_integration_v1.auth import ClientCredentialsProvider
     settings = Settings.from_env()
+    if not settings.db_url:
+        raise AccessDenied("KM_SOURCE_POLICY_FENCE_UNAVAILABLE")
     return AuthorityClient(settings.csit_base_url, ClientCredentialsProvider(settings), PolicyFence(lambda: psycopg.connect(settings.db_url)))

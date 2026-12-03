@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -25,9 +25,10 @@ from ..zone_pages.agent import TaskStore, ZoneAgent
 from ..zone_pages.catalog import ZoneCatalog
 from ..zone_pages.digest import DigestService
 from ..zone_pages.stats import ReportStats
+from .knowledge_boundary import source_authorization
 
 logger = logging.getLogger("km.zones")
-router = APIRouter(prefix="/api/zones/{zone}", tags=["Knowledge zones"])
+router = APIRouter(prefix="/api/zones/{zone}", tags=["Knowledge zones"], dependencies=[Depends(source_authorization)])
 PAGES = {PAGE_KEY.get(z, z): z for z in ZONE_BY_ID if z != "wifi"}      # page id -> zone id (the page "csit" is 產品驗證專區)
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
 
@@ -186,8 +187,7 @@ async def zone_document_download(zone: str,revision_id: str,request: Request):
     def download():
         from ..knowledge_access import current_access,AccessDenied
         from ..csit_access import authority_client
-        try:from km_dev_integration.doclib_client import V2_DOWNLOAD_PATHS
-        except ImportError:raise AccessDenied('KM_SOURCE_DOWNLOAD_UNAVAILABLE') from None
+        from ..csit_integration_v1.doclib_client import V2_DOWNLOAD_PATHS
         doc=_doc(names,revision_id);context=current_access()
         ref=context.references[(doc['_source_key'],doc['revision_id'])]
         context.require(doc['_source_key'],doc['revision_id'])

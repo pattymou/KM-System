@@ -10,6 +10,41 @@ from ..instance_isolation import configured_instance_id
 from .instance_auth_routes import PUBLIC_PATHS, SESSION_COOKIE
 
 
+async def source_authorization(connection: HTTPConnection):
+    """Reuse Control and CSIT authority on zone routes in every KM entrypoint."""
+    from fastapi import HTTPException, WebSocketException
+    from ..knowledge_access import _context
+    websocket = connection.scope['type'] == 'websocket'
+
+    def denied(status, detail):
+        if websocket:
+            return WebSocketException(code=4401 if status == 401 else 4403, reason=detail)
+        return HTTPException(status_code=status, detail=detail)
+
+    try:
+        context = _context.get()
+        if context is None:
+            # Never treat the legacy anonymous identity as a verified user.
+            instance = configured_instance_id()
+            identity = verify_entry_session(connection.cookies.get(SESSION_COOKIE, ''), instance)
+            registry = ControlRegistry.from_environment()
+            await run_in_threadpool(registry.validate_entry_claims, identity['sub'], instance, identity['role'], identity['epoch'])
+            connection.state.km_identity = identity
+            if websocket:
+                from urllib.parse import urlsplit
+                origin = urlsplit(connection.headers.get('origin', ''))
+                if origin.scheme != 'https' or origin.netloc != connection.headers.get('host'):
+                    raise denied(403, 'Same-origin KM WebSocket required')
+            context = await run_in_threadpool(source_context, identity)
+        with knowledge_scope(context):
+            await run_in_threadpool(context.revalidate)
+            yield
+    except ControlError:
+        raise denied(401, 'KM instance authorization required') from None
+    except AccessDenied as exc:
+        raise denied(403, str(exc)) from None
+
+
 class KnowledgeBoundary:
     def __init__(self, app, context_factory=source_context, frontend="/app/frontend"):
         self.app, self.context_factory, self.frontend = app, context_factory, Path(frontend)

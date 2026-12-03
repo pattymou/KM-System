@@ -2,6 +2,12 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-03 Owner 最新開發指示（優先適用）
+
+接續 Anderson 原有 KM、既有架構與功能；Owner 已明確認定原有 3030 入口為 DEV。取消額外接管驗收階段，停止擴充額外隔離入口，不再以後文歷史 Phase／DEV Ready 流程阻擋功能開發。本次只依實際修改做必要 Build、針對性程式與安全檢查，不重做完整回歸、系統 E2E、OIDC／ACL／入庫驗收、生命週期聯測或 Rollback 演練；不因此放寬來源授權。每批完成的功能須本地 Commit，沒有明確 Runtime 更新就不得宣稱已部署。
+
+維持 Shared Identity 驗身分、CSIT 作業務／來源文件／審核／權限權威、NAS 作正式來源、KM 重用既有 Qdrant／Neo4j／TimescaleDB 與核准 Gateway。保留有效近期修正，隔離環境專用設定不直接移植到原 KM。不新建環境、身分系統、模型服務或資料庫架構；真正 Production 與其他系統仍受保護。Push 只限 Owner 核准且符合私有來源發布規範的目標；若仍 PUBLIC 且發布 Gate 未滿足，完成開發與本地提交後集中回報，不變更 visibility、不公開私有來源。後文歷史階段與既有證據保留供追溯，不構成新的任務前置。
+
 ## 1. 權威、範圍與閱讀順序
 
 本檔是 KM 開發治理的單一權威來源，下列文件是本規範的分冊，分工維護而不複製共通規則：
