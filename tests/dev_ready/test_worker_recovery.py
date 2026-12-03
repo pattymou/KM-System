@@ -7,6 +7,20 @@ from tools.km_recovery.core import GateError
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_rollback_snapshots_current_data_without_rewriting_release_evidence(self):
+        import tempfile,json
+        from pathlib import Path
+        from tools.km_dev_ready.core import atomic_json
+        with tempfile.TemporaryDirectory() as directory:
+            b=object.__new__(DockerBackend);b.state=Path(directory);b.worker_managed=False
+            previous={'web_image':'web','ingress_image':'ingress','data':{'accounts':'historical'}}
+            atomic_json(b.state/'last_good.json',previous)
+            b.inspect=Mock(side_effect=lambda name:{'Image':'web' if name.endswith('web') else 'ingress'})
+            b.data_state=Mock(return_value={'accounts':'current-authorized-state'})
+            snapshot=b.snapshot()
+            self.assertEqual(snapshot['data'],{'accounts':'current-authorized-state'})
+            self.assertEqual(json.loads((b.state/'last_good.json').read_text()),previous)
+
     def test_numeric_override_paths_still_require_both_exact_hashes(self):
         import tempfile,hashlib
         from pathlib import Path

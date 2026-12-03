@@ -13,7 +13,9 @@ SCHEMA_FILES={
 
 @lru_cache(maxsize=3)
 def _validator(status):
-    path=Path(__file__).resolve().parents[2]/"contracts/csit-km-integration-v1"/SCHEMA_FILES[status]
+    package=Path(__file__).resolve().parent
+    root=package.parent if package.name=='km_dev_integration' else package.parents[1]
+    path=root/"contracts/csit-km-integration-v1"/SCHEMA_FILES[status]
     return Draft202012Validator(json.loads(path.read_text()),format_checker=FormatChecker())
 
 

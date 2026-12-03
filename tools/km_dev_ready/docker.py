@@ -249,6 +249,7 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
             model_dest.mkdir(mode=0o700)
         integration_root = directory / 'km_dev_integration'
         integration_root.mkdir(mode=0o700, exist_ok=True)
+        (directory/'contracts').mkdir(mode=0o700,exist_ok=True)
         if self.c.get('integration_inbound_only'):
             # 核准 Runtime 同名 package 含資料區授權差異；整包以獨立 namespace 載入，不覆蓋或混用。
             prefix = 'src/csit_integration_v1/'
@@ -258,6 +259,13 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                 require(data is not None and not target.exists(), 'INTEGRATION_PRIVATE_SOURCE_CONFLICT')
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 target.write_bytes(data); target.chmod(0o600)
+            # The relocated package still validates the canonical callback wire
+            # contract. Ship the reviewed schemas alongside both namespaces.
+            prefix='contracts/csit-km-integration-v1/'
+            for name in self.git('ls-tree','-r','--name-only',tree,'--',prefix).splitlines():
+                data=self.blob(tree,name);target=directory/name
+                require(data is not None and (not target.exists() or target.read_bytes()==data),'CONTRACT_PRIVATE_SOURCE_CONFLICT')
+                target.parent.mkdir(parents=True,exist_ok=True,mode=0o700);target.write_bytes(data);target.chmod(0o600)
         for name in ('Dockerfile.dev', 'dev_entry.py', 'network_guard.py', 'integration_worker.py'):
             data = self.blob(tree, 'deploy/dev-isolated/' + name)
             require(data is not None, 'BUILD_INPUT_MISSING')
@@ -326,6 +334,9 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
         self.cmd(['docker', 'build', '--file', str(frozen / 'ingress/Dockerfile'), '--tag', ingress_tag,
                   '--build-arg', 'KM_DEV_INGRESS_SHA=' + commit, str(frozen)], timeout=900, log=root / 'ingress-build.log')
         web_id = self.cmd(['docker', 'image', 'inspect', web_tag, '--format', '{{.Id}}']).strip()
+        if self.c.get('integration_inbound_only'):
+            self.cmd(['docker','run','--rm','--network=none','--entrypoint','python',web_id,'-c',
+                "from km_dev_integration.callbacks import _validator;[_validator(s).check_schema(_validator(s).schema) for s in ('Processing','Completed','Failed')]"])
         ingress_id = self.cmd(['docker', 'image', 'inspect', ingress_tag, '--format', '{{.Id}}']).strip()
         meta = validate_release_identity(source_commit=commit, release_id=name, image_digest=web_id, build_timestamp=datetime.now(timezone.utc).isoformat())
         self.env_copy(self.c['app_env'], root / 'app.env', {})
@@ -443,6 +454,10 @@ print('KM_TEST_SUCCESS='+str(int(code==0)))
                     result['mounts']=copy.deepcopy(self.c['mounts'])
                     self.freeze_worker(result,snapshot=True);self.write_overrides(result)
                     atomic_json(root/'release.json',result)
+            # Rollback preserves data present immediately before this deployment,
+            # including legitimate user/binding/grant changes since last release.
+            result=copy.deepcopy(result)
+            result['data']=self.data_state()
             return result
         root = self.state / ('baseline-' + uuid.uuid4().hex); root.mkdir(mode=0o700)
         self.freeze(self.start_head, root / 'deploy')

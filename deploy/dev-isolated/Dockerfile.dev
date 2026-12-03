@@ -11,6 +11,7 @@ COPY dev-offline-model/ /run/dev-model/
 COPY km_dev_integration/ /app/km_dev_integration/
 COPY km_credentials/ /app/km_credentials/
 COPY config/ /app/config/
+COPY contracts/ /app/contracts/
 COPY frontend/ /app/frontend/
 COPY dev_entry.py /app/dev_entry.py
 COPY network_guard.py /app/network_guard.py
