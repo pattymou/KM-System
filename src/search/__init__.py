@@ -1414,27 +1414,22 @@ class SearchEngine:
         
         # ===== 優化四：Entity Type 感知搜尋 =====
         target_types = self.get_entity_types_for_intent(intent)
-        type_condition = " OR ".join([f"e.type = '{t}'" for t in target_types])
         
         driver = self._get_neo4j_driver()
         if driver is None:
             return {"status": "error", "message": "Neo4j 未連線", "mode": "deep"}
 
         try:
-            with driver.session() as session:
+            with driver.session(default_access_mode="READ") as session:
                 if mode == "local":
                     # Local Search:找相關實體及其連接(使用萃取關鍵字+擴展+Type感知)
-                    keyword_conditions = " OR ".join([
-                        f"(e.name CONTAINS '{kw}' OR e.description CONTAINS '{kw}')"
-                        for kw in expanded_keywords
-                    ])
                     
                     # 加入 Entity Type 條件
-                    type_clause = f"AND ({type_condition})" if type_condition else ""
                     
-                    cypher = f"""
+                    cypher = """
                         MATCH (e:Entity)
-                        WHERE {keyword_conditions} {type_clause}
+                        WHERE any(keyword IN $keywords WHERE e.name CONTAINS keyword OR e.description CONTAINS keyword)
+                          AND (size($types)=0 OR e.type IN $types)
                     WITH e LIMIT $limit
                         OPTIONAL MATCH (e)-[r]-(related)
                         RETURN e.name as entity, e.type as type,
@@ -1443,7 +1438,7 @@ class SearchEngine:
                         LIMIT $limit
                     """
 
-                    result = session.run(cypher, limit=top_k)
+                    result = session.run(cypher, limit=top_k, keywords=expanded_keywords, types=target_types)
                     graph_data = [dict(record) for record in result]
 
                     # ===== 優化三：語意相似度過濾 =====
@@ -1484,21 +1479,17 @@ class SearchEngine:
 
                 else:
                     # Global Search:用關鍵字搜尋文件(使用擴展後的關鍵字)
-                    keyword_conditions = " OR ".join([
-                        f"(d.content CONTAINS '{kw}' OR d.name CONTAINS '{kw}')"
-                        for kw in expanded_keywords
-                    ])
 
-                    cypher = f"""
+                    cypher = """
                         MATCH (d:Document)
                         WHERE coalesce(d.publish_status, 'published') = 'published'
                           AND coalesce(d.is_current, true) = true
-                          AND ({keyword_conditions})
+                          AND any(keyword IN $keywords WHERE d.content CONTAINS keyword OR d.name CONTAINS keyword)
                         RETURN d.name as name, d.content as content
                         LIMIT $limit
                     """
 
-                    result = session.run(cypher, limit=top_k)
+                    result = session.run(cypher, limit=top_k, keywords=expanded_keywords, types=target_types)
                     docs = [dict(record) for record in result]
 
                     # 語意相似度過濾
@@ -4690,24 +4681,19 @@ class SearchEngine:
 
         # Entity Type 感知
         target_types = self.get_entity_types_for_intent(intent)
-        type_condition = " OR ".join([f"e.type = '{t}'" for t in target_types])
 
         driver = self._get_neo4j_driver()
         if driver is None:
             return {"status": "error", "graph_results": []}
 
         try:
-            with driver.session() as session:
+            with driver.session(default_access_mode="READ") as session:
                 if mode == "local":
-                    keyword_conditions = " OR ".join([
-                        f"(e.name CONTAINS '{kw}' OR e.description CONTAINS '{kw}')"
-                        for kw in expanded_keywords
-                    ])
-                    type_clause = f"AND ({type_condition})" if type_condition else ""
 
-                    cypher = f"""
+                    cypher = """
                         MATCH (e:Entity)
-                        WHERE {keyword_conditions} {type_clause}
+                        WHERE any(keyword IN $keywords WHERE e.name CONTAINS keyword OR e.description CONTAINS keyword)
+                          AND (size($types)=0 OR e.type IN $types)
                         WITH e LIMIT $limit
                         OPTIONAL MATCH (e)-[r]-(related)
                         RETURN e.name as entity, e.type as type,
@@ -4716,7 +4702,7 @@ class SearchEngine:
                         LIMIT $limit
                     """
 
-                    result = session.run(cypher, limit=top_k)
+                    result = session.run(cypher, limit=top_k, keywords=expanded_keywords, types=target_types)
                     graph_data = [dict(record) for record in result]
 
                     # 語意相似度過濾
@@ -4728,21 +4714,17 @@ class SearchEngine:
                         "graph_results": graph_data
                     }
                 else:
-                    keyword_conditions = " OR ".join([
-                        f"(d.content CONTAINS '{kw}' OR d.name CONTAINS '{kw}')"
-                        for kw in expanded_keywords
-                    ])
 
-                    cypher = f"""
+                    cypher = """
                         MATCH (d:Document)
                         WHERE coalesce(d.publish_status, 'published') = 'published'
                           AND coalesce(d.is_current, true) = true
-                          AND ({keyword_conditions})
+                          AND any(keyword IN $keywords WHERE d.content CONTAINS keyword OR d.name CONTAINS keyword)
                         RETURN d.name as name, d.content as content
                         LIMIT $limit
                     """
 
-                    result = session.run(cypher, limit=top_k)
+                    result = session.run(cypher, limit=top_k, keywords=expanded_keywords, types=target_types)
                     docs = [dict(record) for record in result]
                     docs = self.filter_by_similarity(docs, threshold=0.3)
 
