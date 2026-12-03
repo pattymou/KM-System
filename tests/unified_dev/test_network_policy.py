@@ -88,8 +88,15 @@ class OIDCEntryRouteTests(unittest.TestCase):
         script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
         self.assertIn('if (c.oidc_entry_routes)',script)
         entry=(ROOT/'deploy/dev-isolated/dev_entry.py').read_text()
-        self.assertIn('from src.control_auth_routes import oidc_binding_status',entry)
-        self.assertIn('oidc_binding_status, methods=["GET"]',entry)
+        self.assertNotIn('oidc_binding_verify',entry)
+        self.assertNotIn('control_app.add_api_route',entry)
+        # Canonical protected routes are included once by Control, not by a DEV alias.
+        from app.control_main import app
+        paths=[route.path for route in app.routes]
+        for path in ['/api/auth/oidc/binding','/api/auth/admin/oidc-bindings',
+                     '/api/auth/admin/oidc-bindings/{identity_id}/approve']:
+            self.assertEqual(paths.count(path),1)
+        self.assertNotIn('/api/auth/oidc/binding/verify',paths)
 
     def test_oidc_enable_is_opt_in_and_bound_to_release(self):
         backend=(ROOT/'tools/km_dev_ready/docker.py').read_text()

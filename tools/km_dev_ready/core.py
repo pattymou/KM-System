@@ -111,6 +111,7 @@ def overlay_source(base, changed, original, candidate, destination):
 
 
 REVIEWED_OVERRIDE_ALLOWLIST = frozenset({
+    'src/control_auth_routes.py',
     'src/oidc_control.py',
     'src/graphrag/__init__.py',
     'src/report_numeric/graph.py',

@@ -25,7 +25,7 @@ class WorkerRecoveryTests(unittest.TestCase):
         import tempfile,hashlib
         from pathlib import Path
         from tools.km_dev_ready.core import apply_reviewed_overrides
-        for name in ['src/report_numeric/metric_dictionary.json','src/report_numeric/timescale.py']:
+        for name in ['src/report_numeric/metric_dictionary.json','src/report_numeric/timescale.py','src/control_auth_routes.py']:
             with tempfile.TemporaryDirectory() as directory:
                 root=Path(directory);p=root/name;p.parent.mkdir(parents=True);p.write_bytes(b'approved')
                 pins={name:{'original_sha256':hashlib.sha256(b'approved').hexdigest(),'candidate_sha256':hashlib.sha256(b'candidate').hexdigest()}}

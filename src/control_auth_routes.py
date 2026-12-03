@@ -212,7 +212,14 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
         claims = settings.validate_id_token(tokens["id_token"], nonce)
         logger.info("oidc_e2e trace=%s step=id_token_validation result=PASS signature=PASS issuer=PASS audience=PASS nonce=PASS expiry=PASS jwks=PASS", trace)
         stage = "identity_mapping"
-        identity = registry.upsert_external_identity(settings.issuer, str(claims["sub"]), settings.profile(claims))
+        profile = settings.profile(claims)
+        # Only field presence is logged; neither tokens nor claim values enter logs.
+        logger.info("oidc_e2e trace=%s step=profile_claims present=%s", trace,
+                    ",".join(sorted(field for field, value in profile.items() if value is not None)))
+        claim_names = [key for key in claims if isinstance(key, str) and len(key) <= 128
+                       and all(char.isalnum() or char in "_:/.-" for char in key)]
+        logger.info("oidc_e2e trace=%s step=claim_names names=%s", trace, ",".join(sorted(claim_names)))
+        identity = registry.upsert_external_identity(settings.issuer, str(claims["sub"]), profile)
         logger.info("oidc_e2e trace=%s step=identity_mapping result=PASS key=iss_sub binding_status=%s binding_reference=%s", trace, identity["binding_status"], identity["identity_id"])
     except (OIDCError, ControlError, ControlAuthenticationError):
         logger.warning("oidc_e2e trace=%s step=%s result=FAIL", trace, stage)
