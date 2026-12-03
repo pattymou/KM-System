@@ -84,6 +84,27 @@ class OIDCEntryRouteTests(unittest.TestCase):
         self.assertIn('@app.get("/oidc/binding.html")',entry)
         self.assertIn('FileResponse("/app/frontend/oidc-binding.html")',entry)
 
+    def test_oidc_return_login_is_public_before_data_plane_mount(self):
+        import ast
+        tree=ast.parse((ROOT/'deploy/dev-isolated/dev_entry.py').read_text())
+        login=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='login_page')
+        paths={n.args[0].value for n in login.decorator_list if isinstance(n,ast.Call)}
+        self.assertEqual(paths,{'/login.html','/control-login.html'})
+        # Execute the actual entry handler with an in-memory FileResponse so
+        # the anonymous redirect target is tested without importing runtime DBs.
+        from fastapi import FastAPI
+        from fastapi.responses import HTMLResponse
+        from fastapi.testclient import TestClient
+        app=FastAPI()
+        namespace={'app':app,'FileResponse':lambda path:HTMLResponse('<h1>選擇資料區</h1>' if path=='/app/frontend/control-login.html' else '',status_code=200)}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[login],type_ignores=[])),'dev-login','exec'),namespace)
+        @app.get('/chat-v2.html')
+        def protected():return HTMLResponse('denied',status_code=401)
+        with TestClient(app) as client:
+            self.assertEqual(client.get('/login.html').status_code,200)
+            self.assertEqual(client.get('/control-login.html').status_code,200)
+            self.assertEqual(client.get('/chat-v2.html').status_code,401)
+
     def test_rollback_does_not_require_new_routes_from_previous_image(self):
         script=(ROOT/'tools/km_dev_ready/browser_smoke.js').read_text()
         self.assertIn('if (c.oidc_entry_routes)',script)

@@ -25,6 +25,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/_control", control_app)
 
 @app.get("/control-login.html")
+@app.get("/login.html")
 def login_page():
     return FileResponse("/app/frontend/control-login.html")
 
