@@ -123,6 +123,24 @@ class AccessTests(unittest.TestCase):
             self.assertNotIn("SENTINEL_"+sentinel, serialized)
         self.assertTrue(answer["citations"])
 
+    def test_stats_planner_also_excludes_unverified_client_history(self):
+        from contextlib import nullcontext
+        from src.zone_pages.stats import ReportStats
+        messages, calls = [], []
+        def complete(value):
+            messages.extend(value)
+            calls.append(value)
+            return '{"needed":false}' if len(calls) == 1 else '已核准的資料 [S1]'
+        cat = {'wifi_throughput': {'products': [], 'metrics': [], 'dims': {}, 'cases': [], 'series': []}}
+        stats = ReportStats(complete, lambda: nullcontext(SimpleNamespace(catalog=lambda: cat)))
+        with knowledge_scope(self.context(principal('RD-A'))):
+            ZoneAgent(self.catalog, complete, stats=stats).answer(task_id='fixture', zone_label='Wi-Fi', zone_names=['Wi-Fi'],
+                question='合成問題', history=[{'role':'user','content':'SENTINEL_rd-b 舊授權內容'}],
+                owner={}, file_records={}, emit=lambda _: None, with_stats=True)
+        self.assertEqual(len(calls), 2)  # the actual stats planner and answer paths
+        self.assertFalse('SENTINEL_rd-b' in json.dumps(messages), '未授權舊對話不可進入查詢規劃或回答模型')
+        self.assertIn('SENTINEL_rd-a', json.dumps(messages))
+
     def test_vector_query_itself_is_limited_to_authorized_revisions(self):
         with knowledge_scope(self.context(principal("RD-A"))), patch.object(self.client, "query_points", wraps=self.client.query_points) as query:
             self.catalog.search("fixture", ["Wi-Fi"])

@@ -137,7 +137,9 @@ class ZoneAgent:
                emit: Callable[[dict], None], with_stats: bool = False) -> dict[str, Any]:
         started = self.clock()
         access = current_access()
-        consult = self.stats.consult(question, history) if with_stats and self.stats is not None and self.complete is not None else None
+        # The planner is also an LLM boundary: old client turns have no current
+        # source provenance, just like the history excluded from _messages.
+        consult = self.stats.consult(question, []) if with_stats and self.stats is not None and self.complete is not None else None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             return self._ask(task_id, question, owner, consult["ask"], started, emit)
         trace = [{"tool": "search_documents"}]
