@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
-from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.router import router as v1_router
 from app.core.config import AppSettings
@@ -15,6 +14,7 @@ from app.auth.control import ControlStore
 from app.auth.audit import AuthAudit
 from app.api.oidc_routes import router as oidc_router
 from src.web_api import app as legacy_app
+from src.instance_isolation import configured_instance_id
 
 
 _LEGACY_FRAMEWORK_PATHS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
@@ -39,15 +39,21 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         lifespan=legacy_app.router.lifespan_context,
     )
     app.state.settings = resolved_settings
-    app.state.oidc_authorizations = AuthorizationStore()
-    app.state.control_store = ControlStore(resolved_settings.oidc.control_db_path)
-    app.state.auth_audit = AuthAudit()
-    # Session middleware only stores a small signed identity marker; PKCE material stays server-side.
-    app.add_middleware(SessionMiddleware, secret_key=resolved_settings.oidc.session_signing_key or "oidc-disabled", https_only=resolved_settings.oidc.enabled, same_site="lax")
+    # Keep the old standalone API contract for unconfigured legacy callers.
+    # A configured KM instance uses the existing Control Auth, without a second
+    # SQLite binding store or a competing /oidc/callback in the data plane.
+    standalone = not configured_instance_id()
+    if standalone:
+        from starlette.middleware.sessions import SessionMiddleware
+        app.state.oidc_authorizations = AuthorizationStore()
+        app.state.control_store = ControlStore(resolved_settings.oidc.control_db_path)
+        app.state.auth_audit = AuthAudit()
+        app.add_middleware(SessionMiddleware, secret_key=resolved_settings.oidc.session_signing_key or "oidc-disabled", https_only=resolved_settings.oidc.enabled, same_site="lax")
     app.add_middleware(TraceMiddleware)
     install_exception_handlers(app)
     app.include_router(v1_router, prefix="/api/v1", tags=["Platform"])
-    app.include_router(oidc_router)
+    if standalone:
+        app.include_router(oidc_router)
     _add_legacy_compatibility_routes(app)
     return app
 

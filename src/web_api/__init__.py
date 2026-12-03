@@ -1171,7 +1171,9 @@ app = FastAPI(
 )
 
 from .report_routes import router as report_router
+from .instance_auth_routes import InstanceAuthMiddleware, router as instance_auth_router
 app.include_router(report_router)
+app.include_router(instance_auth_router)
 app.include_router(csit_router)
 from .e2e_cleanup_routes import router as e2e_cleanup_router
 app.include_router(e2e_cleanup_router)
@@ -1205,8 +1207,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-from .anonymous_identity import install_anonymous_identity
-install_anonymous_identity(app)
+app.add_middleware(InstanceAuthMiddleware)
 
 
 # ===== API Endpoints =====

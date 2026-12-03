@@ -123,5 +123,7 @@ class AppSettings:
             release_id=release_id,
             image_digest=image_digest,
             build_timestamp=build_timestamp,
-            oidc=OIDCSettings.from_env(),
+            # The configured data plane uses the existing Control service's
+            # entry cookie. Its OIDC client secret belongs only to Control.
+            oidc=OIDCSettings() if os.getenv("KM_INSTANCE_ID", "").strip() else OIDCSettings.from_env(),
         )
