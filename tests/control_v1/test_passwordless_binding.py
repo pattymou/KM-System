@@ -104,4 +104,22 @@ class BindingTests(unittest.TestCase):
  def test_review_payload_cannot_override_identity_or_grants(self):
   i=self.identity();self.admin_cookie();r=self.client.post('/api/auth/admin/oidc-bindings/'+i['identity_id']+'/approve',json={'target_km_account_id':self.target.user_id,'role':'admin'});self.assertEqual(r.status_code,422)
 
+ def test_authority_profile_change_invalidates_old_sessions_without_changing_grants(self):
+  first=self.identity(department='RD-A',csit_roles='RdApplicant',security_version=6,authorization_version=2)
+  self.r.approve_external_identity(self.admin.user_id,first['identity_id'],self.target.user_id)
+  self.r.grant(self.admin.user_id,self.target.user_id,'test','user')
+  old=self.r.get_user(self.target.user_id);grants=self.r.grants_for(old.user_id)
+  self.identity(department='RD-A',csit_roles='RdApplicant',security_version=8,authorization_version=2)
+  with self.assertRaises(kc.ControlAuthorizationError):self.r.validate_entry_claims(old.user_id,'test','user',old.session_epoch)
+  current=self.r.get_user(old.user_id)
+  self.assertGreater(current.session_epoch,old.session_epoch)
+  self.assertEqual(self.r.grants_for(old.user_id),grants)
+  self.assertEqual(self.r.get_external_identity(first['identity_id'])['binding_status'],'bound')
+ def test_cosmetic_profile_refresh_keeps_existing_session_epoch(self):
+  first=self.identity(name='Before',department='RD-A',csit_roles='RdApplicant',security_version=6,authorization_version=2)
+  self.r.approve_external_identity(self.admin.user_id,first['identity_id'],self.target.user_id)
+  old=self.r.get_user(self.target.user_id)
+  self.identity(name='After',department='RD-A',csit_roles='RdApplicant',security_version=6,authorization_version=2)
+  self.assertEqual(self.r.get_user(old.user_id).session_epoch,old.session_epoch)
+
 if __name__=='__main__':unittest.main(verbosity=2)

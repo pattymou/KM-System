@@ -194,6 +194,7 @@ class Pipeline:
         self.repo.phase(job,"Downloading")
         digest=self.client.download(job,path)
         self.repo.set_hash(job,digest)
+        job['content_sha256']=digest
         self.repo.phase(job,"Validating")
         suffix=validate_file(path,job,s)
         if suffix=='.pdf' and s.testreport_ingestion_enabled:
@@ -237,7 +238,8 @@ class Pipeline:
             ("Storage",self.writers["storage"],extraction),
             ("Qdrant",self.writers.get("qdrant"),extraction.text),
             ("Neo4j",self.writers.get("neo4j"),(extraction.entities,extraction.relations)),
-            ("TimescaleDB",self.writers.get("timescale"),extraction.metrics)):
+            ("TimescaleDB",self.writers.get("timescale"),extraction.metrics),
+            ("ReportPackage",self.writers.get("report_package"),extraction if suffix=='.pdf' and s.testreport_ingestion_enabled else None)):
             applicable=bool(items) if phase not in ("Storage","Neo4j") else phase=="Storage" or bool(items[0] or items[1])
             if not applicable:continue
             if writer is None:raise IntegrationError("STORAGE_UNAVAILABLE","Required "+phase+" writer unavailable",True)

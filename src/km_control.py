@@ -501,7 +501,17 @@ class ControlRegistry:
             cursor = connection.execute(self._sql("INSERT INTO km_external_identities (identity_id, provider_issuer, subject, user_id, binding_status, profile_json, requested_at, verified_at, approved_at, approved_by, reviewed_by, reviewed_at, reject_reason, updated_at) VALUES (?, ?, ?, NULL, 'pending', ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?) ON CONFLICT(provider_issuer, subject) DO NOTHING"),
                 (str(uuid.uuid4()), provider_issuer, subject, encoded, now, now))
             created = cursor.rowcount == 1
-            row = connection.execute(self._sql("SELECT * FROM km_external_identities WHERE provider_issuer = ? AND subject = ?"), (provider_issuer, subject)).fetchone()
+            lock = ' FOR UPDATE' if self.is_postgres else ''
+            row = connection.execute(self._sql("SELECT * FROM km_external_identities WHERE provider_issuer = ? AND subject = ?"+lock), (provider_issuer, subject)).fetchone()
+            try:previous_profile=json.loads(row['profile_json'])
+            except (ValueError,TypeError):previous_profile={}
+            authority_fields=('account','department','team','csit_roles','security_version','authorization_version','data_access_level')
+            changed=[key for key in authority_fields if previous_profile.get(key)!=safe_profile.get(key)]
+            if row['binding_status']=='bound' and row['user_id'] and changed:
+                # A new validated source identity must never upgrade an old
+                # Control/entry cookie through the shared binding profile.
+                connection.execute(self._sql('UPDATE km_users SET session_epoch=session_epoch+1,updated_at=? WHERE user_id=?'),(now,row['user_id']))
+                self._audit(connection,'oidc_authority_profile_changed',row['user_id'],row['user_id'],{'identity_id':row['identity_id'],'changed_fields':changed})
             connection.execute(self._sql("UPDATE km_external_identities SET profile_json = ?, updated_at = ? WHERE identity_id = ?"), (encoded, now, row["identity_id"]))
             if created:
                 self._audit(connection, "oidc_identity_pending", None, None, {"identity_id": row["identity_id"], "issuer": provider_issuer})

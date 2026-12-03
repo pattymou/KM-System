@@ -14,6 +14,7 @@ from src.csit_integration_v1.models import IngestionRequest
 from src.csit_integration_v1.pipeline import Pipeline, stable_id
 from src.csit_integration_v1.worker import Worker
 from src.csit_integration_v1.writers import StorageWriter, QdrantWriter, Neo4jWriter, TimescaleWriter
+from src.csit_integration_v1.pdf_projection import PdfReportWriter
 
 
 def pdf_bytes(lines):
@@ -57,15 +58,19 @@ def test_real_pdf_parsing_reaches_metadata_vector_graph_and_numeric(repo,setting
         with driver.session() as session:
             for statement in Path('migrations/20261007_csit_graph_v1.cypher').read_text().split(';'):
                 if statement.strip():session.run(statement).consume()
-        with psycopg.connect(numeric,autocommit=True) as c:c.execute(Path('migrations/20261007_csit_numeric_v1.sql').read_text())
+        with psycopg.connect(numeric,autocommit=True) as c:
+            for path in ['migrations/20261007_csit_numeric_v1.sql','src/report_numeric/schema.sql','migrations/20261203_csit_pdf_report_projection.sql']:
+                c.execute(Path(path).read_text())
         writers={'storage':StorageWriter(s.storage_root),'qdrant':QdrantWriter(client,collection,lambda texts:[[1.,0.,0.] for _ in texts],1200),
-                 'neo4j':Neo4jWriter(driver,'neo4j'),'timescale':TimescaleWriter(lambda:psycopg.connect(numeric))}
+                 'neo4j':Neo4jWriter(driver,'neo4j'),'timescale':TimescaleWriter(lambda:psycopg.connect(numeric)),
+                 'report_package':PdfReportWriter(lambda:psycopg.connect(numeric,autocommit=True))}
         job=repo.submit(IngestionRequest(**payload))
         assert Worker(s,repo,Download(),Pipeline(s,repo,Download(),writers)).process_one()
         finished=repo.get(job['job_id']);assert finished['status']=='Completed',finished['last_error_code']
         with psycopg.connect(numeric) as c:
             rows=c.execute('SELECT metric,value,unit FROM km_csit_numeric_points WHERE document_id=%s AND version=1 ORDER BY metric',(did,)).fetchall()
             assert rows==[('evm',-31.4,'dB'),('fail_count',1.,'count'),('throughput',912.7,'Mbps')]
+            assert c.execute('SELECT count(*) FROM km_test.test_measurement m JOIN km_test.test_run r USING(test_run_id) WHERE r.csit_id=%s',(did,)).fetchone()[0]==3
         with driver.session(default_access_mode='READ') as session:
             count=session.run('MATCH (n:CsitKnowledgeEntity {sourceVersion:$source}) RETURN count(n) AS n',source=lineage_id).single()['n']
             assert count==6
@@ -75,4 +80,7 @@ def test_real_pdf_parsing_reaches_metadata_vector_graph_and_numeric(repo,setting
         client.delete_collection(collection);client.close()
         with driver.session() as session:session.run('MATCH (n {sourceVersion:$source}) DETACH DELETE n',source=lineage_id).consume()
         driver.close()
-        with psycopg.connect(numeric) as c:c.execute('DELETE FROM km_csit_numeric_points WHERE document_id=%s AND version=1',(did,))
+        with psycopg.connect(numeric) as c:
+            c.execute('DELETE FROM km_csit_numeric_points WHERE document_id=%s AND version=1',(did,))
+            c.execute('DELETE FROM km_test.report_package WHERE document_id=%s',(did,))
+            c.execute('DELETE FROM km_test.test_run WHERE csit_id=%s',(did,))

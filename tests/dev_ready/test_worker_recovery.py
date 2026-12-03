@@ -7,6 +7,19 @@ from tools.km_recovery.core import GateError
 
 
 class WorkerRecoveryTests(unittest.TestCase):
+    def test_numeric_override_paths_still_require_both_exact_hashes(self):
+        import tempfile,hashlib
+        from pathlib import Path
+        from tools.km_dev_ready.core import apply_reviewed_overrides
+        for name in ['src/report_numeric/metric_dictionary.json','src/report_numeric/timescale.py']:
+            with tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);p=root/name;p.parent.mkdir(parents=True);p.write_bytes(b'approved')
+                pins={name:{'original_sha256':hashlib.sha256(b'approved').hexdigest(),'candidate_sha256':hashlib.sha256(b'candidate').hexdigest()}}
+                with self.assertRaises(GateError):apply_reviewed_overrides(root,pins,lambda _:b'other')
+                self.assertEqual(p.read_bytes(),b'approved')
+                apply_reviewed_overrides(root,pins,lambda _:b'candidate')
+                with self.assertRaises(GateError):apply_reviewed_overrides(root,pins,lambda _:b'candidate')
+
     def backend(self):
         b=object.__new__(DockerBackend)
         b.c={'stopped_worker_recovery':{'id':'synthetic-id','image':'synthetic-image','revision':'a'*40}}

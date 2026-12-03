@@ -37,6 +37,11 @@ class Repository:
             if old!=new: raise IntegrationError("SOURCE_VERSION_CONFLICT","Existing source version has different metadata")
             return r
     def _resume_attempt_base(self,c,job_id):
+        # Integration metadata can be deployed separately from Control auth.
+        # Without its audit store no operator resume can grant a fresh budget.
+        if c.execute("SELECT to_regclass('km_audit_events') AS audit_table").fetchone()['audit_table'] is None:
+            __import__('logging').getLogger('km.csit.integration').warning('Operator resume audit store absent; original retry budget preserved')
+            return 0
         row=c.execute("""SELECT detail_json FROM km_audit_events
          WHERE event_type='csit_job_resumed' AND detail_json::jsonb->>'job_id'=%s
          ORDER BY detail_json::jsonb->>'resumed_at' DESC LIMIT 1""",(str(job_id),)).fetchone()

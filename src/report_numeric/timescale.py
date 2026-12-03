@@ -50,7 +50,7 @@ def validate(pkg: dict, allowed_metrics: set[tuple[str, str]]) -> list[str]:
     return errors
 
 
-def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool = False, policy: dict | None = None) -> dict:
+def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool = False, policy: dict | None = None, provision_schema: bool = True) -> dict:
     """Returns counts; raises ConflictError when the same document and version already exist with other content."""
     doc, run = pkg["document"], pkg["test_run"]
     policy = policy or pkg.get("policy") or POLICY
@@ -59,9 +59,10 @@ def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool 
         raise ConflictError(f"{len(errors)} formula error cells; fix the report or accept source errors explicitly")
     content_hash = pkg["source"]["checksum"]
     with conn.transaction():
-        conn.execute(ddl())
-        for m in load_dictionary():
-            conn.execute("""INSERT INTO km_test.metric_dictionary (metric_name, unit, kind, description) VALUES (%s,%s,%s,%s)
+        if provision_schema:
+            conn.execute(ddl())
+            for m in load_dictionary():
+                conn.execute("""INSERT INTO km_test.metric_dictionary (metric_name, unit, kind, description) VALUES (%s,%s,%s,%s)
                             ON CONFLICT (metric_name) DO UPDATE SET unit = EXCLUDED.unit, kind = EXCLUDED.kind, description = EXCLUDED.description""",
                          (m["metric_name"], m["unit"], m["kind"], m.get("description")))
         allowed = {(r[0], r[1]) for r in conn.execute("SELECT metric_name, unit FROM km_test.metric_dictionary").fetchall()}

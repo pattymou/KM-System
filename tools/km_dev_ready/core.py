@@ -116,6 +116,8 @@ REVIEWED_OVERRIDE_ALLOWLIST = frozenset({
     'src/report_numeric/graph.py',
     'src/zone_pages/agent.py',
     'src/zone_pages/stats.py',
+    'src/report_numeric/metric_dictionary.json',
+    'src/report_numeric/timescale.py',
 })
 
 

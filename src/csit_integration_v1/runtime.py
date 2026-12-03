@@ -87,6 +87,9 @@ def worker():
             if target.get('host')!='dev_timescaledb' or not target.get('dbname','').startswith('km_dev_iso_'):
                 raise SystemExit('TestReport pilot numeric DSN outside isolated DEV')
         writers["timescale"]=TimescaleWriter(lambda:psycopg.connect(dsn))
+        if isolated_pilot:
+            from .pdf_projection import PdfReportWriter
+            writers['report_package']=PdfReportWriter(lambda:psycopg.connect(dsn,autocommit=True))
     rules=json.loads(Path(os.environ["KM_CSIT_NUMERIC_RULES_FILE"]).read_text())
     reports=None
     if os.getenv("KM_CSIT_REPORT_TEMPLATES")=="1":

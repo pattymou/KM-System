@@ -144,6 +144,30 @@
       "unit": "count",
       "kind": "reported_derived",
       "description": "報告摘要的最大 ping 遺失數"
+    },
+    {
+      "metric_name": "evm",
+      "unit": "dB",
+      "kind": "measured",
+      "description": "來源報告的 EVM"
+    },
+    {
+      "metric_name": "aclr",
+      "unit": "dBc",
+      "kind": "measured",
+      "description": "來源報告的 ACLR"
+    },
+    {
+      "metric_name": "rx_sensitivity",
+      "unit": "dBm",
+      "kind": "measured",
+      "description": "來源報告的 RX sensitivity"
+    },
+    {
+      "metric_name": "ota_isolation",
+      "unit": "dB",
+      "kind": "measured",
+      "description": "來源報告的 OTA isolation"
     }
   ]
 }

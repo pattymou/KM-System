@@ -13,6 +13,8 @@ REPORT_TYPES = {"wifi_throughput", "wifi_rvr", "cellular_throughput", "cellular_
 BANDS = re.compile(r"^(2\.4GHz|5GHz|6GHz|n\d+\w*)$")
 MAX_ROWS = 200
 DEFAULT_ROLES = ("CSIT_ENGINEER",)
+METRICS.update({'evm','aclr','rx_sensitivity','ota_isolation'})
+REPORT_TYPES.add('labeled_pdf')
 
 
 class QueryError(ValueError):

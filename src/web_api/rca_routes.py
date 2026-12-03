@@ -162,6 +162,41 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
             r["error_summary"] = compare.error_summary(r.pop("quality"))
         return {"runs": rows, "report_types": sorted(query.REPORT_TYPES)}
 
+    @router.get('/runs/{run_id:path}')
+    def report_detail(run_id: str, request: Request):
+        _guard(request)
+        with connect_() as conn:
+            rows=query._rows(conn,"""SELECT r.test_run_id,r.document_id,r.document_version,r.product_id,r.report_type,
+                r.overall_result,p.quality FROM km_test.test_run r LEFT JOIN km_test.report_package p USING(test_run_id)
+                WHERE r.test_run_id=%(run)s AND r.access_roles && %(roles)s AND r.publish_status='published'""",
+                {'run':run_id,'roles':roles_()})
+            if not rows:raise HTTPException(404,'report not found')
+            row=rows[0];quality=row.pop('quality') or {}
+            row['measurements']=query._rows(conn,"""SELECT test_case_id,test_case_name,metric_name,value,unit,value_basis,
+                band,bandwidth_mhz,direction,source_sheet,source_cell_range FROM km_test.test_measurement
+                WHERE test_run_id=%(run)s ORDER BY test_case_id,metric_name""",{'run':run_id})
+            row['results']=query._rows(conn,"""SELECT test_case_id,item_label,result,criteria_value,criteria_unit,source_sheet,
+                source_cell_range FROM km_test.test_item_result WHERE test_run_id=%(run)s ORDER BY test_case_id""",{'run':run_id})
+            row['source_reported_evidence']=quality.get('source_text_evidence',[])
+            return row
+
+    @router.get('/benchmark')
+    def benchmark(request: Request, apparatus_id: str=''):
+        _guard(request)
+        if len(apparatus_id)>200:raise HTTPException(422,'apparatus_id too long')
+        with connect_() as conn:
+            rows=query._rows(conn,"""SELECT r.test_run_id,r.document_id,r.document_version,r.product_id,r.report_type,
+                m.test_case_id,m.metric_name,m.unit,m.band,m.bandwidth_mhz,m.direction,m.value_basis,
+                count(*) AS samples,avg(m.value) AS average,min(m.value) AS minimum,max(m.value) AS maximum
+                FROM km_test.test_measurement m JOIN km_test.test_run r USING(test_run_id)
+                WHERE r.access_roles && %(roles)s AND r.publish_status='published'
+                AND (%(apparatus)s='' OR EXISTS(SELECT 1 FROM km_test.test_condition c
+                    WHERE c.test_run_id=r.test_run_id AND c.name='apparatus_id' AND c.text_value=%(apparatus)s))
+                GROUP BY r.test_run_id,r.document_id,r.document_version,r.product_id,r.report_type,
+                    m.test_case_id,m.metric_name,m.unit,m.band,m.bandwidth_mhz,m.direction,m.value_basis
+                ORDER BY r.test_run_id,m.test_case_id,m.metric_name LIMIT 400""",{'roles':roles_(),'apparatus':apparatus_id})
+        return {'apparatus_id':apparatus_id,'rows':rows,'comparison_basis':'same source and explicit conditions'}
+
     @router.post("/compare")
     def compare_endpoint(body: CompareRequest, request: Request):
         _guard(request)
