@@ -2,6 +2,12 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-04 Owner Git 公開發布整理授權（優先適用）
+
+本次僅整理既有發布阻礙，不修改功能、不執行Build／E2E／回歸、不改Runtime。沿用既有Public Repository與任務branch，不新建Repository或改可見性。已核准在保全原始Commit與完整本機記憶後，只重建尚未發布的Commit，排除內部操作文件，逐檔確認其餘程式內容不變，通過既有公開發布Gate後普通fast-forward push；不重寫Remote、不force push、不繞過hook。
+
+完整 `PROJECT_MEMORY.md` 改為本機專用、受Git忽略且保留原檔，後續結論及操作證據寫入本機記憶；公開接手摘要維護於README。Agent優先讀本機記憶，新checkout缺檔時讀README及本規範後建立本機記憶，不從歷史還原內部文件。禁止強制加入任何PROJECT_MEMORY副本或推送原始備份refs。已知敏感blob若存在Remote歷史、或仍有未核准公開的公司原碼，停止受影響發布並回報，不擅自放寬規範。
+
 ## 2026-12-04 Owner 公開發布與功能接續指示（優先適用）
 
 Owner已明確指定沿用現有Public Repository，不建立新Repository、不改可見性。Public本身不再是Push阻礙；須先檢查原碼及完整待發布Git歷史，確保無機密原碼、Secret、內部文件或敏感資訊，符合公司公開發布規範才Push。發現不宜公開內容時保留本地Commit並繼續開發；不得自行重寫歷史或繞過hook，僅回報具體內容阻礙。本次已授權舊圖譜／全域搜尋／匯出來源ACL適配及TestReport V2原子換版的必要程式修改、針對性檢查及本地提交，取代舊階段對換版功能的暫停要求；不構成Runtime部署、資料搬移或新的完整驗收任務。

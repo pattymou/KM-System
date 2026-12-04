@@ -1,3 +1,19 @@
+# KM 專案公開接手資訊
+
+## 目前開發狀態（2026-12-04）
+
+接續既有 KM 架構、Shared Identity、CSIT 權威來源與既有資料庫。來源可驗證的舊圖譜、全域搜尋與匯出已適配共用來源 ACL；TestReport V2 支援既有註冊工作簿模板及標記式 PDF，跨庫寫入完成後原子切換應用可見版本。
+
+上述程式已完成 141 項針對性檢查；這是原碼交付狀態，不代表新版本已部署或完成新的系統 E2E。缺完整來源 lineage 的舊摘要／回答及未註冊報告格式維持明確拒絕，不以推測補授權。
+
+## 本機記憶與公開發布
+
+完整 `PROJECT_MEMORY.md` 是本機接續記憶，受 Git 忽略，不納入公開提交。既有主機保留完整檔供後續 Agent 先讀；新 checkout 若沒有該檔，先讀本節與 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)，再建立本機專用記憶，不從歷史提交還原內部操作文件。
+
+公開文件只保存可公開的架構、功能、驗證範圍與限制；部署位置、環境對照、完整操作紀錄、原始稽核與原始歷史備份留在受控本機。不得強制加入本機記憶或推送內部備份 refs。每次發布仍須通過既有 Secret／來源發布 Gate；Git SHA 整理不代表 Runtime 更新。
+
+---
+
 > **2026-11-30 接手適用聲明：** 下方內容是歷史交接／操作紀錄，不構成目前 Runtime 狀態或操作授權。歷史「KM DEV」不等於接手 Phase 5 的獨立 KM DEV；目前只完成獨立 Workspace。開始操作前先讀 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md) 與 [固定接手階段](docs/governance/KM_HANDOVER_ROADMAP.md)，核對當次任務身分及授權。舊 Compose／sandbox 指令不得直接用於既有或共用環境；現況未重驗標 STALE，有矛盾證據標 MISMATCH。
 
 # Patty KM DEV 開發交接

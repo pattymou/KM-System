@@ -84,3 +84,6 @@ config/templates/
 
 # KM own usage ledger for a metered external LLM account (runtime state, host-specific, not a secret)
 config/llm_usage.json
+
+# Full project memory is local-only; public handoff status belongs in README.
+PROJECT_MEMORY*.md
