@@ -174,8 +174,34 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service, "_may_export", lambda request: state["allowed"])
     monkeypatch.setattr(service, "_llm_complete", lambda: (lambda messages: json.dumps(SPEC)))
+    # Server-owned completed answers, with a source manifest, replace the
+    # old unsafe assumption that browser-supplied text proves provenance.
+    import uuid
+    from types import SimpleNamespace
+    from src.knowledge_access import AccessContext, Principal, ResourceGrant, knowledge_scope
+    from src.csit_access import ResourceRef
+    from src.zone_pages.agent import TaskStore
+    principal=Principal('https://identity.example.test',str(uuid.uuid4()),'fixture','RD-A',frozenset({'RdApplicant'}),1,1)
+    context=AccessContext(principal,lambda _:True,lambda p,k,r:ResourceGrant(k,r,'department','RD-A',True,True,True,'fixture-policy'))
+    context.register('fixture','v1',ResourceRef(str(uuid.uuid4()),1,'VendorFile'))
+    memory={};store=TaskStore(SimpleNamespace(get=memory.get,set=lambda k,v,ex:memory.update({k:v})))
+    monkeypatch.setattr(service,'_task_store',lambda:store)
+    async def authorized(request: __import__('fastapi').Request):
+        service._identity(request)
+        with knowledge_scope(context):
+            yield
+            context.revalidate()
+    app.dependency_overrides[service.source_authorization]=authorized
+    def answer(text='a',question='q',sources=()):
+        task=str(uuid.uuid4())
+        with knowledge_scope(context):
+            context.require('fixture','v1')
+            store.save(task,{'owner':{'user_id':state['user'],'instance_id':'test'},'status':'completed',
+                             'question':question,'answer_main':text,'citations':[{'source':v} for v in sources]})
+        return {'task_id':task,'question':question,'answer':text,'sources':list(sources)}
     test_client = TestClient(app)
     test_client.state = state
+    test_client.answer = answer
     return test_client
 
 
@@ -194,16 +220,16 @@ def test_anonymous_is_refused_and_unauthorised_sees_it_switched_off(client):
     assert client.get("/api/export/config", headers={"x-test-anon": "1"}).status_code == 401
     client.state["allowed"] = False
     assert client.get("/api/export/config").json() == {"enabled": False}
-    assert client.post("/api/export/plan", json={"answer": "a"}, headers=POST).status_code == 403
+    assert client.post("/api/export/plan", json=client.answer("a"), headers=POST).status_code == 403
     assert client.post("/api/export/build", json={"spec": SPEC}, headers=POST).status_code == 403
     assert client.get("/api/export/files/" + "0" * 32).status_code == 403
 
 
 def test_plan_build_download_round_trip(client):
     assert client.get("/api/export/config").json()["formats"] == list(FORMATS)
-    planned = client.post("/api/export/plan", json={"question": "q", "answer": "a", "sources": ["s"], "format": "docx"}, headers=POST).json()
+    planned = client.post("/api/export/plan", json={**client.answer("a","q",["s"]), "format": "docx"}, headers=POST).json()
     assert planned["outline"] == ["概觀", "比較", "（無標題）"] and planned["spec"]["format"] == "docx"
-    built = client.post("/api/export/build", json={"spec": planned["spec"]}, headers=POST)
+    built = client.post("/api/export/build", json={"spec": planned["spec"],"plan_id":planned["plan_id"]}, headers=POST)
     assert built.status_code == 201
     got = client.get("/api/export/files/" + built.json()["file_id"])
     assert got.status_code == 200 and zipfile.is_zipfile(io.BytesIO(got.content))
@@ -221,15 +247,15 @@ def test_plan_errors_are_clear_and_the_hourly_limit_applies(client, monkeypatch)
     def down(messages):
         raise RuntimeError("503")
     monkeypatch.setattr(service, "_llm_complete", lambda: down)
-    r = client.post("/api/export/plan", json={"answer": "a"}, headers=POST)
+    r = client.post("/api/export/plan", json=client.answer("a"), headers=POST)
     assert r.status_code == 503 and "語言模型" in r.json()["detail"]
     monkeypatch.setenv("KM_EXPORT_PLANS_PER_HOUR", "1")
-    assert client.post("/api/export/plan", json={"answer": "a"}, headers=POST).status_code == 429
-    assert client.post("/api/export/plan", json={"answer": "a", "format": "exe"}, headers=POST).status_code in (422, 429)
+    assert client.post("/api/export/plan", json=client.answer("a"), headers=POST).status_code == 429
+    assert client.post("/api/export/plan", json={**client.answer("a"), "format": "exe"}, headers=POST).status_code in (422, 429)
 
 
 def test_oversized_or_empty_answers_are_rejected(client):
-    assert client.post("/api/export/plan", json={"answer": ""}, headers=POST).status_code == 422
+    assert client.post("/api/export/plan", json=client.answer(""), headers=POST).status_code == 422
     assert client.post("/api/export/plan", json={"answer": "x" * 20001}, headers=POST).status_code == 422
 
 
@@ -273,20 +299,20 @@ def test_planner_uses_the_multi_prompt_when_given_items():
 def test_route_takes_up_to_five_answers_and_sends_the_merged_text(client, monkeypatch):
     seen = []
     monkeypatch.setattr(service, "_llm_complete", lambda: (lambda messages: (seen.append(messages), json.dumps(SPEC))[1]))
-    items = [{"question": f"Q{i}", "answer": f"A{i} [S1]", "sources": [f"[S1] 文件 {i}"]} for i in range(1, 6)]
+    items = [client.answer(f"A{i} [S1]",f"Q{i}",[f"[S1] 文件 {i}"]) for i in range(1,6)]
     r = client.post("/api/export/plan", json={"items": items, "format": "docx"}, headers=POST)
     assert r.status_code == 200 and r.json()["spec"]["format"] == "docx"
     assert "A5 [5]" in seen[0][1]["content"] and "[5] 文件 5" in seen[0][1]["content"]
 
 
 def test_route_refuses_a_sixth_answer_with_a_clear_message(client):
-    items = [{"answer": f"A{i}"} for i in range(6)]
+    items = [client.answer(f"A{i}") for i in range(6)]
     r = client.post("/api/export/plan", json={"items": items}, headers=POST)
     assert r.status_code == 422 and "最多匯出 5 則" in r.json()["detail"]
 
 
 def test_route_refuses_too_much_text_across_the_selected_answers(client):
-    items = [{"answer": "x" * 15000} for _ in range(3)]  # each is allowed alone; together they are over the cap
+    items = [client.answer("x" * 15000) for _ in range(3)]  # each is allowed alone; together they are over the cap
     r = client.post("/api/export/plan", json={"items": items}, headers=POST)
     assert r.status_code == 413 and "太長" in r.json()["detail"]
 
@@ -297,10 +323,10 @@ def test_a_request_with_neither_answer_nor_items_is_refused(client):
 
 def test_several_answer_reports_have_their_own_smaller_hourly_limit(client, monkeypatch):
     monkeypatch.setenv("KM_EXPORT_MULTI_PLANS_PER_HOUR", "1")
-    body = {"items": [{"answer": "a"}, {"answer": "b"}]}
+    body = {"items": [client.answer("a"),client.answer("b")]}
     assert client.post("/api/export/plan", json=body, headers=POST).status_code == 200
     assert client.post("/api/export/plan", json=body, headers=POST).status_code == 429
-    assert client.post("/api/export/plan", json={"answer": "a"}, headers=POST).status_code == 200  # a single answer is not affected
+    assert client.post("/api/export/plan", json=client.answer("a"), headers=POST).status_code == 200  # a single answer is not affected
 
 
 def test_config_tells_the_page_the_answer_limit(client):

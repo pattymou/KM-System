@@ -1885,138 +1885,27 @@ async def websocket_chat_proxy(websocket: WebSocket):
             await websocket.close()
 
 
-@app.post("/search", response_model=SearchResponse)
+from fastapi import Depends as SourceDepends
+from .knowledge_boundary import source_authorization as source_search_authorization
+
+@app.post("/search", response_model=SearchResponse, dependencies=[SourceDepends(source_search_authorization, scope="function")])
 async def search(request: SearchRequest, background_tasks: BackgroundTasks, response: Response, http_request: Request):
-    """
-    提交搜尋任務
+    from .source_search import submit
+    return await submit(request, http_request, response)
 
-    - 第一次查詢：任務加入 Celery 佇列
-    - 重複查詢：直接從 Redis 快取回傳（1小時有效期）
-    """
-    # 檢查快取
-    filters = request.filters.model_dump(exclude_none=True) if request.filters else {}
-    filters_key = json.dumps(filters, sort_keys=True, ensure_ascii=False)
-    cache_key = f"search:{request.query}:{request.mode}:{request.top_k if request.top_k is not None else 'default'}:{filters_key}"
-    cached = cache_get(cache_key)
-
-    if cached:
-        logger.info(f"快取命中: {request.query[:50]}...")
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-        response.headers["Pragma"] = "no-cache"
-        return SearchResponse(
-            task_id="cached",
-            status="completed",
-            message="從快取回傳"
-        )
-
-    # 提交 Celery 任務
-    task = search_task.apply_async(
-        args=[request.query, request.mode],
-        kwargs={
-            "user_id": request.user_id,
-            "top_k": request.top_k,
-            "sources_only": request.sources_only,
-            "filters": filters,
-        },
-        headers=celery_headers(http_request.headers.get("x-trace-id")),
-    )
-
-    logger.info(f"任務已提交: {task.id}")
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
-
-    return SearchResponse(
-        task_id=task.id,
-        status="submitted",
-        message="任務已提交，請使用 /tasks/{task_id} 查詢結果"
-    )
+@app.get("/tasks/{task_id}", response_model=TaskStatusResponse, dependencies=[SourceDepends(source_search_authorization, scope="function")])
+async def get_task_status(task_id: str, response: Response, http_request: Request):
+    from .source_search import fetch
+    return await fetch(task_id, http_request, response)
 
 
-@app.get("/tasks/{task_id}", response_model=TaskStatusResponse)
-async def get_task_status(task_id: str, response: Response):
-    """查詢任務狀態與結果"""
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
-    # 從 Redis 檢查快取
-    cache_key = f"result:{task_id}"
-    cached = cache_get(cache_key)
-
-    if cached:
-        return TaskStatusResponse(
-            task_id=task_id,
-            status="completed",
-            answer=cached.get("answer"),
-            sources=cached.get("sources"),
-            citation_distribution=cached.get("citation_distribution"),
-            mode=cached.get("mode")
-        )
-
-    # 檢查 Celery 任務狀態
-    task_result = AsyncResult(task_id)
-
-    if task_result.ready():
-        result = task_result.result
-        if isinstance(result, dict):
-            # 寫入快取
-            cache_set(cache_key, result, ttl=3600)
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="completed",
-                answer=result.get("answer"),
-                sources=result.get("sources"),
-                citation_distribution=result.get("citation_distribution"),
-                mode=result.get("mode")
-            )
-        else:
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="failed",
-                error=str(result)
-            )
-    elif task_result.state == 'PENDING':
-        # 任務還在排隊中，計算排隊位置
-        try:
-            inspect = Inspect('memory://')
-            stats = inspect.stats() or {}
-            
-            # 取得 active tasks 數量
-            active = inspect.active() or {}
-            active_count = sum(len(tasks) for tasks in active.values())
-            
-            # 估算排隊位置（簡化版：active tasks 數量）
-            queue_position = active_count
-            estimated_wait = active_count * 10  # 每個任務約 10 秒
-            
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="pending",
-                queue_position=queue_position,
-                estimated_wait_seconds=estimated_wait
-            )
-        except Exception:
-            return TaskStatusResponse(
-                task_id=task_id,
-                status="pending"
-            )
-    else:
-        return TaskStatusResponse(
-            task_id=task_id,
-            status=task_result.state.lower()
-        )
+@app.delete("/tasks/{task_id}", dependencies=[SourceDepends(source_search_authorization, scope="function")])
+async def cancel_task(task_id: str, http_request: Request):
+    from .source_search import cancel
+    return await cancel(task_id, http_request)
 
 
-@app.delete("/tasks/{task_id}")
-async def cancel_task(task_id: str):
-    """取消任務"""
-    task_result = AsyncResult(task_id)
-    task_result.revoke()
-
-    return {"message": f"任務 {task_id} 已取消"}
-
-
-
-
-@app.post("/category-relevance", response_model=CategoryRelevanceResponse)
+@app.post("/category-relevance", response_model=CategoryRelevanceResponse, dependencies=[SourceDepends(source_search_authorization, scope="function")])
 async def get_category_relevance(request: CategoryRelevanceRequest):
     """
     取得問題與各類別的關聯程度
@@ -2025,11 +1914,9 @@ async def get_category_relevance(request: CategoryRelevanceRequest):
     - 統計各類別的相關文件數量
     - 回傳強/中/弱/無狀態
     """
-    from ..vector_store import VectorStore
-    
-    vs = VectorStore()
-    results = vs.search(request.query, top_k=request.top_k)
-    
+    from .source_search import hits
+    results = [{'doc_name':h['doc']['title'],'score':h['score']} for h in hits(request.query,request.top_k)]
+
     # Category mapping
     def get_category(doc_name):
         name_lower = doc_name.lower()
@@ -2058,17 +1945,18 @@ async def get_category_relevance(request: CategoryRelevanceRequest):
     )
 
 
-@app.post("/api/source-categories", response_model=SourceCategoryResponse)
+@app.post("/api/source-categories", response_model=SourceCategoryResponse, dependencies=[SourceDepends(source_search_authorization, scope="function")])
 async def get_source_categories(request: SourceCategoryRequest):
     """依實際 processed 內容與文件名稱，解析來源文件所屬類別。"""
-    actual_file_categories = _build_actual_file_categories()
+    from .source_search import documents
+    actual_file_categories = {d['title']:_category_for_doc(d['title']) for d in documents()}
     category_counts = {"4G/5G": 0, "WiFi": 0, "Lab": 0, "Project": 0, "Automation": 0}
     source_categories = {}
     matched_count = 0
     unmatched_count = 0
 
     for source_name in request.sources or []:
-        category = _resolve_source_category(source_name, actual_file_categories)
+        category = actual_file_categories.get(source_name,'Unknown')
         source_categories[source_name] = category
         if category in category_counts:
             category_counts[category] += 1
@@ -2084,7 +1972,7 @@ async def get_source_categories(request: SourceCategoryRequest):
     )
 
 
-@app.post("/analyze-question", response_model=AnalyzeQuestionResponse)
+@app.post("/analyze-question", response_model=AnalyzeQuestionResponse, dependencies=[SourceDepends(source_search_authorization, scope="function")])
 async def analyze_question(request: AnalyzeQuestionRequest):
     """
     分析問題與類別關聯，回傳卡片盒可用的權重資料。
@@ -2095,100 +1983,13 @@ async def analyze_question(request: AnalyzeQuestionRequest):
     3. 依照查詢關鍵字與命中文件進行加權
     4. 回傳原始分數與 0-100 正規化分數
     """
-    from ..vector_store import VectorStore
-    from neo4j import GraphDatabase
-    from ..main import load_config
+    from .source_search import hits
+    # Category scores use only source-authorized documents. Query-only tokens
+    # need no generation call or unscoped Entity/Community traversal.
+    entities = re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,80}",request.query)[:30]
+    doc_scores = [(h['doc']['title'],h['score']) for h in hits(request.query,20)]
 
-    config = load_config()
-    neo4j_config = config.get("neo4j", {})
-    from .llm_factory import create_llm_client
-    llm = create_llm_client(config)
-    
-    # Step 1: LLM 提取實體
-    entity_prompt = f"""你是一個專業的知識庫助理。請從以下問題中提取關鍵實體名詞。
-
-問題：{request.query}
-
-請列出所有與電信網路、設備、協定、技術相關的實體名詞（用繁體中文或英文皆可）。
-
-只輸出實體名稱，用逗號分隔，不要有其他解釋。
-
-範例輸出：LTE,handover,A3 event,PCI"""
-
-    try:
-        entity_response = llm.chat([
-            {"role": "user", "content": entity_prompt}
-        ])
-        entities_text = entity_response.strip()
-        
-        # 解析實體（用逗號分隔）
-        entities = [e.strip() for e in entities_text.split(',') if e.strip()]
-        logger.info(f"[AnalyzeQuestion] Extracted entities: {entities}")
-    except Exception as e:
-        logger.error(f"[AnalyzeQuestion] LLM entity extraction failed: {e}")
-        entities = []
-    
-    # Step 2: 連線 Neo4j 查詢相關文件
-    try:
-        driver = GraphDatabase.driver(
-            neo4j_config["uri"],
-            auth=(neo4j_config["user"], neo4j_config["password"])
-        )
-        
-        with driver.session() as session:
-            # 查詢與實體相關的文件
-            # 假設 Document 節點有 name 屬性，Entity 節點有 name 屬性
-            # 它們之間有 RELATES_TO 或 MENTIONS 關係
-            
-            cypher = """
-            MATCH (d:Document)-[:RELATES_TO|MENTIONS*1..2]->(e:Entity)
-            WHERE e.name IN $entities
-            WITH d, count(e) as relevance_score
-            RETURN d.name as doc_name, relevance_score
-            ORDER BY relevance_score DESC
-            LIMIT 30
-            """
-            
-            result = session.run(cypher, entities=entities)
-            doc_scores = [(record["doc_name"], record["relevance_score"]) for record in result]
-        
-        driver.close()
-        logger.info(f"[AnalyzeQuestion] Found {len(doc_scores)} related docs from Neo4j")
-        
-    except Exception as e:
-        logger.error(f"[AnalyzeQuestion] Neo4j query failed: {e}")
-        doc_scores = []
-
-    # 如果 Neo4j 找不到，改用向量搜尋
-    if not doc_scores:
-        logger.info("[AnalyzeQuestion] Falling back to vector search")
-        vs = VectorStore()
-        results = vs.search(request.query, top_k=20)
-        doc_scores = [(r['doc_name'], r.get('score', 0)) for r in results]
-    
-    # Step 3: 建立實際檔案資料夾對照表（用於驗證檔案是否真的在該類別）
-    import os
-    processed_dir = "/home/da40_ai_gb10/knowledge-base/data/processed"
-    category_to_folder = {
-        '4G/5G': '4G_5G',
-        'WiFi': 'WiFi',
-        'Lab': 'Lab',
-        'Project': 'Project',
-        'Automation': 'Automation'
-    }
-    
-    # 建立：檔案名稱 → 實際類別 的對照表
-    actual_file_categories = {}  # {"filename.md": "4G/5G", ...}
-    for category, folder in category_to_folder.items():
-        folder_path = os.path.join(processed_dir, folder)
-        if os.path.isdir(folder_path):
-            for f in os.listdir(folder_path):
-                if f.endswith('.md'):
-                    actual_file_categories[f] = category
-                    # 也加入不含 .md 的版本
-                    actual_file_categories[f.replace('.md', '')] = category
-
-    logger.info(f"[AnalyzeQuestion] Actual file categories: {len(actual_file_categories)} files")
+    actual_file_categories = {}
     # Step 4: 將文件分類並做加權
     def resolve_category(doc_name):
         if doc_name in actual_file_categories:

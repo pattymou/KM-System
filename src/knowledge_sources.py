@@ -6,7 +6,7 @@ from .csit_access import ResourceRef
 
 
 def enforced():
-    return os.getenv("KM_ENV") == "dev_isolated" or _context.get() is not None
+    return bool(os.getenv("KM_INSTANCE_ID")) or os.getenv("KM_ENV") == "dev_isolated" or _context.get() is not None
 
 
 def require_reference(ref):
@@ -116,7 +116,9 @@ def graph_passages(graph, question, documents, limit=4):
         return []
     words = re.findall(r'[A-Za-z][A-Za-z0-9_-]{2,}', question)
     keyword = next((w for w in words if w.lower() not in {'graphrag','graph','the','and','for','with','report'}), '')
-    rows = graph_results(graph, keyword, limit, include_sources=True, source_references=docs)
+    rows = legacy_graph_results(graph, keyword, list(docs.values()), limit)
+    rows += graph_results(graph, keyword, limit, include_sources=True, source_references=docs)
+    rows = rows[:limit]
     passages = []
     for row in rows:
         ref = ResourceRef(**row['_source_reference'])
@@ -125,6 +127,83 @@ def graph_passages(graph, question, documents, limit=4):
             'location_label':'知識圖譜關係（原文來源）', 'publisher':doc['publisher'],
             'analysis_eligible':doc['analysis_eligible'], '_source_key':doc['_source_key'],
             'content':json.dumps({'entity':row['entity'], 'type':row.get('type'),
-                                  'connections':row['connections']}, ensure_ascii=False)})
+                                  'connections':row['connections'], **({'summary':row['summary']} if 'summary' in row else {})}, ensure_ascii=False)})
     context.revalidate()
     return passages
+
+
+def legacy_graph_results(graph, keyword, documents, limit=20):
+    """Adapt the existing report ontology and provenance-complete communities.
+
+    Shared Entity descriptions and filename-only sources are never evidence.
+    Endpoint names are retained only when present in that authorized document.
+    """
+    import json
+    from dataclasses import asdict
+    context = current_access()
+    docs = {}
+    for doc in documents:
+        ref = context.references.get((doc['_source_key'], doc['revision_id']))
+        if ref is None: raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+        context.require(doc['_source_key'], doc['revision_id'])
+        docs[(ref.document_id, ref.version, ref.source_type)] = (ref, doc)
+    if not docs: return []
+    metadata = graph.query("""MATCH (d:Document) WHERE d.source_system='CSIT'
+        RETURN d.document_id AS document_id,d.document_version AS document_version,
+               d.source_record_id AS source_record_id,d.csit_id AS csit_id LIMIT 2001""")
+    if len(metadata)>2000: raise AccessDenied('KM_GRAPH_SCOPE_LIMIT')
+    approved=[]
+    for row in metadata:
+        record=row.get('source_record_id')
+        if not isinstance(record,str) or ':v' not in record: continue
+        did,_,version=record.rpartition(':v')
+        try: key=(did,int(version),'TestReport')
+        except ValueError: continue
+        pair=docs.get(key)
+        if pair is None: continue
+        ref,doc=pair;require_reference(ref)
+        approved.append({'id':row['document_id'],'version':row['document_version'],'reference':asdict(ref)})
+    result=[]
+    if approved:
+        rows=graph.query("""UNWIND $documents AS doc
+            MATCH (a)-[r]->(b)
+            WHERE r.source_type='document' AND r.source_document_id=doc.id
+              AND r.source_document_version=doc.version
+              AND (coalesce(a.name,'') CONTAINS $keyword OR coalesce(b.name,'') CONTAINS $keyword OR $keyword='')
+            RETURN doc.reference AS reference,coalesce(a.name,a.test_run_id,a.report_id) AS entity,
+                   coalesce(b.name,b.test_run_id,b.report_id) AS neighbor,type(r) AS relation
+            LIMIT $limit""",params={'documents':approved,'keyword':str(keyword)[:200],'limit':max(1,min(limit,100))})
+        for row in rows:
+            try:
+                ref=ResourceRef(**row['reference']);doc=docs[(ref.document_id,ref.version,ref.source_type)][1]
+            except (KeyError,TypeError): raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED') from None
+            text=str(doc.get('_evidence_text') or '').casefold()
+            names=[row.get('entity'),row.get('neighbor')]
+            if not all(isinstance(n,str) and n and n.casefold() in text for n in names): continue
+            require_reference(ref)
+            result.append({'entity':names[0],'type':'Entity','connections':[{'neighbor':names[1],'relation':row['relation']}],
+                           '_source_reference':asdict(ref)})
+    # Existing communities without complete, versioned dependencies remain
+    # excluded individually; they never replace the authorized report results.
+    communities=graph.query("""MATCH (c:Community) WHERE c.source_references IS NOT NULL
+        RETURN elementId(c) AS id,c.source_references AS references LIMIT 201""")
+    if len(communities)>200: raise AccessDenied('KM_GRAPH_SCOPE_LIMIT')
+    for meta in communities:
+        try:
+            refs=json.loads(meta['references'])
+            if not isinstance(refs,list) or not 1<=len(refs)<=32: continue
+            refs=[ResourceRef(**r) for r in refs]
+        except (KeyError,TypeError,ValueError,AccessDenied): continue
+        if any((r.document_id,r.version,r.source_type) not in docs for r in refs): continue
+        try:
+            for ref in refs: require_reference(ref)
+        except AccessDenied: continue
+        rows=graph.query("""MATCH (c:Community) WHERE elementId(c)=$id AND c.source_references=$references
+            RETURN c.summary AS summary LIMIT 1""",params={'id':meta['id'],'references':meta['references']})
+        for row in rows:
+            if not isinstance(row.get('summary'),str):continue
+            for ref in refs:
+                result.append({'entity':'Community','type':'Community','connections':[],
+                               'summary':row['summary'][:4000], '_source_reference':asdict(ref)})
+    context.revalidate()
+    return result[:limit]

@@ -78,6 +78,9 @@ class FakeQdrant:
         page = rows[start:start + limit]
         return page, (start + limit if start + limit < len(rows) else None)
 
+    def retrieve(self, collection, ids, with_payload=True, with_vectors=False):
+        return [p for p in self.collections.get(collection,[]) if p.id in ids]
+
     def query_points(self, collection, query, using, query_filter, limit, with_payload):
         self.queries.append((collection, using))
         if collection not in self.collections:

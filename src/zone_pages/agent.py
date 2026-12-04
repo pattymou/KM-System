@@ -104,11 +104,13 @@ class TaskStore:
                   if (key, revision) in current_access().dependencies]}
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
-    def get(self, task_id: str) -> dict | None:
+    def get(self, task_id: str, *, owner: dict | None = None) -> dict | None:
         raw = self.redis.get(self._key(task_id))
         if raw is None:
             return None
-        return revalidate_result(json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw))
+        value=json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        if owner is not None and value.get('owner') != owner:return None
+        return revalidate_result(value)
 
 
 class ZoneAgent:
@@ -136,7 +138,7 @@ class ZoneAgent:
                 "elapsed_ms": int((self.clock() - started) * 1000)}
 
     def answer(self, *, task_id: str, zone_label: str, zone_names: list[str], question: str, history: list[dict], owner: dict, file_records: dict[str, dict],
-               emit: Callable[[dict], None], with_stats: bool = False) -> dict[str, Any]:
+               emit: Callable[[dict], None], with_stats: bool = False, with_graph: bool = False) -> dict[str, Any]:
         started = self.clock()
         access = current_access()
         # The planner is also an LLM boundary: old client turns have no current
@@ -149,9 +151,14 @@ class ZoneAgent:
         hits = self.catalog.search(question, zone_names, top_k=PASSAGES, include_history=bool(HISTORY_WORDS.search(question)))
         passages = [{"source": h["doc"]["title"], "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"]} for h in hits]
-        if self.graph_search is not None and GRAPH_WORDS.search(question):
+        if self.graph_search is not None and (with_graph or GRAPH_WORDS.search(question)):
             emit({"type":"tool", "label":"查詢來源授權的知識圖譜"})
-            graph = self.graph_search(question, [h['doc'] for h in hits])
+            graph_docs = {}
+            for hit in hits:
+                doc = hit['doc']; key = doc['_source_key']
+                if key not in graph_docs: graph_docs[key] = {**doc, '_evidence_text':''}
+                graph_docs[key]['_evidence_text'] += '\n' + hit['chunk']['content']
+            graph = self.graph_search(question, list(graph_docs.values()))
             for passage in graph:
                 access.require(passage['_source_key'], passage['revision_id'])
             trace.append({'tool':'query_graph', 'sources':len(graph)})

@@ -68,7 +68,7 @@ class ExportStore:
                 found.append((data.get("created", 0), meta.stem))
         return sorted(found)
 
-    def save(self, owner: str, data: bytes, media_type: str, name: str) -> dict:
+    def save(self, owner: str, data: bytes, media_type: str, name: str, *, authority: dict | None = None) -> dict:
         if len(data) > self.settings.max_bytes:
             raise ValueError("file too large")
         self.purge()
@@ -79,7 +79,7 @@ class ExportStore:
         file_id, now = uuid.uuid4().hex, self.clock()
         blob, meta = self._paths(file_id)
         blob.write_bytes(data)
-        meta.write_text(json.dumps({"owner": owner, "media_type": media_type, "name": name, "created": now, "expires": now + self.settings.ttl_seconds, "bytes": len(data)}), "utf-8")
+        meta.write_text(json.dumps({"owner": owner, "media_type": media_type, "name": name, "created": now, "expires": now + self.settings.ttl_seconds, "bytes": len(data), **({"authority": authority} if authority is not None else {})}), "utf-8")
         return {"file_id": file_id, "name": name, "bytes": len(data), "expires_in": self.settings.ttl_seconds}
 
     def open(self, owner: str, file_id: str) -> tuple[Path, dict] | None:

@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-04 Owner 公開發布與功能接續指示（優先適用）
+
+Owner已明確指定沿用現有Public Repository，不建立新Repository、不改可見性。Public本身不再是Push阻礙；須先檢查原碼及完整待發布Git歷史，確保無機密原碼、Secret、內部文件或敏感資訊，符合公司公開發布規範才Push。發現不宜公開內容時保留本地Commit並繼續開發；不得自行重寫歷史或繞過hook，僅回報具體內容阻礙。本次已授權舊圖譜／全域搜尋／匯出來源ACL適配及TestReport V2原子換版的必要程式修改、針對性檢查及本地提交，取代舊階段對換版功能的暫停要求；不構成Runtime部署、資料搬移或新的完整驗收任務。
+
 ## 2026-12-03 Owner 最新開發指示（優先適用）
 
 接續 Anderson 原有 KM、既有架構與功能；Owner 已明確認定原有 3030 入口為 DEV。取消額外接管驗收階段，停止擴充額外隔離入口，不再以後文歷史 Phase／DEV Ready 流程阻擋功能開發。本次只依實際修改做必要 Build、針對性程式與安全檢查，不重做完整回歸、系統 E2E、OIDC／ACL／入庫驗收、生命週期聯測或 Rollback 演練；不因此放寬來源授權。每批完成的功能須本地 Commit，沒有明確 Runtime 更新就不得宣稱已部署。

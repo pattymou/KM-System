@@ -102,7 +102,7 @@
     back.className = 'kmx-back';
     back.innerHTML = '<div class="kmx-dlg" role="dialog" aria-modal="true" aria-labelledby="kmx-title" tabindex="-1"></div>';
     const dlg = back.firstChild;
-    const state = { format: null, request: '', spec: null, busy: false };
+    const state = { format: null, request: '', spec: null, planId: null, busy: false };
     // Answers restored after a page reload (or from a chat without a citation list) have no sources; say so before the user relies on the file.
     const missing = (context.multi ? context.items() : [context.read()]).filter((i) => !i.sources.length).length;
     const missingNote = missing ? `<p class="kmx-note kmx-limit">注意：有 ${missing} 則回答沒有來源資料，報告中這些內容不會附來源。</p>` : '';
@@ -127,7 +127,7 @@
         try {
           const payload = context.multi ? { items: context.items(), request: state.request } : { ...context.read(), request: state.request };
           if (state.format) payload.format = state.format;
-          state.spec = (await call('/plan', payload)).spec; state.busy = false; stepOutline();
+          const planned = await call('/plan', payload); state.spec = planned.spec; state.planId = planned.plan_id; state.busy = false; stepOutline();
         } catch (err) { state.busy = false; e.target.disabled = false; e.target.textContent = '產生大綱'; fail(err.message); }
       });
     }
@@ -146,7 +146,7 @@
         const spec = { ...s, title: dlg.querySelector('#kmx-t').value.trim() || s.title, format: dlg.querySelector('#kmx-f').value,
           sections: keep.map((i) => ({ ...s.sections[i], heading: dlg.querySelector(`[data-h="${i}"]`).value.trim() })) };
         state.busy = true; e.target.disabled = true; e.target.textContent = '產生中…';
-        try { stepDone(await call('/build', { spec })); state.busy = false; }
+        try { stepDone(await call('/build', { spec, plan_id: state.planId })); state.busy = false; }
         catch (err) { state.busy = false; e.target.disabled = false; e.target.textContent = '產生檔案'; fail(err.message); }
       });
     }
@@ -200,7 +200,7 @@
     for (const el of adapter.answers(root)) {
       if (el.dataset.kmExported) continue;
       el.dataset.kmExported = '1';
-      const read = () => ({ question: adapter.question(el).slice(0, 2000), answer: toText(adapter.body(el)), sources: adapter.sources(el) });
+      const read = () => ({ task_id: el.dataset.kmTask || null, question: adapter.question(el).slice(0, 2000), answer: toText(adapter.body(el)), sources: adapter.sources(el) });
       const bar = document.createElement('div');
       bar.className = 'kmx-bar'; bar.setAttribute('data-km-export-bar', '');
       bar.innerHTML = '<button type="button" class="kmx-open" aria-haspopup="dialog">匯出為檔案</button><label class="kmx-pick"><input type="checkbox"><span class="kmx-pick-text">＋ 加入多則匯出</span></label>';

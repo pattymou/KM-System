@@ -1248,6 +1248,12 @@ class SearchEngine:
         Returns:
             Dict: 搜尋結果與 LLM 生成答案
         """
+        from ..knowledge_sources import enforced
+        if enforced():
+            from ..web_api.source_search import answer_sync
+            scoped_filters={}
+            return answer_sync(query,'basic',top_k,scoped_filters)
+
         top_k = self._resolve_limit(top_k, self.default_basic_top_k)
 
         # ===== 優化一:意圖分類 =====
@@ -1400,6 +1406,12 @@ class SearchEngine:
         Returns:
             Dict: 搜尋結果與 LLM 生成答案
         """
+        from ..knowledge_sources import enforced
+        if enforced():
+            from ..web_api.source_search import answer_sync
+            scoped_filters={}
+            return answer_sync(query,'deep',top_k,scoped_filters)
+
         top_k = self._resolve_limit(top_k, self.default_deep_top_k)
 
         # ===== 優化一：意圖分類 =====
@@ -4203,6 +4215,13 @@ class SearchEngine:
         Returns:
             Dict: 搜尋結果與 LLM 生成答案
         """
+        from ..knowledge_sources import enforced
+        if enforced():
+            from ..web_api.source_search import answer_sync
+            scoped_filters=dict(filters or {})
+            if filter_doc: scoped_filters={**scoped_filters,'source_name':filter_doc}
+            return answer_sync(query,'vector',top_k,scoped_filters)
+
         top_k = self._resolve_limit(top_k, self.default_basic_top_k)
         case_hints = self._extract_case_hints(query)
         if self._is_numeric_extraction_query(query):
@@ -4303,6 +4322,12 @@ class SearchEngine:
         Returns:
             Dict: 結合兩種搜尋結果的回答
         """
+        from ..knowledge_sources import enforced
+        if enforced():
+            from ..web_api.source_search import answer_sync
+            scoped_filters={}
+            return answer_sync(query,'hybrid',top_k,scoped_filters)
+
         top_k = self._resolve_limit(top_k, self.default_basic_top_k)
         case_hints = self._extract_case_hints(query)
         if self._is_numeric_extraction_query(query):
@@ -5088,6 +5113,12 @@ class SearchEngine:
         Returns:
             Dict: 搜尋結果
         """
+        from ..knowledge_sources import enforced
+        if enforced():
+            from ..web_api.source_search import answer_sync
+            scoped_filters=dict(filters or {})
+            return answer_sync(query,mode,top_k,scoped_filters)
+
         if filters:
             return self.vector_search(query, top_k=top_k, filters=filters)
         if mode == "auto":

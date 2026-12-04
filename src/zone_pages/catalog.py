@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Callable
 from ..collection_registry import CollectionRegistry
-from ..knowledge_access import current_access, permits
+from ..knowledge_access import AccessDenied, current_access, permits
 SOURCES = CollectionRegistry.from_environment().sources()  # legacy callers; runtime instances resolve their own registry
 
 # (collection, named vector or None, payload key of the passage text, extra must conditions)
@@ -67,11 +67,11 @@ class ZoneCatalog:
         self._lock = threading.Lock()
 
     # ---------- documents ----------
-    def _points(self, collection: str, flt):
+    def _points(self, collection: str, flt, payload=True):
         offset = None
         while True:
             try:
-                points, offset = self.client.scroll(collection, scroll_filter=flt, limit=PAGE, offset=offset, with_payload=True, with_vectors=False)
+                points, offset = self.client.scroll(collection, scroll_filter=flt, limit=PAGE, offset=offset, with_payload=payload, with_vectors=False)
             except Exception as error:
                 from qdrant_client.http.exceptions import UnexpectedResponse
                 if isinstance(error, UnexpectedResponse) and error.status_code == 404:
@@ -85,15 +85,28 @@ class ZoneCatalog:
         current_access()  # no shared document/ACL cache; recheck authority on every read
         docs: dict[str, dict] = {}
         for collection, _using, text_key, extra in self.sources:
-            for point in self._points(collection, _zone_filter(zone_names, extra)):
+            for point in self._points(collection, _zone_filter(zone_names, extra), payload=[
+                    'source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','index_state']):
                 p = point.payload or {}
                 ident = identity(collection, p)
                 source_key = f"{collection}:{ident['revision_id']}"
-                current_access().register_payload(source_key, ident["revision_id"], p, ident["source_type"])
+                try:
+                    current_access().register_payload(source_key, ident["revision_id"], p, ident["source_type"])
+                except (ValueError,TypeError): continue
+                except AccessDenied as exc:
+                    if str(exc) == "KM_SOURCE_REFERENCE_INVALID": continue
+                    raise
                 if p.get("index_state") in {"Deleted", "Superseded"} or not permits(source_key, ident["revision_id"]):
                     continue
                 d = docs.get(source_key)
                 if d is None:
+                    details = self.client.retrieve(collection, ids=[point.id], with_payload=True, with_vectors=False)
+                    if not details: continue
+                    p = details[0].payload or {}
+                    if identity(collection,p)['revision_id'] != ident['revision_id'] or p.get('index_state') in {'Deleted','Superseded'}: continue
+                    current_access().register_payload(source_key,ident['revision_id'],p,ident['source_type'])
+                    current_access().require(source_key,ident['revision_id'])
+                    ident = identity(collection,p)
                     d = docs[source_key] = {
                         "revision_id": ident["revision_id"], "family": ident["family"], "version_label": ident["version_label"], "source_type": ident["source_type"],
                         "title": ident["title"], "publisher": SOURCE_ZH.get(ident["source_type"], str(ident["source_type"] or "")),
@@ -145,15 +158,17 @@ class ZoneCatalog:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         flt = Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in doc["_match"]])
         text_key = next(t for c, _u, t, _e in self.sources if c == doc["_collection"])
-        rows = [{"chunk_index": (p.payload or {}).get("chunk_index") or 0, "location_label": location(doc["_collection"], p.payload or {}), "content": (p.payload or {}).get(text_key) or ""}
-                for p in self._points(doc["_collection"], flt)
-                if (p.payload or {}).get("index_state") not in {"Deleted", "Superseded"}
-                and permits(doc["_source_key"], doc["revision_id"])]
+        rows=[]
+        for point in self._points(doc['_collection'],flt):
+            payload=point.payload or {}
+            current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
+            if payload.get('index_state') not in {'Deleted','Superseded'} and permits(doc['_source_key'],doc['revision_id']):
+                rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or ''})
         rows.sort(key=lambda r: r["chunk_index"])
         return rows[:count], len(rows)
 
     # ---------- search ----------
-    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False) -> list[dict]:
+    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None) -> list[dict]:
         docs = {d["_source_key"]: d for d in self.documents(zone_names)}
         if not docs:
             return []
@@ -165,6 +180,13 @@ class ZoneCatalog:
             if not allowed:
                 continue
             flt = _zone_filter(zone_names, extra, True)
+            if filters:
+                from qdrant_client.models import MatchAny, DatetimeRange
+                for key, value in filters.items():
+                    if key in {"date_from", "date_to"} or value is None: continue
+                    flt.must.append(FieldCondition(key=key, match=MatchAny(any=value) if isinstance(value, list) else MatchValue(value=value)))
+                if filters.get("date_from") or filters.get("date_to"):
+                    flt.must.append(FieldCondition(key="started_at", range=DatetimeRange(gte=filters.get("date_from"), lte=filters.get("date_to"))))
             flt.must.append(Filter(should=[Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in d["_match"]]) for d in allowed]))
             try:
                 points = self.client.query_points(collection, query=vector, using=using, query_filter=flt,
@@ -176,6 +198,8 @@ class ZoneCatalog:
                 revision = identity(collection, p)["revision_id"]
                 source_key = f"{collection}:{revision}"
                 doc = docs.get(source_key)
+                if doc is not None:
+                    current_access().register_payload(source_key,revision,p,doc['source_type'])
                 if (doc is not None and p.get("index_state") not in {"Deleted", "Superseded"}
                         and permits(source_key, revision)):
                     hits.append({"score": float(getattr(point, "score", 0) or 0), "doc": doc, "chunk": {

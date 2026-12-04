@@ -455,10 +455,16 @@ def _graph_passages(question, documents):
 
 @router.get('/graph')
 def zone_graph(zone: str,request: Request,keyword: str=Query(default='',max_length=200)):
-    from ..knowledge_sources import graph_results
-    _identity(request);_zone(zone)
+    from ..knowledge_sources import graph_results,legacy_graph_results
+    from ..knowledge_access import current_access
+    _identity(request);_,_,names=_zone(zone)
+    catalog=_catalog();documents=catalog.documents(names)[:40]
+    for doc in documents:
+        chunks,_=catalog.chunks(doc,count=8)
+        doc['_evidence_text']='\n'.join(c['content'] for c in chunks)
+    refs={current_access().references[d['_source_key'],d['revision_id']] for d in documents}
     with _source_graph() as graph:
-        return {'results':graph_results(graph,keyword)}
+        return {'results':(legacy_graph_results(graph,keyword,documents)+graph_results(graph,keyword,source_references=refs))[:20]}
 
 
 @router.get('/equipment/{apparatus_id}/analyses')
