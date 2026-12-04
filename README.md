@@ -14,6 +14,12 @@
 
 修改相關程式檢查與候選介面的瀏覽器契約測試已通過；瀏覽器測試使用合成 API 資料，不代表已部署或真實系統 E2E。既有未解決的來源／身分撤銷問題仍須追蹤，不因本輪介面更新標示修復。
 
+## 既有 DEV 的身分與部署相容性
+
+Configured DA40／TEST 沿用既有 Control OIDC Client、管理員核准綁定及同一個 `(issuer, subject)` 對應。來源角色與身分版本只能由已驗證 OIDC Token 更新；既有綁定若缺欄位，須正常重新登入，不由 Metadata、M2M 查核或常值補權限。權威欄位變更仍使舊 KM Session 失效。
+
+原有內網 Qdrant 沿用已配置的認證方式；已配置的 API key 保留，隔離部署仍要求 key。部署須保留各資料區目前有效的 overrides、資料掛載及模型／Gateway 設定，不直接套用隔離環境的 Client、憑證或資料庫。
+
 ## 本機記憶與公開發布
 
 完整 `PROJECT_MEMORY.md` 是本機接續記憶，受 Git 忽略，不納入公開提交。既有主機保留完整檔供後續 Agent 先讀；新 checkout 若沒有該檔，先讀本節與 [KM 開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)，再建立本機專用記憶，不從歷史提交還原內部操作文件。

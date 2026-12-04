@@ -78,3 +78,26 @@ class PortableSourceTests(unittest.TestCase):
             response=TestClient(app).get('/compute')
         self.assertEqual(response.status_code,403)
         self.assertNotIn('SENTINEL',response.text)
+
+
+class ExistingQdrantConfigurationTests(unittest.TestCase):
+    def _catalog(self, env):
+        from src.web_api import zone_routes
+        from src.collection_registry import CollectionRegistry
+        zone_routes._catalog.cache_clear()
+        self.addCleanup(zone_routes._catalog.cache_clear)
+        with patch.dict(os.environ, env, clear=True), patch('qdrant_client.QdrantClient') as client, patch.object(CollectionRegistry,'from_environment',return_value=SimpleNamespace(sources=lambda:())):
+            result=zone_routes._catalog()
+            return result,client.call_args
+
+    def test_existing_internal_store_without_key_uses_its_configured_authentication(self):
+        _,call=self._catalog({'KM_INSTANCE_ID':'da40','QDRANT_URL':'http://qdrant:6333'})
+        self.assertEqual(call.kwargs,{'url':'http://qdrant:6333','api_key':None,'timeout':10})
+
+    def test_existing_configured_key_is_preserved(self):
+        _,call=self._catalog({'KM_INSTANCE_ID':'test','QDRANT_URL':'http://qdrant:6333','QDRANT_API_KEY':'synthetic-key'})
+        self.assertEqual(call.kwargs['api_key'],'synthetic-key')
+
+    def test_isolated_key_remains_required(self):
+        with self.assertRaises(KeyError):
+            self._catalog({'KM_ENV':'dev_isolated','QDRANT_URL':'http://qdrant:6333'})

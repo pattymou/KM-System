@@ -62,7 +62,10 @@ def _catalog() -> ZoneCatalog:
     from qdrant_client import QdrantClient
     from ..collection_registry import CollectionRegistry
     registry = CollectionRegistry.from_environment()
-    client = QdrantClient(url=os.environ["QDRANT_URL"], api_key=os.environ["QDRANT_API_KEY"], timeout=10)
+    # Existing internal DA40/TEST stores do not use an API key. Preserve their
+    # configured authentication; isolated deployments still require their key.
+    key = os.environ["QDRANT_API_KEY"] if os.getenv("KM_ENV") == "dev_isolated" else os.getenv("QDRANT_API_KEY")
+    client = QdrantClient(url=os.environ["QDRANT_URL"], api_key=key, timeout=10)
     def encode(texts):
         return _embedding_model().encode(texts)
     return ZoneCatalog(client, encode, sources=registry.sources())
