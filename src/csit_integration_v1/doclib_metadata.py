@@ -267,3 +267,14 @@ def zone_fields(source_type,classification_names,semantic,text):
     sem=clean_semantic(semantic,text)
     return {**zone_payload(source_type,classification_names,sem["documentType"],sem["zone_hint"]),"document_type":sem["documentType"],"summary":sem["summary"],
             "zone_suggestion":ZONE_BY_ID.get(sem["zone_hint"]),"technology_tag":sem["technology"],"keywords":sem["keywords"],"indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def classification_payload(semantic, text):
+    """Reuse the validated callback metadata for browse labels in the index.
+
+    These labels are never an access policy or a CSIT classification override.
+    No additional extraction/model call is made here.
+    """
+    clean=clean_semantic(semantic,text)
+    return {'title':clean['title'],'document_type':clean['documentType'],'summary':clean['summary'],
+            'keywords':clean['keywords'],'technical':{k:clean[k] for k in TECHNICAL_LIST_FIELDS}}

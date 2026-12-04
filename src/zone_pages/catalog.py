@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Callable
 from ..collection_registry import CollectionRegistry
-from ..knowledge_access import AccessDenied, current_access, permits
+from ..knowledge_access import AccessDenied, current_access
 SOURCES = CollectionRegistry.from_environment().sources()  # legacy callers; runtime instances resolve their own registry
 
 # (collection, named vector or None, payload key of the passage text, extra must conditions)
@@ -28,6 +28,16 @@ PER_SUBJECT = 3
 STOPWORDS = {"the", "and", "or", "vs", "of", "in", "to", "is", "are", "what", "which", "how", "for", "with", "on", "a", "an", "pass", "fail", "test", "report"}
 
 
+def _permitted(key, revision):
+    try:
+        current_access().require(key,revision)
+        return True
+    except AccessDenied as exc:
+        if str(exc) in {'KM_SOURCE_ACCESS_DENIED','KM_DEPARTMENT_ACCESS_DENIED','KM_REPORT_NOT_PUBLISHED','KM_REPORT_VERSION_RETIRED'}:
+            return False
+        raise  # Authority outages/invalid policies must not look like zero documents.
+
+
 def _date(value: Any) -> str | None:
     return str(value)[:10] if value else None
 
@@ -43,14 +53,14 @@ def identity(collection: str, p: dict[str, Any]) -> dict[str, Any]:
                 [("document_id", p.get("document_id")), ("document_version", p.get("document_version"))]}
     if p.get("source_type") == "TestReport" and not p.get("source_entity_id") or collection == "knowledge_base":
         doc, ver = p.get("document_id"), p.get("document_version")
-        return {"revision_id": f"{doc}:v{ver}", "family": str(doc), "version_label": f"v{ver}", "source_type": "TestReport", "title": p.get("doc_name") or str(doc),
+        return {"revision_id": f"{doc}:v{ver}", "family": str(doc), "version_label": f"v{ver}", "source_type": "TestReport", "title": p.get("display_name") or p.get("title") or p.get("doc_name") or str(doc),
                 "match": [("document_id", doc), ("document_version", ver)]}
     if p.get("source_entity_id"):                               # v1.4 sources
         doc, ver = p.get("document_id"), p.get("document_version")
         return {"revision_id": f"{doc}:v{ver}", "family": str(p["source_entity_id"]), "version_label": f"v{ver}", "source_type": p.get("source_type"),
-                "title": p.get("doc_name") or str(doc), "match": [("source_entity_id", p["source_entity_id"]), ("document_id", doc), ("document_version", ver)]}
+                "title": p.get("display_name") or p.get("title") or p.get("doc_name") or str(doc), "match": [("source_entity_id", p["source_entity_id"]), ("document_id", doc), ("document_version", ver)]}
     fid = str(p.get("document_file_id"))                         # v1.3 library file
-    return {"revision_id": fid, "family": fid, "version_label": "v1", "source_type": p.get("source_type") or "DocumentLibraryFile", "title": p.get("doc_name") or fid,
+    return {"revision_id": fid, "family": fid, "version_label": "v1", "source_type": p.get("source_type") or "DocumentLibraryFile", "title": p.get("display_name") or p.get("title") or p.get("doc_name") or fid,
             "match": [("document_file_id", fid)]}
 
 
@@ -96,7 +106,7 @@ class ZoneCatalog:
                 except AccessDenied as exc:
                     if str(exc) == "KM_SOURCE_REFERENCE_INVALID": continue
                     raise
-                if p.get("index_state") in {"Deleted", "Superseded"} or not permits(source_key, ident["revision_id"]):
+                if p.get("index_state") in {"Deleted", "Superseded"} or not _permitted(source_key, ident["revision_id"]):
                     continue
                 d = docs.get(source_key)
                 if d is None:
@@ -114,6 +124,10 @@ class ZoneCatalog:
                         "keywords": list(p.get("keywords") or []), "indexed_at": p.get("indexed_at"), "superseded_at": p.get("superseded_at"),
                         "analysis_eligible": p.get("index_state") != "Superseded", "topic_zone": p.get("topic_zone"), "zone_basis": p.get("zone_basis"),
                         "classification": p.get("classification") or {}, "chunks": 0, "_source_key": source_key, "_collection": collection, "_match": ident["match"]}
+                    from .classification import project
+                    d['classification_values']=project(p,domain=p.get('topic_zone') or UNCLASSIFIED,
+                        source_group='csit_report' if ident['source_type']=='TestReport' else 'csit_document',
+                        document_type=TYPE_ZH.get(d['document_type'],'其他') if d['document_type'] else '其他')
                 d["chunks"] += 1
                 for field in ("summary", "indexed_at", "document_type", "superseded_at"):   # the first point may predate a later one that carries the field
                     if not d.get(field) and p.get(field):
@@ -162,17 +176,19 @@ class ZoneCatalog:
         for point in self._points(doc['_collection'],flt):
             payload=point.payload or {}
             current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
-            if payload.get('index_state') not in {'Deleted','Superseded'} and permits(doc['_source_key'],doc['revision_id']):
+            if payload.get('index_state') not in {'Deleted','Superseded'} and _permitted(doc['_source_key'],doc['revision_id']):
                 rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or ''})
         rows.sort(key=lambda r: r["chunk_index"])
         return rows[:count], len(rows)
 
     # ---------- search ----------
-    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None) -> list[dict]:
-        docs = {d["_source_key"]: d for d in self.documents(zone_names)}
+    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None, *, mode: str = 'semantic', documents: list[dict] | None = None) -> list[dict]:
+        if mode not in {'keyword','semantic','hybrid'}:raise ValueError('invalid search mode')
+        docs = {d["_source_key"]: d for d in (self.documents(zone_names) if documents is None else documents)}
+        for d in docs.values():current_access().require(d['_source_key'],d['revision_id'])
         if not docs:
             return []
-        vector = list(map(float, self.encode([query])[0]))
+        vector = list(map(float, self.encode([query])[0])) if mode != 'keyword' else None
         hits = []
         for collection, using, text_key, extra in self.sources:
             from qdrant_client.models import FieldCondition, Filter, MatchValue
@@ -188,22 +204,44 @@ class ZoneCatalog:
                 if filters.get("date_from") or filters.get("date_to"):
                     flt.must.append(FieldCondition(key="started_at", range=DatetimeRange(gte=filters.get("date_from"), lte=filters.get("date_to"))))
             flt.must.append(Filter(should=[Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in d["_match"]]) for d in allowed]))
-            try:
-                points = self.client.query_points(collection, query=vector, using=using, query_filter=flt,
-                                                  limit=CANDIDATES, with_payload=True).points
-            except Exception:
-                raise RuntimeError("KM_VECTOR_READ_FAILED") from None
-            for point in points:
-                p = point.payload or {}
-                revision = identity(collection, p)["revision_id"]
-                source_key = f"{collection}:{revision}"
-                doc = docs.get(source_key)
-                if doc is not None:
+            rankings=[]
+            if mode != 'keyword':
+                try:
+                    points = self.client.query_points(collection, query=vector, using=using, query_filter=flt,
+                                                      limit=CANDIDATES, with_payload=True).points
+                except Exception:
+                    raise RuntimeError("KM_VECTOR_READ_FAILED") from None
+                rankings.append(('vector',points))
+            if mode != 'semantic':
+                terms=re.findall(r'[a-z0-9][a-z0-9._-]*|[一-鿿]',query.casefold())
+                lexical=[]
+                for n,point in enumerate(self._points(collection,flt)):
+                    if n>=2000:raise RuntimeError('KM_KEYWORD_SCOPE_LIMIT')
+                    payload=point.payload or {}
+                    revision=identity(collection,payload)['revision_id'];source_key=f'{collection}:{revision}'
+                    doc=docs.get(source_key)
+                    if doc is None or payload.get('index_state') in {'Deleted','Superseded'}:continue
+                    current_access().register_payload(source_key,revision,payload,doc['source_type'])
+                    current_access().require(source_key,revision)
+                    text=str(payload.get(text_key) or '').casefold()
+                    score=sum(text.count(term) for term in terms)
+                    if score:lexical.append((score,point))
+                lexical.sort(key=lambda v:(-v[0],str(v[1].id)))
+                rankings.append(('fulltext',[p for _,p in lexical[:CANDIDATES]]))
+            fused={}
+            for method,points in rankings:
+                for rank,point in enumerate(points,1):
+                    p=point.payload or {};revision=identity(collection,p)['revision_id']
+                    source_key=f'{collection}:{revision}';doc=docs.get(source_key)
+                    if doc is None or p.get('index_state') in {'Deleted','Superseded'}:continue
                     current_access().register_payload(source_key,revision,p,doc['source_type'])
-                if (doc is not None and p.get("index_state") not in {"Deleted", "Superseded"}
-                        and permits(source_key, revision)):
-                    hits.append({"score": float(getattr(point, "score", 0) or 0), "doc": doc, "chunk": {
-                        "chunk_index": p.get("chunk_index") or 0, "location_label": location(collection, p), "content": p.get(text_key) or ""}})
+                    current_access().require(source_key,revision)
+                    key=str(point.id)
+                    hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
+                        'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or ''}})
+                    hit['matched_by'].append(method)
+                    hit['score']+=1.0/(60+rank) if mode=='hybrid' else (float(getattr(point,'score',0) or 0) if method=='vector' else 1.0/rank)
+            hits.extend(fused.values())
         hits.sort(key=lambda h: h["score"], reverse=True)
         return spread(hits, query, top_k)
 

@@ -63,46 +63,16 @@ def _llm_complete():
     return lambda messages: client.chat(messages, temperature=0.1)
 
 
-def _csit_report_zones(tokens: list[str]) -> list[dict]:
-    """CSIT test reports (km_test.report_package, read-only role) whose document id contains a name from the question: they all live in the product verification zone, whatever test type their file name carries."""
-    dsn_file = os.getenv("KM_RCA_DSN_FILE")
-    if not dsn_file:
-        return []
-    try:
-        import psycopg
-        dsn = Path(dsn_file).read_text().strip()
-        found = 0
-        with psycopg.connect(dsn, autocommit=True, connect_timeout=3) as conn:
-            for token in tokens:
-                like = "%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-                row = conn.execute("SELECT count(DISTINCT document_id) FROM km_test.report_package WHERE document_id ILIKE %s", (like,)).fetchone()
-                found = max(found, int(row[0] or 0))
-    except Exception:  # noqa: BLE001 - no report store: the other lookups and the model still answer
-        return []
-    return [{"id": "csit", "count": found}] if found else []
-
-
-def _entity_zones(question: str) -> list[dict]:
-    """Zones whose imported legacy documents mention a model / project name found in the question (needs the legacy import and its graph)."""
-    tokens = [t for t in MODEL_TOKEN.findall(question) if len(t) >= 5][:3]
-    if not tokens:
-        return []
-    reports = _csit_report_zones(tokens)
-    if reports:  # a test report named in the question: its zone is known, no need to ask the model
-        return reports
-    from .legacy_routes import ZONE_NAMES, _catalogue
-    by_name = {name: zone_id for zone_id, name in ZONE_NAMES.items()}
-    counts: dict[str, int] = {}
-    for token in tokens:
-        # a name the documents mention, or part of a document's title (a seminar named "date_host_name" is found by the name, wherever its content put it)
-        rows = _catalogue()._run("MATCH (d:LegacyDocument) OPTIONAL MATCH (d)-[:MENTIONS]->(e:LegacyEntity) "
-                                 "WITH d, e WHERE toLower(e.name) CONTAINS toLower($t) OR toLower(d.title) CONTAINS toLower($t) "
-                                 "RETURN d.topic_zone AS zone, count(DISTINCT d) AS n", t=token)
-        for row in rows:
-            zone_id = by_name.get(row["zone"])
-            if zone_id:
-                counts[zone_id] = counts.get(zone_id, 0) + int(row["n"])
-    return [{"id": zone_id, "count": n} for zone_id, n in sorted(counts.items(), key=lambda kv: -kv[1])]
+def _entity_zones(question: str, documents: list[dict]) -> list[dict]:
+    """Count only metadata already authorized by the source adapters."""
+    tokens=[t.casefold() for t in MODEL_TOKEN.findall(question) if len(t)>=5][:3]
+    counts={}
+    for doc in documents:
+        text=(str(doc.get('title') or '')+' '+str(doc.get('classification_values') or {})).casefold()
+        if tokens and any(token in text for token in tokens):
+            zone='csit' if doc['_zone_id']=='verification' else doc['_zone_id']
+            counts[zone]=counts.get(zone,0)+1
+    return [{'id':zone,'count':n} for zone,n in sorted(counts.items(),key=lambda kv:-kv[1])]
 
 
 @router.post("/route")
@@ -124,11 +94,27 @@ async def keeper_route(body: RouteBody, request: Request):
                 complete = _llm_complete()
             except Exception:  # noqa: BLE001 - not configured: keywords only
                 complete = None
-        out = routing.route(body.question, complete, _zones(), body.stats, entity_zones=_entity_zones)
+        from .knowledge_browse import _readable, _overview
+        from ..knowledge_access import _context
+        with _readable(identity,'all','') as (documents,status,_):
+            stats={z['id']:{'week':z['week'],'todo':0} for z in _overview(documents,status)['zones']}
+            def bounded(messages):
+                context=_context.get()
+                if context:context.revalidate()
+                value=complete(messages)
+                if context:context.revalidate()
+                return value
+            catalogue=[{**z,'simulated':False} for z in _zones()]
+            out = routing.route(body.question, bounded if complete else None, catalogue, stats,
+                                entity_zones=lambda q:_entity_zones(q,documents))
         if isinstance(out, dict):
+            out['source_note']='僅依目前可讀來源導覽；專區用途不代表文件存取權。'
+            out['answer']=str(out.get('answer') or '')+'\n'+out['source_note']
             out["llm"] = {"profile": profile.id, "label": profile.label}
             if custom is not None and getattr(custom, "state", {}).get("failed"):
                 out["llm"]["failed"] = True       # the chosen model did not answer; the page says so and suggests the automatic model
         return out
 
-    return await run_in_threadpool(work)
+    from ..knowledge_access import AccessDenied
+    try:return await run_in_threadpool(work)
+    except AccessDenied as exc:raise HTTPException(403,str(exc)) from None

@@ -2,6 +2,12 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-04 Owner 功能 Phase 2 與既有 DEV 更新授權（優先適用）
+
+接續既有操作介面與知識分類，重用現有專區、CSIT 權威分類、Shared Identity、來源 ACL、資料庫與核准 Gateway。補齊三類知識來源的整合瀏覽、動態分類及搜尋；不另建固定分類樹、資料副本、環境或服務。完成必要的增量前端 Build、修改相關檢查、Commit 及既有 Public Repository 的普通 Push，完整本機記憶持續忽略。
+
+Owner 最新追加核准沿既有 3030 DEV 部署方式更新與必要啟動檢查，取代前則本輪不部署的限制。保留資料、身分、CSIT 介接、HTTPS 與 Gateway；不重跑已通過測試、完整 E2E、接管或 Rollback 演練，不擴充額外隔離入口、不開始功能 Phase 3、不修改真正 Production。實際部署若有不相容或來源核准阻礙，具體回報，不重建環境、改 Port 或繞過來源與安全 Gate。歷史接手階段不是本輪新前置。
+
 ## 2026-12-04 Owner Git 公開發布整理授權（優先適用）
 
 本次僅整理既有發布阻礙，不修改功能、不執行Build／E2E／回歸、不改Runtime。沿用既有Public Repository與任務branch，不新建Repository或改可見性。已核准在保全原始Commit與完整本機記憶後，只重建尚未發布的Commit，排除內部操作文件，逐檔確認其餘程式內容不變，通過既有公開發布Gate後普通fast-forward push；不重寫Remote、不force push、不繞過hook。

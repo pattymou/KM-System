@@ -222,7 +222,7 @@
       "id": "admin",
       "name": "部門與公司文管專區",
       "url": "/zones/admin/",
-      "summary": "部門與公司的內部管理文件：Time Report、Weekly Report、內部雜項、人事行政、採購請款與組織架構。不分權限，所有使用者都可以看到。",
+      "summary": "部門與公司的內部管理文件：Time Report、Weekly Report、內部雜項、人事行政、採購請款與組織架構。文件是否可讀依來源權限即時判定，管理角色不會自動取得跨部門權限。",
       "covers": [
         "Time Report",
         "Weekly Report（存放於檔案者）",

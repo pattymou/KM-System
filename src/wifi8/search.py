@@ -82,6 +82,7 @@ class SearchOptions:
     revision_ids: tuple[str, ...] = ()
     figure_focus: bool | None = None  # None: decided from the query text (figure_intent)
     context: str = ""  # the user's question when ``query`` is the agent's own rewrite; document names in it count too
+    mode: str = "hybrid"
 
 
 class SearchUnavailable(RuntimeError):
@@ -137,7 +138,7 @@ class Wifi8Search:
             if re.search(r"(?<![a-z0-9])" + re.escape(name.casefold()) + r"(?![a-z0-9])", lowered):
                 publishers.add(name)  # a named vendor is an explicit filter, as in Wi-Fi8
         revisions = set(options.revision_ids)
-        for wfa_id in _WFA_ID.findall(query):
+        for wfa_id in ([] if options.revision_ids else _WFA_ID.findall(query)):
             revisions |= {rid for rid, d in documents.items() if str(d.get("wfa_document_id") or "") == wfa_id}
         return SearchOptions(**{**options.__dict__, "publishers": tuple(sorted(publishers)), "revision_ids": tuple(sorted(revisions))})
 
@@ -191,8 +192,9 @@ class Wifi8Search:
     def search(self, query: str, options: SearchOptions | None = None) -> dict[str, Any]:
         documents = self._documents()
         options = self._resolve(query, options or SearchOptions(), documents)
-        lexical = self.lexical(query, options)
-        vector = self.vector(query, options)
+        if options.mode not in {'keyword','semantic','hybrid'}:raise ValueError('invalid search mode')
+        lexical = self.lexical(query, options) if options.mode != 'semantic' else []
+        vector = self.vector(query, options) if options.mode != 'keyword' else []
         scores: dict[str, float] = {}
         for ranking in (lexical, vector):
             for rank, point_id in enumerate(ranking, 1):

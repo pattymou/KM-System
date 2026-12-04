@@ -302,3 +302,26 @@ def test_identical_text_is_kept_when_history_is_requested_or_the_document_is_nam
     assert history["duplicates_hidden"] == 0
     named = agendas.search("PF3 agenda Blind Poll launched questionnaire", SearchOptions(top_k=10))
     assert "ag3" in {r["revision_id"] for r in named["results"]}
+
+
+def test_explicit_document_scope_is_not_expanded_by_a_query_document_number(engine):
+    search, *_ = engine
+    result = search.search('104438 ELR', SearchOptions(revision_ids=('mesh',), mode='keyword'))
+    assert result['filters']['revision_ids'] == ['mesh']
+    assert all(r['revision_id']=='mesh' for r in result['results'])
+
+
+def test_keyword_search_does_not_call_vector_encoder(engine, monkeypatch):
+    search, *_ = engine
+    def forbidden(*a, **k):raise AssertionError('keyword search must not embed')
+    monkeypatch.setattr(search,'encoder',forbidden)
+    result=search.search('ELR',SearchOptions(mode='keyword'))
+    assert result['results'] and all(r['matched_by']==['fulltext'] for r in result['results'])
+
+
+def test_semantic_search_does_not_query_the_sparse_retriever(engine, monkeypatch):
+    search, *_ = engine
+    def forbidden(*a, **k):raise AssertionError('semantic search must not query sparse index')
+    monkeypatch.setattr(search,'lexical',forbidden)
+    result=search.search('ELR uplink',SearchOptions(mode='semantic'))
+    assert result['results'] and all(r['matched_by']==['vector'] for r in result['results'])

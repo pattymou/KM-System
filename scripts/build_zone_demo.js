@@ -30,6 +30,57 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Incremental build of the existing live pages; keep every previous hashed asset.
+// The legacy demo generator below is deliberately not used for this mode.
+if (process.argv.includes('--knowledge-browser')) {
+  const asset = (dir, name, code) => {
+    const file = `${name}.${blobHash(Buffer.from(code))}.js`;
+    fs.writeFileSync(path.join(dir,file),code); return file;
+  };
+  const browserFile = asset(root,'knowledge-browser',read(path.join(src,'knowledge-browser.js')));
+  const pages = [path.join(wifi,'index.html'), ...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  const replaceScript = (html, ref, newRef) => html.replace(ref,newRef);
+  for (const page of pages) {
+    let html = read(page);
+    const found = html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[0-9a-f]{12}\.js)"/);
+    if (!found) continue;
+    const old = read(path.join(root,found[1]));
+    const pattern = /  async function renderDocuments\(token\) \{[\s\S]*?\n  \}\n\n  \/\/ Figures/;
+    if (!pattern.test(old)) throw new Error('Live document page entry changed: '+page);
+    const code = old.replace(pattern,`  async function renderDocuments(token) {
+    await window.KMKnowledgeBrowser.mount(content,{zone:document.documentElement.dataset.zone || 'wifi'});
+  }
+
+  // Figures`);
+    const dir = found[1].startsWith('/wifi8/') ? wifi : out;
+    const name = dir === wifi ? 'wifi8' : 'zone';
+    const file = asset(dir,name,code);
+    const ref = '/' + path.relative(root,path.join(dir,file));
+    html = replaceScript(html,found[1],ref);
+    html = html.replace(/  <script src="\/knowledge-browser\.[0-9a-f]{12}\.js" defer><\/script>\n/g,'');
+    html = html.replace(`  <script src="${ref}"`,`  <script src="/${browserFile}" defer></script>
+  <script src="${ref}"`);
+    html = html.replace('示範資料 · 內容依目前匯入版本提供','內容依目前來源授權提供');
+    fs.writeFileSync(page,html);
+  }
+  const hubCode = `(() => {
+'use strict';
+${['hub-1-data.js','hub-2-view.js'].map(f=>read(path.join(src,f))).join('\n')}
+})();
+`;
+  const hubFile = asset(out,'hub',hubCode);
+  const hubPage = path.join(root,'hub','index.html');
+  let hub = read(hubPage).replace(/  <script src="\/zones\/zones-data\.[0-9a-f]{12}\.js" defer><\/script>\n/,'');
+  hub = hub.replace(/  <script src="\/knowledge-browser\.[0-9a-f]{12}\.js" defer><\/script>\n/g,'');
+  hub = hub.replace(/  <script src="\/zones\/hub\.[0-9a-f]{12}\.js" defer><\/script>/,`  <script src="/${browserFile}" defer></script>
+  <script src="/zones/${hubFile}" defer></script>`);
+  hub = hub.replace('除 WiFi 專區外，其餘專區為示範資料','來源、數量及分類依目前登入權限提供');
+  hub = hub.replace('大家最近在問<small>','常見查詢範例<small>');
+  fs.writeFileSync(hubPage,hub);
+  console.log(JSON.stringify({browserFile,hubFile,pages:pages.length,priorAssetsPreserved:true}));
+  process.exit(0);
+}
+
 const wifiFiles = fs.readdirSync(wifi);
 const jsName = wifiFiles.find((f) => /^wifi8\.[0-9a-f]{12}\.js$/.test(f));
 const cssName = wifiFiles.find((f) => /^wifi8\.[0-9a-f]{12}\.css$/.test(f));

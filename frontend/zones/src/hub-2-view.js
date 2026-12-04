@@ -3,7 +3,7 @@ const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (value) => Number(value || 0).toLocaleString('zh-TW');
 const day = (time) => (time ? new Date(time).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }) : '');
-const label = (id) => META[id].label;
+const label = (id) => META[id].label || '讀取中';
 const EVENT = { new_document: ['新增', ''], superseded: ['被新版取代', 'warn'], removed: ['已移除', 'gone'] };
 const hub = { data: null, zone: 'all', more: {} };
 // CPE 與 Smallcell 歸在 4G/5G 知識專區底下（與原本的選單一致）
@@ -16,7 +16,7 @@ function navItem(id, children) {
   return children.length ? `${link}<div class="nav-subs" hidden>${children.map((c) => navItem(c, [])).join('')}</div>` : link;
 }
 function renderNav() {
-  $('#primary-nav').innerHTML = `<section class="nav-group"><p class="nav-label">知識中樞</p><a class="nav-item active" href="/hub/" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span><span>首頁總覽</span></a></section>`
+  $('#primary-nav').innerHTML = `<section class="nav-group"><p class="nav-label">知識中樞</p><a class="nav-item active" href="/hub/" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span><span>首頁總覽</span></a><a class="nav-item" href="/hub/#documents"><span class="nav-icon" aria-hidden="true">▤</span><span>全部文件與分類</span></a></section>`
     + GROUPS.map((g) => `<section class="nav-group"><p class="nav-label">${g.label}</p>${g.ids.filter((id) => !SUB_OF[id]).map((id) => navItem(id, g.ids.filter((c) => SUB_OF[c] === id))).join('')}</section>`).join('');
   document.querySelectorAll('.nav-parent').forEach((parent) => parent.addEventListener('click', (event) => {
     const subs = parent.nextElementSibling;
@@ -29,19 +29,26 @@ function card(id, s) {
   const m = META[id]; const warn = s.attention.length;
   const stat = (value, name, tone = '') => `<div class="hub-stat ${tone}"><strong>${s.ok ? num(value) : '—'}</strong><small>${name}</small></div>`;
   const latest = !s.ok ? '暫時無法讀取這個專區的資料' : s.latest ? `最新：${esc(s.latest.title)}（${day(s.latest.time)}）` : '近期沒有更新';
-  return `<article class="hub-card" data-zone="${id}"><div class="hub-card-head"><span class="hub-icon" aria-hidden="true">${m.icon}</span><div><h3>${esc(m.label)}</h3><p>${esc(m.tagline)}</p></div><span class="hub-tag ${m.live ? 'live' : 'demo'}">${m.live ? '即時' : '示範'}</span></div>
-    <div class="hub-stats">${stat(s.current, '有效來源檔案')}${stat(s.history, '舊版來源檔案')}${stat(s.week, '本週更新')}${stat(warn, '待處理', s.attention.some((a) => a.level === 'warning') ? 'warn' : '')}</div>
+  return `<article class="hub-card" data-zone="${id}"><div class="hub-card-head"><span class="hub-icon" aria-hidden="true">${m.icon}</span><div><h3>${esc(m.label)}</h3><p>${esc(m.tagline)}</p></div><span class="hub-tag ${m.live ? 'live' : 'demo'}">${s.ok ? '可讀來源' : '尚未可用'}</span></div>
+    <div class="hub-stats">${stat(s.current, '可讀文件／資訊')}${stat(s.history, '可讀歷史版本')}${stat(s.week, '近七日資料')}${stat(warn, '待處理', s.attention.some((a) => a.level === 'warning') ? 'warn' : '')}</div>
     <p class="hub-latest">${latest}</p>
     <div class="hub-actions"><a class="primary-button" href="${zoneUrl(id)}">進入專區</a><a class="secondary-button" href="${zoneUrl(id, 'ai')}">直接提問</a></div></article>`;
 }
 function panel(title, body, hint = '') { return `<section class="panel hub-section"><div class="panel-heading"><div><h2>${title}</h2>${hint ? `<span>${hint}</span>` : ''}</div></div>${body}</section>`; }
 
 function renderPage() {
+  renderNav(); initFaq();
   const all = Object.values(hub.data);
-  const sum = (key) => all.reduce((n, s) => n + (s.ok ? s[key] : 0), 0);
-  $('#zone-status').textContent = `${all.length} 個專區`;
+  $('#zone-status').textContent = `${all.length} 個專區 · 依登入權限`;
   $('#page-updated').textContent = new Date().toLocaleString('zh-TW', { hour12: false });
+  if (location.hash === '#documents') {
+    window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});
+  } else {
+    $('#hub-body').innerHTML = panel('三類知識來源', `<div class="hub-grid">${sourceOverview.map(s=>`<article class="hub-card"><h3>${esc(s.label)}</h3><p>${['ok','partial'].includes(s.status) ? `${num(s.count)} 筆目前可讀資料${s.status==='partial' ? '（部分來源）' : ''}` : '目前尚無可讀連線或未選取'}</p><a class="primary-button" href="/hub/?source_group=${encodeURIComponent(s.id)}#documents">分類瀏覽與搜尋</a></article>`).join('')}</div>`)
+      + panel('知識專區', `<div class="hub-grid">${Object.keys(hub.data).map(id=>card(id,hub.data[id])).join('')}</div>`);
+  }
 }
+window.addEventListener('hashchange',()=>{if(hub.data)renderPage();});
 
 const feedCard = (meta, title, text) => `<article class="feed-card"><div class="feed-meta">${meta}</div><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}</article>`;
 const SHOW = { few: 5, many: 14 };
@@ -58,7 +65,7 @@ function renderFeed() {
   digest.innerHTML = (highlights.length ? `<div class="feed-card"><div class="feed-section">各專區本週重點</div><ul class="feed-highlights">${highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : '')
     + shownItems.map((i) => feedCard(`<span class="feed-badge">${esc(label(i.zone))}</span><span>${esc(i.source || '')}</span><span>${day(i.time)}</span>${i.older ? '<span class="feed-badge warn">較早</span>' : ''}`, i.title, i.summary)).join('')
     + more('digest', items.length) + (items.length || highlights.length ? '' : '<p class="feed-empty">這個專區近期沒有更新消息。</p>')
-    + '<p class="feed-note">WiFi 專區為每日 08:00 更新的即時資料，其餘專區為示範資料。</p>';
+    + '<p class="feed-note">每日外部資訊與文件更新沿既有來源讀取；內容與統計依目前登入權限提供。</p>';
   const events = all.filter(mine).flatMap((s) => s.events).sort((a, b) => b.time - a.time).slice(0, SHOW.many);
   const shownEvents = hub.more.docs ? events : events.slice(0, SHOW.few);
   docs.innerHTML = shownEvents.map((e) => { const [name, tone] = EVENT[e.type] || [e.type, '']; return feedCard(`<span class="feed-badge ${tone}">${name}</span><span class="feed-badge">${esc(label(e.zone))}</span><span>${day(e.time)}</span>`, e.title, [e.role, e.version].filter(Boolean).join(' · ')); }).join('')
@@ -119,7 +126,7 @@ function initAsk() {
 }
 async function refresh() {
   try { hub.data = await loadAll(); renderPage(); renderFeed(); }
-  catch (error) { $('#hub-body').innerHTML = `<div class="error-card" role="alert"><strong>載入失敗</strong><p>${esc(error.message)}</p></div>`; }
+  catch (error) { hub.data = null; sourceOverview = []; $('#zone-status').textContent = '來源暫時無法讀取'; $('#hub-news-digest').textContent = ''; $('#hub-news-docs').textContent = ''; $('#hub-body').innerHTML = `<div class="error-card" role="alert"><strong>載入失敗</strong><p>${esc(error.message)}</p></div>`; }
   $('#app').setAttribute('aria-busy', 'false');
 }
 /* "What people are asking": a hand-kept list (edit here). Each item opens its zone's assistant with the question already typed in (not sent). */
@@ -133,7 +140,7 @@ const FAQ = [
 ].filter((item) => typeof META !== 'undefined' && META[item.zone]);
 function initFaq() {
   const box = $('#hub-faq-list'); if (!box) return;
-  box.innerHTML = FAQ.map((item) => `<a class="hub-faq-item" href="${META[item.zone].url}?q=${encodeURIComponent(item.q)}#/ai"><span class="hub-faq-zone">${esc(shortZone(item.zone))}</span><span class="hub-faq-q">${esc(item.q)}</span></a>`).join('');
+  box.innerHTML = FAQ.map((item) => `<a class="hub-faq-item" href="${META[item.zone].url || '/zones/'+item.zone+'/'}?q=${encodeURIComponent(item.q)}#/ai"><span class="hub-faq-zone">${esc(shortZone(item.zone))}</span><span class="hub-faq-q">${esc(item.q)}</span></a>`).join('');
 }
 renderNav(); initFeed(); initAsk(); initFaq();
 $('#nav-toggle').addEventListener('click', () => { const open = $('#primary-nav').classList.toggle('open'); $('#nav-toggle').setAttribute('aria-expanded', String(open)); });

@@ -217,7 +217,8 @@ class V2QdrantWriter:
         cls={k:(v or {}).get("name") for k,v in (req.get("classification") or {}).items() if isinstance(v,dict) or v is None}
         ids={k:(v or {}).get("id") for k,v in (req.get("classification") or {}).items() if isinstance(v,dict) or v is None}
         src=req.get("source") or {}
-        extra={"classification":cls,"classification_ids":ids,**zone_fields(job["source_type"],cls,semantic,text),**(overrides or {})}
+        from .doclib_metadata import classification_payload
+        extra={**classification_payload(semantic,text),"classification":cls,"classification_ids":ids,**zone_fields(job["source_type"],cls,semantic,text),**(overrides or {})}
         # A re-ingest of the same version replaces its points instead of accumulating stale ones.
         self.client.delete(self.collection,points_selector=self.flt(job["source_entity_id"],job["document_id"],job["version"]),wait=True)
         points=[PointStruct(id=stable_id("CSIT",job["source_type"],str(job["source_entity_id"]),str(job["document_id"]),job["version"],job["expected_sha256"],"chunk",i),
@@ -340,6 +341,9 @@ class V2Pipeline:
         self.repo.phase_job(job,"Qdrant")
         policy=policy_check()
         overrides=self.repo.overrides_job(job)
+        if report:
+            overrides={**overrides,'document_type':'TestReport','dut_model':package['test_run']['dut_model'],
+                       'test_items':list(dict.fromkeys(r['item_label'] for r in package['results']))}
         if policy:overrides={**overrides,"access_policy":policy,"permission_version":policy["permissionVersion"],"policy_hash":policy["policyHash"]}
         try:
             indexed=self.qdrant.write(extraction.text,job,overrides,semantic)

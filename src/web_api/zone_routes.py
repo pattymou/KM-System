@@ -30,7 +30,7 @@ from .knowledge_boundary import source_authorization
 
 logger = logging.getLogger("km.zones")
 router = APIRouter(prefix="/api/zones/{zone}", tags=["Knowledge zones"], dependencies=[Depends(source_authorization, scope="function")])
-PAGES = {PAGE_KEY.get(z, z): z for z in ZONE_BY_ID if z != "wifi"}      # page id -> zone id (the page "csit" is 產品驗證專區)
+PAGES = {PAGE_KEY.get(z, z): z for z in ZONE_BY_ID}      # page id -> zone id (the page "csit" is 產品驗證專區)
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
 
 
