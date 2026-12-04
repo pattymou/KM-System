@@ -47,11 +47,23 @@ if (process.argv.includes('--knowledge-browser')) {
     const old = read(path.join(root,found[1]));
     const pattern = /  async function renderDocuments\(token\) \{[\s\S]*?\n  \}\n\n  \/\/ Figures/;
     if (!pattern.test(old)) throw new Error('Live document page entry changed: '+page);
-    const code = old.replace(pattern,`  async function renderDocuments(token) {
+    let code = old.replace(pattern,`  async function renderDocuments(token) {
     await window.KMKnowledgeBrowser.mount(content,{zone:document.documentElement.dataset.zone || 'wifi'});
   }
 
   // Figures`);
+    // Preserve the deployed table-aware renderer; carry source task IDs to
+    // the trusted export API for both fresh answers and restored history.
+    if (code.includes('function assistantMessage(html)')) {
+      code = code.replace('function assistantMessage(html)', "function assistantMessage(html, taskId = '')");
+      code = code.replace('return `<div class="message assistant markdown"${html.includes', 'return `<div class="message assistant markdown" data-km-task="${escapeHtml(taskId)}"${html.includes');
+      code = code.replace('assistantMessage(renderMarkdown(shown))', "assistantMessage(renderMarkdown(shown), value.task_id || '')");
+      code = code.replace('assistantMessage(renderMarkdown(m.content))', "assistantMessage(renderMarkdown(m.content), m.task_id || '')");
+    }
+    code = code.replace('assistantMessage(renderMarkdown(t.content))', "assistantMessage(renderMarkdown(t.content), t.task_id || '')");
+    code = code.replace("<div class=\"message assistant markdown\">${renderMarkdown(shown)}", "<div class=\"message assistant markdown\" data-km-task=\"${escapeHtml(value.task_id || '')}\">${renderMarkdown(shown)}");
+    code = code.replace("<div class=\"message assistant markdown\">${renderMarkdown(t.content)}", "<div class=\"message assistant markdown\" data-km-task=\"${escapeHtml(t.task_id || '')}\">${renderMarkdown(t.content)}");
+    code = code.replace("{role:'assistant',content:result.answer_main", "{role:'assistant',task_id:result.task_id,content:result.answer_main");
     const dir = found[1].startsWith('/wifi8/') ? wifi : out;
     const name = dir === wifi ? 'wifi8' : 'zone';
     const file = asset(dir,name,code);
@@ -60,7 +72,7 @@ if (process.argv.includes('--knowledge-browser')) {
     html = html.replace(/  <script src="\/knowledge-browser\.[0-9a-f]{12}\.js" defer><\/script>\n/g,'');
     html = html.replace(`  <script src="${ref}"`,`  <script src="/${browserFile}" defer></script>
   <script src="${ref}"`);
-    html = html.replace('示範資料 · 內容依目前匯入版本提供','內容依目前來源授權提供');
+    html = html.replace('示範資料 · 內容依目前匯入版本提供','內容依目前來源授權提供').replace('內容依目前匯入版本提供','內容依目前來源授權提供');
     fs.writeFileSync(page,html);
   }
   const hubCode = `(() => {
