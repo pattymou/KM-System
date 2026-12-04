@@ -65,6 +65,7 @@ class AccessContext:
     resolve: Callable[[Principal, str, str], ResourceGrant | None]
     references: dict = field(default_factory=dict, compare=False)
     dependencies: set = field(default_factory=set, compare=False)
+    generations: dict = field(default_factory=dict, compare=False)
 
     def register(self, source_key, revision, reference):
         old = self.references.get((source_key, revision))
@@ -111,6 +112,9 @@ class AccessContext:
             allowed = False
         if not allowed:
             raise AccessDenied("KM_DEPARTMENT_ACCESS_DENIED")
+        previous = self.generations.setdefault((source_key, revision), grant.policy_version)
+        if previous != grant.policy_version:
+            raise AccessDenied("KM_SOURCE_GENERATION_CHANGED")
         self.dependencies.add((source_key, revision))
         return grant
 

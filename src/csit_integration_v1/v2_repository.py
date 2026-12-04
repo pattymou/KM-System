@@ -120,7 +120,12 @@ class V2Repository(DocLibRepository, EquipmentAggregateRepository):
     def finish_job(self, job, result, references):
         """Completed is terminal and is written together with its outbox row."""
         with self.connect() as c:
-            self._owned_job(c, job)
+            owned = self._owned_job(c, job)
+            if job['source_type'] == 'TestReport':
+                from .report_publication import publish_predecessor
+                if owned['content_sha256'] != owned['expected_sha256']:
+                    raise IntegrationError('SHA256_MISMATCH', 'Report digest was not verified')
+                publish_predecessor(c, owned, references)
             r = c.execute("""UPDATE km_csit_v2_jobs SET status='Completed',phase='Completed',updated_at=clock_timestamp(),
               completed_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,next_retry_at=NULL,last_error_code=NULL,
               last_error_message=NULL,result_json=%s,storage_references=%s,index_state='Active',supersede_pending=%s

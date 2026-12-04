@@ -91,7 +91,7 @@ def test_images_and_unknown_types_still_fail_in_the_v1_vocabulary(tmp_path):
         assert bad.value.code == "UNSUPPORTED_DOCUMENT_FORMAT", name
 
 
-def test_a_replacement_version_of_a_test_report_fails_clearly_and_leaves_the_old_version_alone(tmp_path):
+def test_report_replacement_without_all_stores_fails_before_touching_old_version(tmp_path):
     from src.csit_integration_v1.v2_pipeline import V2Pipeline
     touched = []
 
@@ -108,4 +108,4 @@ def test_a_replacement_version_of_a_test_report_fails_clearly_and_leaves_the_old
     job = {"source_type": "TestReport", "original_file_name": "SIT-TR-WL-Throughput-X-V2.xlsx", "file_size_bytes": 10}
     with pytest.raises(IntegrationError) as e:
         V2Pipeline(replace(Settings(), storage_root=str(tmp_path)), Repo2(), None, Qdrant()).run(job)
-    assert e.value.code == "REPLACEMENT_NOT_SUPPORTED" and e.value.retryable is False and not touched
+    assert e.value.code == "REPORT_STORES_UNAVAILABLE" and e.value.retryable is True and not touched

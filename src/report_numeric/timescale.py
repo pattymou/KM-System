@@ -50,7 +50,7 @@ def validate(pkg: dict, allowed_metrics: set[tuple[str, str]]) -> list[str]:
     return errors
 
 
-def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool = False, policy: dict | None = None, provision_schema: bool = True) -> dict:
+def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool = False, policy: dict | None = None, provision_schema: bool = True, allow_csit_replace: bool = True) -> dict:
     """Returns counts; raises ConflictError when the same document and version already exist with other content."""
     doc, run = pkg["document"], pkg["test_run"]
     policy = policy or pkg.get("policy") or POLICY
@@ -74,7 +74,7 @@ def write_package(conn, pkg: dict, *, accept_source_errors: bool, replace: bool 
         if existing and existing[0] == content_hash:
             return {"status": "unchanged"}
         # A newer upload of the same CSIT document supersedes it; any other content under the same number and version is a conflict.
-        if existing and run.get("csit_id") and existing[1] == run["csit_id"]:
+        if allow_csit_replace and existing and run.get("csit_id") and existing[1] == run["csit_id"]:
             replace = True
         if existing and not replace:
             raise ConflictError("same document and version with different content; raise the report version or pass replace")

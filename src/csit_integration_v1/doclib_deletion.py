@@ -176,6 +176,13 @@ class DeletionExecutor:
         return n
 
     def run(self,job):
+        if job['source_type']=='TestReport':
+            from .report_publication import store_scope
+            resource=job['resource']
+            with store_scope(self.repo.connect,resource['documentId'],resource['version']):return self._run(job)
+        return self._run(job)
+
+    def _run(self,job):
         self._template_cache.pop(self._source_record(job),None)
         self._template_runs(job) # remember the template identities before the first delete
         stored_copies=self._files(job,lambda is_copy:is_copy)

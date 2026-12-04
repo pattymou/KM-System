@@ -109,12 +109,13 @@ class PolicyFence:
 
 
 class AuthorityClient:
-    def __init__(self, base_url, auth, fence, transport=None):
+    def __init__(self, base_url, auth, fence, transport=None, publication=None):
         from urllib.parse import urlsplit
         parsed=urlsplit(base_url)
         if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('','/'):
             raise AccessDenied("KM_SOURCE_HTTPS_REQUIRED")
         self.base, self.auth, self.fence = base_url.rstrip("/"), auth, fence
+        self.publication = publication
         self.http = httpx.Client(verify=True, follow_redirects=False, timeout=8, transport=transport)
 
     def get(self, path, params=None):
@@ -160,6 +161,7 @@ class AuthorityClient:
 
     def grant(self, principal, ref, source_key, revision):
         policy = self.policy(ref)
+        generation = self.publication.current(ref) if self.publication and ref.source_type == 'TestReport' else 'legacy'
         grants = policy["approvedGrants"]
         scope = {"SharedTechnical":"shared", "DepartmentExclusive":"department", "CsitInternal":"csit_internal"}.get(policy["accessScope"], "unknown")
         explicit = (principal.account.casefold() in {v.strip().casefold() for v in grants["accounts"]}
@@ -169,7 +171,7 @@ class AuthorityClient:
         if scope == "shared": valid = valid and grants["sharedTechnicalApproved"] and ref.source_type not in {"TestReport","VerificationApplicationAttachment"}
         if ref.source_type == "TestReport" and scope != "department": valid = False
         return ResourceGrant(source_key, revision, scope, policy["owningDepartment"] or "", bool(valid), bool(valid),
-                             policy["isCurrentVersion"], f"{policy['permissionVersion']}:{policy['policyHash']}",
+                             policy["isCurrentVersion"], f"{policy['permissionVersion']}:{policy['policyHash']}:{generation}",
                              ref.source_type == "TestReport", explicit)
 
     def close(self):
@@ -189,4 +191,6 @@ def authority_client():
     settings = Settings.from_env()
     if not settings.db_url:
         raise AccessDenied("KM_SOURCE_POLICY_FENCE_UNAVAILABLE")
-    return AuthorityClient(settings.csit_base_url, ClientCredentialsProvider(settings), PolicyFence(lambda: psycopg.connect(settings.db_url)))
+    from .csit_integration_v1.report_publication import ReportPublication
+    connect = lambda: psycopg.connect(settings.db_url)
+    return AuthorityClient(settings.csit_base_url, ClientCredentialsProvider(settings), PolicyFence(connect), publication=ReportPublication(connect))

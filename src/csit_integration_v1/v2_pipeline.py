@@ -2,7 +2,7 @@
 
 A file KM cannot read is not skipped: the job ends Failed with a specific code (spec 0, 4.1, 5.3).
 """
-import json,re,shutil,zipfile
+import json,re,shutil,zipfile,os
 from datetime import datetime,timezone
 from html import unescape
 from pathlib import Path
@@ -240,7 +240,10 @@ class V2QdrantWriter:
         self.client.set_payload(self.collection,payload=payload,points=Filter(must=must),wait=True)
         # A Test Report written through v1 carries document_id / document_version only (no sha256 in its points).
         for collection in self.extra_collections:
-            try:self.client.set_payload(collection,payload=payload,wait=True,points=Filter(must=must[:2]))
+            try:
+                self.client.set_payload(collection,payload=payload,wait=True,points=Filter(must=must[:2]))
+                self.client.set_payload(collection,payload=payload,wait=True,points=Filter(must=[
+                    FieldCondition(key='source_record_id',match=MatchValue(value=str(document_id)+':v'+str(version)))]))
             except Exception as exc:
                 if "not found" not in str(exc).lower():raise
         # A version-less document-library file replaced through v2 is addressed by its file id.
@@ -250,23 +253,31 @@ class V2QdrantWriter:
         self.client.set_payload(self.collection,payload=payload,points=flt,wait=True)
 
 class V2Pipeline:
-    def __init__(self,settings,repository,client,qdrant_writer,parser=None,semantic=None,images=None):
+    def __init__(self,settings,repository,client,qdrant_writer,parser=None,semantic=None,images=None,reports=None):
         self.settings,self.repo,self.client,self.qdrant=settings,repository,client,qdrant_writer
         self.parser=parser or V2Parser(settings)
         self.semantic=semantic
         self.images=images # image_reader.ImageReader; without it an image still ends Failed UNSUPPORTED_FORMAT
+        self.reports=reports
     def run(self,job):
-        try:self._run(job)
+        try:
+            if job['source_type']=='TestReport' and self.reports is not None:
+                from .report_publication import store_scope
+                with store_scope(self.repo.connect,job['document_id'],job['version']):self._run(job)
+            else:self._run(job)
+        except LeaseLost:
+            if self.repo.file_deleted_job(job):self.discard(job)
+            raise
         except IntegrationError as e:raise renamed(e) from None
     def _run(self,job):
         s=self.settings
         suffix=Path(job["original_file_name"]).suffix.lower()
-        if job["source_type"]=="TestReport":
-            # A new version of a Test Report (the only kind of TestReport job the v2 route takes) would have to replace the numeric rows, the graph and the report vectors of
-            # the old version as well. That is not built: read as plain text it would leave the old numbers current beside it. Failing leaves the old version untouched.
-            raise IntegrationError("REPLACEMENT_NOT_SUPPORTED","A replacement version of a Test Report is not supported by this KM yet; the previous version stays current",False)
+        report=job['source_type']=='TestReport'
+        if report and self.reports is None:
+            raise IntegrationError('REPORT_STORES_UNAVAILABLE','Report replacement requires the configured graph and numeric stores',True)
         from .access_policy import require_processing_policy
-        require_processing_policy(job)
+        policy_check=lambda:require_processing_policy(job,enforce=report)
+        policy_check()
         if job["file_size_bytes"]>s.max_file_size:raise IntegrationError("FILE_TOO_LARGE","File exceeds the size KM accepts ("+str(s.max_file_size)+" bytes)")
         if suffix in IMAGE_SUFFIXES and (self.images is None or not self.images.available):
             raise IntegrationError("UNSUPPORTED_FORMAT","Image content cannot be analysed: OCR and vision are not enabled in this KM")
@@ -275,6 +286,7 @@ class V2Pipeline:
         path=root/("source-"+str(job["lease_token"])+suffix)
         self.repo.phase_job(job,"Downloading")
         digest=self.client.download_v2(job,path)
+        if digest!=job['expected_sha256']:raise IntegrationError('SHA256_MISMATCH','Downloaded source digest differs from the event')
         self.repo.set_hash_job(job,digest)
         self.repo.phase_job(job,"Validating")
         validate_v2_file(path,suffix,job["original_file_name"],s)
@@ -292,17 +304,41 @@ class V2Pipeline:
             extraction=normalize(parsed,job,())
         # Spec v1.4.1 C.4: Completed means something was parsed and indexed. A file with no extractable text (a scan, an empty sheet) is not.
         if not extraction.text.strip():raise IntegrationError("EMPTY_EXTRACTION","No text could be extracted from the document; nothing was indexed")
+        package=lineage=None
+        if report:
+            from .v2_reports import prepare
+            package,extraction,lineage=prepare(path,extraction,job,policy_check())
         semantic=None
         if self.semantic and extraction.text.strip():
-            require_processing_policy(job)
+            policy_check()
             self.repo.phase_job(job,"Extracting")
             semantic=self.semantic(extraction.text)
         self.repo.phase_job(job,"Storage")
         stored=root/"normalized.json"
-        stored.write_text(json.dumps({"documentId":str(job["document_id"]),"eventId":str(job["event_id"]),"parserVersion":PARSER_VERSION,
-            "extraction":extraction.model_dump(mode="json")},ensure_ascii=False,sort_keys=True),encoding="utf-8")
+        temporary=root/('normalized-'+str(job['lease_token'])+'.tmp')
+        try:
+            with temporary.open('w',encoding='utf-8') as artifact:
+                json.dump({"documentId":str(job["document_id"]),"eventId":str(job["event_id"]),"parserVersion":PARSER_VERSION,
+                    "extraction":extraction.model_dump(mode="json"),**({'reportPackage':package} if report else {})},artifact,ensure_ascii=False,sort_keys=True)
+                artifact.flush();os.fsync(artifact.fileno())
+            temporary.replace(stored)
+            if hasattr(os,'O_DIRECTORY'):
+                directory=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+                try:os.fsync(directory)
+                finally:os.close(directory)
+        finally:temporary.unlink(missing_ok=True)
+        references={'Storage':{'artifact':str(stored)}}
+        if report:
+            try:
+                for phase,write in [('Timescale',lambda:self.reports.numeric(package)),
+                                    ('Neo4j',lambda:self.reports.graph.write((extraction.entities,extraction.relations),lineage,job))]:
+                    self.repo.phase_job(job,phase);policy_check()
+                    references[phase]=write()
+                    self.repo.checkpoint_job(job,phase,references[phase])
+            except (IntegrationError,LeaseLost):raise
+            except Exception:raise IntegrationError('STORAGE_UNAVAILABLE','Report staging store unavailable',True) from None
         self.repo.phase_job(job,"Qdrant")
-        policy=require_processing_policy(job)
+        policy=policy_check()
         overrides=self.repo.overrides_job(job)
         if policy:overrides={**overrides,"access_policy":policy,"permission_version":policy["permissionVersion"],"policy_hash":policy["policyHash"]}
         try:
@@ -311,15 +347,20 @@ class V2Pipeline:
         except IntegrationError:raise
         except Exception:raise IntegrationError("STORAGE_UNAVAILABLE","Vector index unavailable",True) from None
         self.repo.checkpoint_job(job,"Qdrant",indexed)
+        references['Qdrant']=indexed
         result=build_result_v2(job,extraction,suffix,path,semantic,indexed["indexId"],indexed["pointCount"],indexed_at,reading_warnings,method,ocr_used)
-        try:self.repo.finish_job(job,result,{"Storage":{"artifact":str(stored)},"Qdrant":indexed})
-        except LeaseLost:
-            # Deleted while we worked: leave nothing behind. A superseded lease must not touch the new owner's data.
-            if self.repo.file_deleted_job(job):self.discard(job)
-            raise
+        if report:
+            result['sourceSpecific'].update(testCaseIds=list(dict.fromkeys(r['test_case_id'] for r in package['results'])),
+                testItems=package['results'],measurements=package['measurements'],passFail=package['test_run'].get('overall_result'),
+                evidenceLocations=[{'sheet':m['source_sheet'],'cellRange':m['source_cell_range']} for m in package['measurements']])
+            validate_result_v2(result)
+        policy_check()
+        self.repo.finish_job(job,result,references)
     def discard(self,job):
         try:self.qdrant.delete(job)
         except Exception:pass
+        if job['source_type']=='TestReport' and self.reports is not None:
+            self.reports.discard(job)
         shutil.rmtree(v2_dir(self.settings.storage_root,job["event_id"]),ignore_errors=True)
     def reconcile_supersede(self):
         """After a replacement is Completed (never before): retire the older version's index. Idempotent, retried until done."""
@@ -327,6 +368,9 @@ class V2Pipeline:
         if not job:return False
         old=job["request_payload"]["supersedes"]
         self.qdrant.set_state(old["oldDocumentId"],old["oldVersion"],old["oldSha256"],"Superseded")
+        if job['source_type']=='TestReport':
+            if self.reports is None:raise IntegrationError('REPORT_STORES_UNAVAILABLE','Report cleanup stores unavailable',True)
+            self.reports.retire(old)
         self.repo.retire_old(job)
         self.repo.supersede_done(job)
         return True

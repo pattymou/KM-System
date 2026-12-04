@@ -21,9 +21,9 @@ def observe_event_policy(connection, payload):
         raise IntegrationError("ACCESS_POLICY_CONFLICT", "Authoritative policy version/hash conflict") from None
 
 
-def require_processing_policy(job, source_type=None):
+def require_processing_policy(job, source_type=None, *, enforce=False):
     import os
-    if os.getenv("KM_ENV") != "dev_isolated": return None
+    if not enforce and os.getenv("KM_ENV") != "dev_isolated": return None
     from src.csit_access import authority_client, ResourceRef
     from src.knowledge_access import AccessDenied
     try:
