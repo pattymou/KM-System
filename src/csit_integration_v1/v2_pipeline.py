@@ -46,14 +46,17 @@ class V2Parser(Parser):
             try:
                 with zipfile.ZipFile(path) as z:
                     slides=sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml",n)),key=lambda n:int(re.findall(r"\d+",n)[0]))
-                    parts=[]
+                    parts=[];locations=[];offset=0
                     for n in slides:
                         runs=[unescape(x) for x in re.findall(r"<a:t>([^<]*)</a:t>",z.read(n).decode("utf-8","replace"))]
-                        parts.append("\n".join(r for r in runs if r.strip()))
+                        part="\n".join(r for r in runs if r.strip())
+                        if part:
+                            locations.append({'start':offset,'end':offset+len(part),'kind':'office_part','part':n})
+                            parts.append(part);offset+=len(part)+2
                 text="\n\n".join(p for p in parts if p)
             except zipfile.BadZipFile:raise IntegrationError("CORRUPT_DOCUMENT","Office archive invalid") from None
             if len(text)>self.settings.max_text_chars:raise IntegrationError("PARSER_LIMIT_EXCEEDED","Text parser size limit exceeded")
-            return Extraction(text=text)
+            return Extraction(text=text,locations=locations)
         if suffix in PATCH_SUFFIXES:return parse_patch(path,self.settings)
         return super().parse(path,suffix)
 
@@ -210,7 +213,8 @@ class V2QdrantWriter:
     def write(self,text,job,overrides=None,semantic=None):
         from qdrant_client.models import PointStruct
         ident=identity_payload(job)
-        chunks=[text[i:i+self.chunk_size] for i in range(0,len(text),self.chunk_size) if text[i:i+self.chunk_size].strip()]
+        spans=[(i,text[i:i+self.chunk_size]) for i in range(0,len(text),self.chunk_size) if text[i:i+self.chunk_size].strip()]
+        chunks=[value for _,value in spans]
         vectors=self.embedder([embedding_text(c) for c in chunks]) if chunks else []
         if len(vectors)!=len(chunks):raise IntegrationError("EMBEDDING_INVALID","Embedding result shape invalid")
         req=job["request_payload"]
@@ -221,10 +225,12 @@ class V2QdrantWriter:
         extra={**classification_payload(semantic,text),"classification":cls,"classification_ids":ids,**zone_fields(job["source_type"],cls,semantic,text),**(overrides or {})}
         # A re-ingest of the same version replaces its points instead of accumulating stale ones.
         self.client.delete(self.collection,points_selector=self.flt(job["source_entity_id"],job["document_id"],job["version"]),wait=True)
+        from src.document_intelligence import chunk_understanding
+        analysis=job.get('_document_intelligence')
         points=[PointStruct(id=stable_id("CSIT",job["source_type"],str(job["source_entity_id"]),str(job["document_id"]),job["version"],job["expected_sha256"],"chunk",i),
             vector=v,payload={"content":t,"source_system":"CSIT",**ident,"csit_job_id":str(job["csit_job_id"]),"event_id":str(job["event_id"]),
                 "doc_name":job["original_file_name"],"source_name":job["original_file_name"],"source_ext":Path(job["original_file_name"]).suffix.lower(),
-                "chunk_index":i,"sha256":job["expected_sha256"],"index_state":"Active",
+                "chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t))} if analysis else {}),"sha256":job["expected_sha256"],"index_state":"Active",
                 "application_id":src.get("applicationId"),"vendor_id":src.get("vendorId"),"equipment_id":src.get("equipmentId"),**extra})
             for i,(t,v) in enumerate(zip(chunks,vectors))]
         if points:self.client.upsert(collection_name=self.collection,points=points,wait=True)
@@ -254,8 +260,9 @@ class V2QdrantWriter:
         self.client.set_payload(self.collection,payload=payload,points=flt,wait=True)
 
 class V2Pipeline:
-    def __init__(self,settings,repository,client,qdrant_writer,parser=None,semantic=None,images=None,reports=None):
+    def __init__(self,settings,repository,client,qdrant_writer,parser=None,semantic=None,images=None,reports=None,knowledge_writer=None):
         self.settings,self.repo,self.client,self.qdrant=settings,repository,client,qdrant_writer
+        self.knowledge_writer=knowledge_writer
         self.parser=parser or V2Parser(settings)
         self.semantic=semantic
         self.images=images # image_reader.ImageReader; without it an image still ends Failed UNSUPPORTED_FORMAT
@@ -277,7 +284,7 @@ class V2Pipeline:
         if report and self.reports is None:
             raise IntegrationError('REPORT_STORES_UNAVAILABLE','Report replacement requires the configured graph and numeric stores',True)
         from .access_policy import require_processing_policy
-        policy_check=lambda:require_processing_policy(job,enforce=report)
+        policy_check=lambda:require_processing_policy(job,enforce=True)
         policy_check()
         if job["file_size_bytes"]>s.max_file_size:raise IntegrationError("FILE_TOO_LARGE","File exceeds the size KM accepts ("+str(s.max_file_size)+" bytes)")
         if suffix in IMAGE_SUFFIXES and (self.images is None or not self.images.available):
@@ -314,6 +321,9 @@ class V2Pipeline:
             policy_check()
             self.repo.phase_job(job,"Extracting")
             semantic=self.semantic(extraction.text)
+        from .pipeline import enrich_extraction
+        extraction=enrich_extraction(extraction,semantic)
+        job['_document_intelligence']=extraction.intelligence
         self.repo.phase_job(job,"Storage")
         stored=root/"normalized.json"
         temporary=root/('normalized-'+str(job['lease_token'])+'.tmp')
@@ -352,6 +362,13 @@ class V2Pipeline:
         except Exception:raise IntegrationError("STORAGE_UNAVAILABLE","Vector index unavailable",True) from None
         self.repo.checkpoint_job(job,"Qdrant",indexed)
         references['Qdrant']=indexed
+        if not report and self.knowledge_writer is not None:
+            policy_check()
+            source={'sourceSystem':'CSIT','documentId':str(job['document_id']),'version':job['version'],
+                    'sourceType':job['source_type'],'sourceEntityId':str(job['source_entity_id'])}
+            self.repo.phase_job(job,'Neo4j')
+            references['Neo4j']=self.knowledge_writer.write((extraction.entities,extraction.relations),source,job)
+
         result=build_result_v2(job,extraction,suffix,path,semantic,indexed["indexId"],indexed["pointCount"],indexed_at,reading_warnings,method,ocr_used)
         if report:
             result['sourceSpecific'].update(testCaseIds=list(dict.fromkeys(r['test_case_id'] for r in package['results'])),
@@ -365,6 +382,8 @@ class V2Pipeline:
         except Exception:pass
         if job['source_type']=='TestReport' and self.reports is not None:
             self.reports.discard(job)
+        if job['source_type']!='TestReport' and self.knowledge_writer is not None:
+            self.knowledge_writer.delete_source({'sourceSystem':'CSIT','documentId':str(job['document_id']),'version':job['version']})
         shutil.rmtree(v2_dir(self.settings.storage_root,job["event_id"]),ignore_errors=True)
     def reconcile_supersede(self):
         """After a replacement is Completed (never before): retire the older version's index. Idempotent, retried until done."""

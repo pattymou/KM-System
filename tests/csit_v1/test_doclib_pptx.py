@@ -58,7 +58,7 @@ class Writer:
 
 def run(tmp_path, name, content):
     repo, writer = Repo(), Writer()
-    job = {"csit_job_id": "j1", "document_file_id": "f1", "original_file_name": name, "lease_token": "t", "content_type": "application/octet-stream",
+    job = {"csit_job_id": "j1", "document_file_id": "11111111-1111-4111-8111-111111111111", "original_file_name": name, "lease_token": "t", "content_type": "application/octet-stream",
            "expected_sha256": hashlib.sha256(content).hexdigest(), "file_size_bytes": len(content), "request_payload": {}}
     DocLibPipeline(replace(Settings(), storage_root=str(tmp_path)), repo, Client(content), writer).run(job)
     return repo.result, writer.text

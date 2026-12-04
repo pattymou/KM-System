@@ -365,3 +365,162 @@ def excel_cell_locator(document_id: str, *, sheet: str, cell: str) -> SourceLoca
 
 def excel_range_locator(document_id: str, *, sheet: str, cell_range: str) -> SourceLocator:
     return SourceLocator(document_id, LocatorKind.EXCEL_RANGE, sheet=sheet, cell_range=cell_range)
+
+# Source-grounded understanding, shared by ingestion and authenticated browsing.
+# It annotates existing text; it does not establish identity, ACL or a new store.
+UNDERSTANDING_VERSION = '1.0'
+MAX_OBSERVATIONS = 120
+MAX_ANALYSIS_CHARS = 120000
+
+
+def evidence(text: str, terms: list[str]) -> dict | None:
+    """All terms must occur in one original line, with numeric/unit boundaries.
+
+    Finding a metric on page 1 and its alleged value on page 8 is not evidence.
+    Returned offsets always refer to the supplied, unmodified source text.
+    """
+    import re
+    if not terms or any(not isinstance(t,str) or not t.strip() for t in terms):return None
+    patterns=[]
+    for term in terms:
+        term=term.strip()
+        edge=r'(?<![A-Za-z_.])' if term[0].isascii() and term[0].isalnum() else ''
+        end=(r'(?![0-9.])' if term[-1].isdigit() else r'(?![\w.])') if term[-1].isascii() and term[-1].isalnum() else ''
+        patterns.append(re.compile(edge+re.escape(term)+end,re.I))
+    offset=0
+    for number,line in enumerate(text.splitlines(keepends=True),1):
+        if len(line)<=1600 and all(p.search(line) for p in patterns):
+            return {'quote':line.rstrip('\r\n'),'start':offset,'end':offset+len(line.rstrip('\r\n')),'line':number}
+        offset+=len(line)
+    return None
+
+
+def remap_locations(before: str, after: str, locations: list[dict]) -> list[dict]:
+    """Retain parser-issued locations only when their text survives normalization."""
+    out=[]
+    for loc in locations[:2000]:
+        start,end=loc.get('start'),loc.get('end')
+        if not isinstance(start,int) or not isinstance(end,int) or not 0<=start<end<=len(before):continue
+        quote='\n'.join(s.rstrip() for s in before[start:end].splitlines()).strip()
+        if not quote or after.count(quote)!=1:continue
+        begin=after.index(quote)
+        out.append({**loc,'start':begin,'end':begin+len(quote)})
+    return out
+
+
+def understand(text: str, semantic: dict | None = None, locations: list[dict] | None = None) -> dict:
+    """Evidence-first technical view. No generation, unit conversion or guessed dates."""
+    import re
+    semantic=semantic if isinstance(semantic,dict) else {}
+    original_length=len(text);text=text[:MAX_ANALYSIS_CHARS];locations=[x for x in (locations or []) if isinstance(x,dict) and isinstance(x.get('start'),int) and isinstance(x.get('end'),int)]
+    sections=[];observations=[];relations=[];seen=set();offset=0;current=None
+    heading=re.compile(r'^\s*(#{1,6})\s+(.+?)\s*#*\s*$|^\s*(\d+(?:\.\d+){0,4})[.)、\s]+([^\n]{2,100})$')
+    numeric=re.compile(r'^\s*(?:[-*]\s*)?(?P<label>[^|:=：\n]{1,80})\s*[:=：]\s*(?P<op><=|>=|<|>|≤|≥|≈|~)?\s*(?P<value>[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?:\s*(?:至|to|–|~|-)\s*[-+]?\d+(?:\.\d+)?)?)(?![0-9.])\s*(?P<unit>[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23})?(?=\s|$|[,;，；(（])')
+    typed=re.compile(r'^\s*(?:[-*]\s*)?(設備|儀器|型號|設備型號|DUT|Model|Equipment|Firmware|軟體版本|韌體版本|測項|Test item|Test case|測試條件|Condition|Temperature|溫度|Band|Bandwidth|Channel|頻段|頻寬|設定|Configuration)\s*[:：=]\s*(.{1,200})$',re.I)
+    def anchor(item):
+        item=dict(item)
+        for loc in locations:
+            if loc.get('start',-1)<=item['start']<loc.get('end',-1):
+                item['location']={k:v for k,v in loc.items() if k not in {'start','end','quote'}};break
+        section=next((s for s in reversed(sections) if s['evidence']['start']<=item['start']),None)
+        item['section']=section['title'] if section else None
+        item['section_id']=section['id'] if section else None
+        return item
+    def add(kind,label,value,proof,unit=None,operator=None):
+        if len(observations)>=MAX_OBSERVATIONS or len(proof['quote'])>1600:return
+        key=(kind,label,value,unit,proof['start'])
+        if key in seen:return
+        seen.add(key)
+        observations.append({'id':'F'+str(len(observations)+1),'kind':kind,'label':label,'value':value,
+                             'unit':unit,'operator':operator,'evidence':anchor(proof),'status':'source_quote'})
+    for number,line in enumerate(text.splitlines(keepends=True),1):
+        raw=line.rstrip('\r\n');proof={'quote':raw,'start':offset,'end':offset+len(raw),'line':number}
+        m=heading.match(raw)
+        if m and len(sections)<100:
+            title=(m.group(2) or m.group(4)).strip()
+            current={'id':'S'+str(len(sections)+1),'title':title,'level':len(m.group(1)) if m.group(1) else m.group(3).count('.')+1,'evidence':anchor(proof)}
+            sections.append(current)
+        m=typed.match(raw)
+        if m:
+            label,value=m.groups();label=label.strip();value=value.strip()
+            if re.search(r'型號|model|dut',label,re.I):kind='model'
+            elif re.search(r'設備|儀器|equipment',label,re.I):kind='equipment'
+            elif re.search(r'版本|firmware',label,re.I):kind='version'
+            elif re.search(r'測項|test item|test case',label,re.I):kind='test_item'
+            else:kind='condition'
+            add(kind,label,value,proof)
+        identifier=m is not None and kind in {'model','equipment','version','test_item'}
+        m=numeric.match(raw)
+        if m and not identifier and not re.fullmatch(r'(?:日期|測試日期|時間|date|test date|timestamp|time)',m['label'].strip(),re.I):
+            d=m.groupdict();unit=d['unit']
+            if unit and unit.casefold() in {'pass','fail','passed','failed','n/a'}:unit=None
+            add('measurement',d['label'].strip(),d['value'],proof,unit,d['op'])
+        if re.search(r'\b(?:PASS|FAIL|PASSED|FAILED)\b|測試結果|判定結果|測試結論',raw,re.I):add('test_result','原文結果',raw.strip(),proof)
+        if re.search(r'異常|問題|現象|\berror\b|\bfailure\b|\bissue\b',raw,re.I):add('issue','問題或異常原文',raw.strip(),proof)
+        if re.search(r'解決|修復|解法|workaround|\bsolution\b|\bremedy\b',raw,re.I):add('solution','處理方法原文',raw.strip(),proof)
+        if re.search(r'限制|不得|僅限|\blimitation\b|\bmust not\b|\bonly\b',raw,re.I):add('limitation','限制原文',raw.strip(),proof)
+        offset+=len(line)
+    # Literal standard names/codes remain useful even when no model is configured
+    # (including outside headlines). This is recognition, not a classification tree.
+    for match in re.finditer(r'(?<![A-Za-z0-9])(?:IEEE\s+)?802\.\d+[a-z]*\b|\b3GPP\s+(?:TS|TR)\s+\d+(?:\.\d+)+|\bWi-Fi\s+\d+[a-z]*\b',text,re.I):
+        proof=evidence(text,[match.group()])
+        if proof:add('standard','原文技術詞',match.group(),proof)
+    fields={'productNames':'equipment','modelNumbers':'model','vendorNames':'vendor','technologies':'technology','standards':'standard',
+            'softwareVersions':'version','hardwareVersions':'version','testItems':'test_item','keywords':'topic','issueKeys':'issue','errorCodes':'issue'}
+    for field,kind in fields.items():
+        for value in (semantic.get(field) if isinstance(semantic.get(field),list) else [])[:40]:
+            if not isinstance(value,str):continue
+            proof=evidence(text,[value])
+            if proof:add(kind,field,value,proof)
+    for m in (semantic.get('measurements') if isinstance(semantic.get('measurements'),list) else [])[:40]:
+        if not isinstance(m,dict):continue
+        terms=[m.get('metric'),str(m.get('value'))]
+        if m.get('unit'):terms.append(m['unit'])
+        proof=evidence(text,terms)
+        if proof and (not m.get('unit') or re.search(r'(?<![A-Za-z])'+re.escape(str(m['unit']))+r'(?![A-Za-z])',proof['quote'])):add('measurement',m['metric'],str(m['value']),proof,m.get('unit'))
+    for rel in (semantic.get('relations') if isinstance(semantic.get('relations'),list) else [])[:40]:
+        if not isinstance(rel,dict):continue
+        terms=[rel.get(k) for k in ('source','predicate','target')]
+        proof=evidence(text,terms)
+        quote=rel.get('quote')
+        if proof and isinstance(quote,str) and quote and quote in proof['quote']:
+            relations.append({**{k:rel[k] for k in ('source','predicate','target')},'evidence':anchor(proof),'status':'quoted_relation'})
+    summary=semantic.get('summary')
+    return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,
+            'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
+            'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
+                        'page_locations_available':any('page' in x for x in locations)},
+            'notes':['沒有原文位置的頁碼、單位、時間與因果關係保持未知。','模型摘要另列為推論，不寫入數值或作為圖譜事實。']}
+
+
+def chunk_understanding(analysis: dict, start: int, end: int) -> dict:
+    """Project only this chunk's evidence, without copying a whole document view."""
+    return {'version':analysis['version'],'chunk_start':start,
+            'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
+            'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
+            'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
+
+
+def comparison(analyses: list[dict]) -> dict:
+    """Compare explicit quotations in matching units/conditions; never rank products."""
+    import json
+    groups={};topics={}
+    for doc in analyses:
+        key=doc['document']['key'];analysis=doc['analysis']
+        for fact in analysis['observations']:
+            if fact['kind'] in {'model','equipment','topic','technology','standard','test_item'}:
+                topics.setdefault((fact['kind'],fact['value'].casefold()),{}).setdefault(key,[]).append(fact['id'])
+            if fact['kind']!='measurement':continue
+            section=fact['evidence'].get('section_id')
+            conditions=sorted((f['label'],f['value']) for f in analysis['observations'] if f['kind']=='condition' and f['evidence'].get('section_id')==section)
+            group=(fact['label'].casefold(),fact['unit'],json.dumps(conditions,ensure_ascii=False))
+            groups.setdefault(group,[]).append({'document_key':key,'fact_id':fact['id'],'value':fact['value'],'operator':fact['operator'],'evidence':fact['evidence']})
+    shared=[{'kind':k[0],'term':k[1],'documents':list(v)} for k,v in topics.items() if len(v)>1]
+    measures=[]
+    for (label,unit,conditions),claims in groups.items():
+        if len({c['document_key'] for c in claims})<2:continue
+        measures.append({'metric':label,'unit':unit,'conditions':json.loads(conditions),'claims':claims,
+                         'agreement':len({(c['operator'],c['value']) for c in claims})==1,
+                         'comparison_status':'matching_explicit_conditions' if unit and json.loads(conditions) else 'conditions_or_unit_incomplete'})
+    return {'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'inferences':[],
+            'notes':['不同單位或條件分開列示，不換算、不推斷優劣或原因。','共同點與差異只使用目前已授權文件的原文證據。']}

@@ -26,15 +26,18 @@ class QdrantWriter:
         self.client,self.collection,self.embedder,self.chunk_size=client,collection,embedder,chunk_size
     def write(self,text,lineage,job):
         from qdrant_client.models import PointStruct
-        chunks=[text[i:i+self.chunk_size] for i in range(0,len(text),self.chunk_size) if text[i:i+self.chunk_size].strip()]
+        spans=[(i,text[i:i+self.chunk_size]) for i in range(0,len(text),self.chunk_size) if text[i:i+self.chunk_size].strip()]
+        chunks=[value for _,value in spans]
         vectors=self.embedder(chunks)
         if len(vectors)!=len(chunks):raise IntegrationError("EMBEDDING_INVALID","Embedding result shape invalid")
+        from src.document_intelligence import chunk_understanding
+        analysis=job.get('_document_intelligence')
         points=[PointStruct(id=stable_id(lineage["sourceSystem"],lineage["documentId"],lineage["version"],"chunk",i),
             vector=v,payload={"content":t,"lineage":lineage,"metadata":lineage,
                 "doc_name":job["file_name"],"source_name":job["file_name"],
                 "source_ext":Path(job["file_name"]).suffix.lower(),
                 "project_id":lineage["project"]["id"],"project_code":lineage["project"]["number"],"document_id":lineage["documentId"],"document_version":lineage["version"],
-                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**zone_payload("TestReport",None),"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
+                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t))} if analysis else {}),**zone_payload("TestReport",None),"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
         self.client.upsert(collection_name=self.collection,points=points,wait=True)
         return {"collection":self.collection,"pointIds":[str(p.id) for p in points]}
 
@@ -47,23 +50,29 @@ class Neo4jWriter:
     def query(self,text):
         for original,replacement in self.identifiers.items():text=text.replace(original,replacement)
         return text
+    def delete_source(self,lineage):
+        source=stable_id(lineage['sourceSystem'],lineage['documentId'],lineage['version'])
+        with self.driver.session(database=self.database) as session:
+            session.run(self.query('MATCH (n) WHERE (n:CsitKnowledgeEntity OR n:CsitKnowledgeRelation) AND n.sourceVersion=$source DETACH DELETE n'),source=source).consume()
+
     def write(self,items,lineage,job):
         entities,relations=items
         source=stable_id(lineage["sourceSystem"],lineage["documentId"],lineage["version"])
         ids={e.key:stable_id(source,"entity",e.key) for e in entities}
         encoded=json.dumps(lineage,ensure_ascii=False,sort_keys=True)
         def write(tx):
+            tx.run(self.query('MATCH (n) WHERE (n:CsitKnowledgeEntity OR n:CsitKnowledgeRelation) AND n.sourceVersion=$source DETACH DELETE n'),source=source).consume()
             # Unique node/relation-identity-node constraints are provisioned by explicit management migration.
             for e in entities:
                 tx.run(self.query("""MERGE (e:CsitKnowledgeEntity {id:$id})
-                 SET e.kind=$kind,e.name=$name,e.sourceVersion=$source,e.lineage=$lineage"""),
-                 id=ids[e.key],kind=e.kind,name=e.name,source=source,lineage=encoded).consume()
+                 SET e.kind=$kind,e.name=$name,e.sourceVersion=$source,e.lineage=$lineage,e.evidence=$evidence"""),
+                 id=ids[e.key],kind=e.kind,name=e.name,source=source,lineage=encoded,evidence=json.dumps(e.evidence,ensure_ascii=False) if e.evidence else None).consume()
             for r in relations:
                 key=stable_id(source,"relation",r.source,r.kind,r.target)
                 tx.run(self.query("""MATCH (a:CsitKnowledgeEntity {id:$a}),(b:CsitKnowledgeEntity {id:$b})
-                 MERGE (r:CsitKnowledgeRelation {id:$id}) SET r.kind=$kind,r.sourceVersion=$source,r.lineage=$lineage
+                 MERGE (r:CsitKnowledgeRelation {id:$id}) SET r.kind=$kind,r.sourceVersion=$source,r.lineage=$lineage,r.evidence=$evidence
                  MERGE (a)-[:CSIT_RELATION_SOURCE]->(r) MERGE (r)-[:CSIT_RELATION_TARGET]->(b)"""),
-                 a=ids[r.source],b=ids[r.target],id=key,kind=r.kind,source=source,lineage=encoded).consume()
+                 a=ids[r.source],b=ids[r.target],id=key,kind=r.kind,source=source,lineage=encoded,evidence=json.dumps(r.evidence,ensure_ascii=False) if r.evidence else None).consume()
         with self.driver.session(database=self.database) as session:
             constraints=list(session.run("SHOW CONSTRAINTS YIELD name RETURN name"))
             names={r["name"] for r in constraints}

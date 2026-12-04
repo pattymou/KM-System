@@ -40,10 +40,10 @@ class V2Processor:
                 selected=[r for r in rows if (str(r['document_id']),r['version']) in referenced]
                 if len({(str(r['document_id']),r['version']) for r in selected})!=len(referenced):
                     raise IntegrationError('SOURCE_MANIFEST_INCOMPLETE','Every aggregate source must be available')
-                for source_job in selected:require_processing_policy(source_job)
+                for source_job in selected:require_processing_policy(source_job,enforce=True)
                 source=V2JobMetadataSource(selected)
                 result=analyze(request,source)
-                for source_job in selected:require_processing_policy(source_job)
+                for source_job in selected:require_processing_policy(source_job,enforce=True)
             self.repo.finish_equipment_aggregate(row,result,datetime.now(timezone.utc))
         except LeaseLost:pass
         except Exception as e:
@@ -154,7 +154,7 @@ class V2Processor:
             raise IntegrationError("SHA256_MISMATCH","The source hash CSIT reports differs from the file KM downloaded")
     def analysis_fields(self,job,corr):
         from .access_policy import require_processing_policy
-        require_processing_policy(job,'TestReport')
+        require_processing_policy(job,'TestReport',enforce=True)
         try:
             refs=job["storage_references"] or {}
             artifact=Path((refs.get("Storage") or {})["artifact"])
@@ -188,7 +188,7 @@ class V2Processor:
             "indexedAt":done.strftime("%Y-%m-%dT%H:%M:%SZ")},
           "warnings":warnings,
           "sourceSpecific":source_specific}
-        require_processing_policy(job,'TestReport')
+        require_processing_policy(job,'TestReport',enforce=True)
         validate_result_v2(result)
         fields={"source_entity_id":corr["sourceEntityId"],"document_id":job["document_id"],"version":job["version"],
                 "csit_job_id":corr["csitJobId"],"km_job_id":str(job["job_id"]),"source_sha256":corr["sourceSha256"]}

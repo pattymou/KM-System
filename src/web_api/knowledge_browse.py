@@ -135,7 +135,7 @@ def _external_documents(key,history):
                 'version_label':'','analysis_eligible':True,'summary':str(item.get('excerpt') or item.get('summary') or '')[:4000],
                 'source_group':'external','source_kind':'daily_digest','source_label':'每日擷取外部技術資訊','origin_url':url,
                 'classification_values':project(item,domain=ZONE_BY_ID['wifi'],source_group='external',document_type='外部動態'),
-                'source_note':wifi.digest_feed.EXTERNAL_NOTE,'_zone_id':'wifi'})
+                'source_note':wifi.digest_feed.EXTERNAL_NOTE,'_zone_id':'wifi','_analysis_text':item['title']+'\n'+str(item.get('excerpt') or '')})
         state['last_updated']=digest.get('generated_at')
     except (OSError,ValueError,TypeError):state={'status':'partial','label':'外部動態暫時無法讀取'}
     # The same feed article may appear through more than one configured source.
@@ -267,5 +267,88 @@ async def search(body:SearchBody,request:Request,response:Response):
     try:result=await run_in_threadpool(work)
     except AccessDenied as exc:raise HTTPException(403,str(exc)) from None
     except RuntimeError:raise HTTPException(503,'來源或檢索服務暫時無法使用') from None
+    response.headers['Cache-Control']='private, no-store'
+    return result
+
+
+class AnalysisDocument(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    revision_id:str=Field(min_length=1,max_length=256)
+    source_kind:str=Field(pattern='^(csit|wifi_package|daily_digest)$')
+
+
+class AnalysisBody(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    zone:str=Field(default='all',max_length=40)
+    source_group:str=Field(default='',max_length=40)
+    documents:list[AnalysisDocument]=Field(min_length=1,max_length=6)
+
+
+def _analysis_chunks(doc):
+    if doc['source_kind']=='csit':
+        return csit._catalog().chunks(doc,80,bounded=True)
+    if doc['source_kind']=='wifi_package':
+        total,rows=wifi._package_store(wifi._importer()).chunk_page(doc['revision_id'],1,80)
+        return [{'content':p.get('content') or '', 'chunk_index':p.get('chunk_index'),
+                 'location':p.get('location') or {},'location_label':p.get('location_label')} for _,p in rows],total
+    return [{'content':doc.get('_analysis_text') or doc['title'],'location':{'kind':'headline_excerpt'},'chunk_index':0}],1
+
+
+def _understanding(doc):
+    from ..document_intelligence import understand
+    rows,total=_analysis_chunks(doc);parts=[];locations=[];relations=[];offset=0;previous_end=None;read_count=0
+    for row in rows:
+        content=str(row.get('content') or '')
+        annotations=row.get('document_intelligence') or {}
+        start=annotations.get('chunk_start')
+        separator='' if parts and isinstance(start,int) and start==previous_end else ('\n' if parts else '')
+        offset+=len(separator);parts.append(separator+content)
+        location={k:v for k,v in (row.get('location') or {}).items() if k in {'page','part','sheet','range','kind'}}
+        locations.append({'start':offset,'end':offset+len(content),'kind':'indexed_chunk','chunk_index':row.get('chunk_index'),**location})
+        relations.extend({**r,'quote':(r.get('evidence') or {}).get('quote')} for r in (annotations.get('relations') or []) if isinstance(r,dict))
+        previous_end=start+len(content) if isinstance(start,int) else None
+        offset+=len(content);read_count+=1
+        if offset>=120000:break
+    text=''.join(parts)
+    # Parser-issued page anchors are reused only if the exact quotation still
+    # occurs in the readable source. Never infer pages from a model or heading.
+    precise=[]
+    for row in rows:
+        for fact in (row.get('document_intelligence') or {}).get('observations',[]):
+            ev=fact.get('evidence') or {};quote=ev.get('quote');loc=ev.get('location') or {}
+            if isinstance(quote,str) and quote and text.count(quote)==1 and loc:
+                start=text.index(quote);precise.append({'start':start,'end':start+len(quote),**{k:v for k,v in loc.items() if k in {'page','part','sheet','range','kind'}}})
+    cv=doc.get('classification_values') or {}
+    semantic={'modelNumbers':cv.get('model') or [],'technologies':cv.get('technology') or [],'keywords':cv.get('topic') or [],
+              'testItems':cv.get('test_item') or [],'relations':relations}
+    if doc['source_kind']=='csit' and doc.get('summary'):semantic['summary']=doc['summary']
+    result=understand(text,semantic,precise+locations)
+    if total>read_count:result['coverage']['truncated']=True
+    result['coverage'].update(chunks_read=read_count,total_chunks=total,input_scope='headline_excerpt' if doc['source_kind']=='daily_digest' else 'authorized_indexed_text')
+    return result
+
+
+@router.post('/analysis')
+async def document_analysis(body:AnalysisBody,request:Request,response:Response):
+    identity=_identity(request)
+    def work():
+        from ..document_intelligence import comparison
+        with _readable(identity,body.zone,body.source_group,False) as (docs,status,_):
+            selected=[]
+            # Resolve every requested source before reading any text or computing
+            # counts/comparisons; an inaccessible selection is never partially used.
+            for choice in body.documents:
+                matches=[d for d in docs if d['revision_id']==choice.revision_id and d['source_kind']==choice.source_kind and d.get('analysis_eligible',True)]
+                if len(matches)!=1:raise HTTPException(404,'文件不存在、不是目前版本或無讀取權限')
+                if matches[0] not in selected:selected.append(matches[0])
+            output=[]
+            for doc in selected:
+                public=_public(doc);public['key']=doc['source_kind']+':'+doc['revision_id']
+                output.append({'document':public,'analysis':_understanding(doc)})
+            return {'documents':output,'comparison':comparison(output) if len(output)>1 else None,
+                    'source_status':status,'generation_used':False}
+    try:result=await run_in_threadpool(work)
+    except AccessDenied as exc:raise HTTPException(403,str(exc)) from None
+    except RuntimeError:raise HTTPException(503,'來源或文件理解服務暫時無法使用') from None
     response.headers['Cache-Control']='private, no-store'
     return result

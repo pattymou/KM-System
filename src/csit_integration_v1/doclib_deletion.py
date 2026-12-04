@@ -33,7 +33,7 @@ class DeletionExecutor:
     @staticmethod
     def _is_doclib(job):return job["source_type"]=="DocumentLibraryFile"
     def _needs_report_stores(self,job):
-        """Graph and numeric stores hold Test Report data (and legacy v1 verification attachments); v2 sources write neither."""
+        """Numeric/report-specific stores hold Test Report data and legacy v1 verification attachments. Generic graph data is handled separately."""
         t=job["source_type"]
         if t=="TestReport":return True
         if t=="VerificationApplicationAttachment":
@@ -96,8 +96,8 @@ class DeletionExecutor:
     def _graph_queries(self,job):
         r=job["resource"]
         if self._is_doclib(job):
-            sv=stable_id("CSIT","DocumentLibraryFile",doc_file_id(r))
-            return ("MATCH (n) WHERE n.sourceVersion=$sv RETURN count(n) AS n","MATCH (n) WHERE n.sourceVersion=$sv DETACH DELETE n",{"sv":sv})
+            sources=[stable_id('CSIT','DocumentLibraryFile',doc_file_id(r)),stable_id('CSIT',doc_file_id(r),1)]
+            return ('MATCH (n) WHERE n.sourceVersion IN $sources RETURN count(n) AS n','MATCH (n) WHERE n.sourceVersion IN $sources DETACH DELETE n',{'sources':sources})
         sv=stable_id("CSIT",r["documentId"],r["version"])
         params={"sv":sv,"did":r["documentId"],"ver":r["version"]}
         # Shared nodes (Product, TestCase, Firmware) are only detached from this report, never removed.
@@ -113,9 +113,8 @@ class DeletionExecutor:
                    DETACH DELETE a,x,tr,rep,d""")
         return count,delete,params
     def _graph(self,job,delete):
-        if not self._is_doclib(job) and not self._needs_report_stores(job):return 0 # v2 pipelines never write a graph
         if self.neo4j is None:
-            if self._is_doclib(job):return 0 # the document-library pipeline never writes a graph
+            if not self._needs_report_stores(job):return 0 # this deployment has no generic graph writer
             raise IntegrationError("CLEANUP_STORE_UNAVAILABLE","Graph store required for this source is not configured",True)
         count_q,delete_q,params=self._graph_queries(job)
         all_params=[params]+[{**params,"did":t["document_id"],"ver":t["document_version"]} for t in self._template_runs(job)]

@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-04 Owner 功能 Phase 3 Document Intelligence 授權（優先適用）
+
+最新核准範圍為既有文件理解、可追溯技術擷取、結構化呈現與來源 ACL 下的跨文件分析。沿用九專區與既有解析、模型 Gateway、儲存及 CSIT 契約；只補實際缺口，不另建分類、資料庫或架構。修改涉及入庫時同步更新原有 Worker 及相關 DEV 元件，不以 Web 更新代稱入庫生效。允許必要針對性檢查、Commit、既有 Public 發布 Gate 後 Push 與原 3030 DEV 部署；不批次重入庫／清空索引、不重建環境／Client、不完整 E2E／重複驗收、不擴充額外隔離入口或修改真正 Production。完整記憶與部署證據持續本機專用。
+
 ## 2026-12-04 Owner 功能 Phase 2 與既有 DEV 更新授權（優先適用）
 
 接續既有操作介面與知識分類，重用現有專區、CSIT 權威分類、Shared Identity、來源 ACL、資料庫與核准 Gateway。補齊三類知識來源的整合瀏覽、動態分類及搜尋；不另建固定分類樹、資料副本、環境或服務。完成必要的增量前端 Build、修改相關檢查、Commit 及既有 Public Repository 的普通 Push，完整本機記憶持續忽略。

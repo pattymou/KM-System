@@ -132,8 +132,8 @@ def worker():
         if dsn and 'neo4j' in writers:
             from .v2_reports import ReportStores
             report_stores=ReportStores(lambda:psycopg.connect(dsn),writers['neo4j'])
-        v2=V2Processor(s,drepo,V2Pipeline(s,drepo,dclient,v2writer,semantic=semantic,images=images,reports=report_stores),v2writer,report_collections=report_collections,client=dclient,semantic=semantic)
-        doclib_worker=DocLibWorker(s,drepo,dclient,DocLibPipeline(s,drepo,dclient,qwriter,semantic=semantic),executor,extra_steps=v2.steps())
+        v2=V2Processor(s,drepo,V2Pipeline(s,drepo,dclient,v2writer,semantic=semantic,images=images,reports=report_stores,knowledge_writer=writers.get("neo4j")),v2writer,report_collections=report_collections,client=dclient,semantic=semantic)
+        doclib_worker=DocLibWorker(s,drepo,dclient,DocLibPipeline(s,drepo,dclient,qwriter,semantic=semantic,knowledge_writer=writers.get("neo4j")),executor,extra_steps=v2.steps())
         worker_obj_tombstones=drepo
     stop=threading.Event()
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:stop.set())

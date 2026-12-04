@@ -51,8 +51,8 @@ def _grounded_strings(items,lowered,limit,max_len=128):
         if len(out)>=limit:break
     return out
 
-def _grounded_measurements(items,lowered):
-    """A measurement/spec value (frequency, band, limit, ...) is kept only when both its metric name and its value occur in the text.
+def _grounded_measurements(items,text):
+    """A measurement/spec value (frequency, band, limit, ...) is kept only when metric, value and the case-sensitive unit occur on the same source line.
     value is always written out as a string: CSIT's own KmAnalysisMetadataValidator.ValidTechnical (pattymou/CSIT-System,
     KmAnalysisContracts.cs) requires measurements[].value to be a JSON string -- our own schema is laxer (string or number) but CSIT's
     receiving validator is the one that decides whether a document is accepted, so it is the one this follows."""
@@ -68,15 +68,19 @@ def _grounded_measurements(items,lowered):
             if not value_text:continue
         elif isinstance(value,(int,float)) and not isinstance(value,bool):value_text=str(value)
         else:continue
-        if metric.strip().lower() not in lowered or value_text.lower() not in lowered:continue
+        from src.document_intelligence import evidence
+        proof=evidence(text,[metric.strip(),value_text])
+        if proof is None:continue
         unit=item.get("unit");unit=unit.strip()[:32] if isinstance(unit,str) and unit.strip() else None
+        if unit and not re.search(r'(?<![A-Za-z])'+re.escape(unit)+r'(?![A-Za-z])',proof['quote']):continue
         context=item.get("context")
         context=" ".join(context.split())[:200] if isinstance(context,str) and context.strip() else None
+        if context and context not in proof['quote']:context=None
         out.append({"metric":metric.strip()[:64],"value":value_text[:64],"unit":unit,"context":context})
         if len(out)>=MAX_MEASUREMENTS:break
     return out
 
-def _grounded_specifications(items,lowered):
+def _grounded_specifications(items,text):
     """CSIT's own EquipmentKmMetadataProjection (pattymou/CSIT-System) reads sourceSpecific.specifications as a list of {field, value}
     objects, not sentences -- a plain string there is silently dropped on their side. Grounded the same way as measurements: both field
     and value must occur in the text, so a specification can never be invented."""
@@ -92,7 +96,8 @@ def _grounded_specifications(items,lowered):
             if not value_text:continue
         elif isinstance(value,(int,float)) and not isinstance(value,bool):value_text=str(value)
         else:continue
-        if f.strip().lower() not in lowered or value_text.lower() not in lowered:continue
+        from src.document_intelligence import evidence
+        if evidence(text,[f.strip(),value_text]) is None:continue
         out.append({"field":f.strip()[:64],"value":value_text[:128]})
         if len(out)>=MAX_SPECIFICATIONS:break
     return out
@@ -114,7 +119,7 @@ def clean_semantic(raw,text):
     """Validate model output. Anything not provable from the extracted text is dropped."""
     out={"title":None,"documentType":"Other","summary":None,"keywords":[],"zone_hint":None,"technology":None,
          **{field:[] for field in TECHNICAL_LIST_FIELDS},"measurements":[],
-         "specifications":[],"capabilitySummary":None,"limitations":[]}
+         "specifications":[],"capabilitySummary":None,"limitations":[],"relations":[]}
     if not isinstance(raw,dict):return out
     tech=raw.get("technology")
     if tech in TECHNOLOGY_TAGS:out["technology"]=tech
@@ -145,11 +150,14 @@ def clean_semantic(raw,text):
         if len(out["keywords"])>=MAX_KEYWORDS:break
     for field in TECHNICAL_LIST_FIELDS:
         out[field]=_grounded_strings(raw.get(field),lowered,MAX_TECHNICAL_ITEMS)
-    out["measurements"]=_grounded_measurements(raw.get("measurements"),lowered)
-    out["specifications"]=_grounded_specifications(raw.get("specifications"),lowered)
-    out["limitations"]=_free_text_list(raw.get("limitations"),MAX_LIMITATIONS,200)
+    out["measurements"]=_grounded_measurements(raw.get("measurements"),text)
+    out["specifications"]=_grounded_specifications(raw.get("specifications"),text)
+    out["limitations"]=_grounded_strings(raw.get("limitations"),lowered,MAX_LIMITATIONS,200)
     cap=raw.get("capabilitySummary")
-    if isinstance(cap,str) and cap.strip():out["capabilitySummary"]=" ".join(cap.split())[:MAX_CAPABILITY_SUMMARY]
+    if isinstance(cap,str) and cap.strip() and cap.strip().casefold() in text.casefold():out["capabilitySummary"]=cap.strip()[:MAX_CAPABILITY_SUMMARY]
+    from src.document_intelligence import understand
+    out['relations']=[{k:r[k] for k in ('source','predicate','target')} | {'quote':r['evidence']['quote']}
+                      for r in understand(text,{'relations':raw.get('relations')})['relations']]
     return out
 
 def _page_count(path,suffix):
@@ -196,7 +204,7 @@ def llm_prompt(text,*,retry=False):
     return ("你是文件分類與技術擷取器。只根據下列文件內容回答，不得臆測；文件沒有明確提到的欄位一律留空或空陣列。"+retry_note+"\n"
         "輸出一個 JSON 物件，鍵為 title、documentType、summary、keywords、zone、technology、"
         "productNames、modelNumbers、vendorNames、technologies、standards、softwareVersions、hardwareVersions、"
-        "projectNames、testItems、measurements、issueKeys、errorCodes、specifications、capabilitySummary、limitations。\n"
+        "projectNames、testItems、measurements、issueKeys、errorCodes、specifications、capabilitySummary、limitations、relations。\n"
         "technology：文件主要談的技術，只能是 "+"、".join(TECHNOLOGY_TAGS)+" 其中之一（CPE 屬於 Cellular）；看不出來或跨多種技術就留空。\n"
         "documentType 只能是："+"、".join(DOCUMENT_TYPES)+"。\n"
         "title：文件明確標題的原文，最多 200 字；沒有明確標題填 null，不得根據檔名或內容另行編造標題。\n"
@@ -213,16 +221,17 @@ def llm_prompt(text,*,retry=False):
         "  實驗室管理專區：實驗室規劃、建置、測試環境與管理辦法\n"
         "  Confluence / Jira / TestRail 查詢專區：預留給之後的功能，目前不收文件，不要選這個專區\n"
         "  部門與公司文管專區：Time Report、Weekly Report、部門內部文件、人事行政、採購請款、組織架構等公司內部管理文件\n\n"
-        "以下欄位只填文件中實際出現的詞語或數據，不得翻譯、改寫或推論：\n"
+        "以下欄位只填文件中實際出現的詞語或數據，不得翻譯、改寫或推論；limitations與capabilitySummary也須逐字引用原文：\n"
         "productNames：設備／產品名稱。modelNumbers：型號。vendorNames：廠牌／供應商名稱。\n"
         "technologies：使用的技術（例如 Wi-Fi 6、NR）。standards：技術標準（例如 IEEE 802.11ax）。\n"
         "softwareVersions：韌體／軟體版本字串。hardwareVersions：硬體版本字串。projectNames：專案名稱。\n"
         "testItems：文件中列出的可執行測試項目名稱。issueKeys：問題追蹤編號。errorCodes：錯誤代碼。\n"
-        "measurements：量測數據、頻段／頻率等技術規格，每筆為 {metric, value, unit, context} 物件；metric 與 value 都必須是文件中出現的字詞。\n"
+        "relations：最多20筆{source, predicate, target, quote}，三個詞都必須在同一段原文quote中逐字出現，不推斷因果。\n"
+        "measurements：量測數據、頻段／頻率等技術規格，每筆為 {metric, value, unit, context} 物件；metric、value、unit必須在同一原文行出現，unit大小寫亦須相同。\n"
         "specifications：條列式的技術規格，每筆為 {field, value} 物件（例如 {\"field\":\"支援頻段\",\"value\":\"2.4GHz/5GHz\"}），"
         "field 與 value 都必須是文件中出現的字詞。\n"
-        "以下欄位可以用你自己的話摘要，但內容必須完全根據文件，不得延伸或補充文件沒有的資訊：\n"
-        "capabilitySummary：這份文件描述的設備可執行哪些測試或具備哪些能力，一段話摘要；文件沒有提到就留 null。\n"
+        "以下欄位必須逐字引用文件，不得延伸或改寫：\n"
+        "capabilitySummary：這份文件描述的設備可執行哪些測試或具備哪些能力，引用原文一句；文件沒有提到就留 null。\n"
         "limitations：文件中提到的限制條件、注意事項或已知問題；沒有就留空陣列。\n\n文件內容：\n"+body)
 
 def parse_llm_json(reply):

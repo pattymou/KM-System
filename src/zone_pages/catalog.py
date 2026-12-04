@@ -167,7 +167,7 @@ class ZoneCatalog:
     def versions(self, zone_names: list[str], doc: dict) -> list[dict]:
         return sorted((d for d in self.documents(zone_names) if d["family"] == doc["family"]), key=lambda d: d["document_date"] or "", reverse=True)
 
-    def chunks(self, doc: dict, count: int = 8) -> tuple[list[dict], int]:
+    def chunks(self, doc: dict, count: int = 8, *, bounded: bool = False) -> tuple[list[dict], int]:
         current_access().require(doc["_source_key"], doc["revision_id"])
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         flt = Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in doc["_match"]])
@@ -177,9 +177,11 @@ class ZoneCatalog:
             payload=point.payload or {}
             current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
             if payload.get('index_state') not in {'Deleted','Superseded'} and _permitted(doc['_source_key'],doc['revision_id']):
-                rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or ''})
+                rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or '',
+                             'location':payload.get('location') or {},'document_intelligence':payload.get('document_intelligence')})
+                if bounded and len(rows)>=count:break
         rows.sort(key=lambda r: r["chunk_index"])
-        return rows[:count], len(rows)
+        return rows[:count], max(len(rows),doc.get('chunks',0)) if bounded else len(rows)
 
     # ---------- search ----------
     def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None, *, mode: str = 'semantic', documents: list[dict] | None = None) -> list[dict]:

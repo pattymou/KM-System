@@ -52,11 +52,13 @@ class Entity(BaseModel):
     key:str=Field(min_length=1,max_length=256)
     kind:str=Field(min_length=1,max_length=64)
     name:str=Field(min_length=1,max_length=1024)
+    evidence:dict | None=None
 class Relation(BaseModel):
     model_config=ConfigDict(extra="forbid")
     source:str
     target:str
     kind:str=Field(min_length=1,max_length=64)
+    evidence:dict | None=None
 class Metric(BaseModel):
     model_config=ConfigDict(extra="forbid")
     key:str
@@ -81,6 +83,8 @@ class Extraction(BaseModel):
     entities:list[Entity]=[]
     relations:list[Relation]=[]
     metrics:list[Metric]=[]
+    locations:list[dict]=[]
+    intelligence:dict | None=None
 
 class Parser:
     def __init__(self,settings=None):
@@ -111,15 +115,29 @@ class Parser:
                         rows=[[v.isoformat() if isinstance(v,datetime) else str(v) if v is not None else "" for v in row] for row in sheet.values]
                         if rows:tables.append({"name":sheet.title,"headers":rows[0],"rows":rows[1:]})
                 finally:book.close()
-                text="\n\n".join(t["name"]+"\n"+" | ".join(t["headers"])+"\n"+"\n".join(" | ".join(r) for r in t["rows"]) for t in tables)
-                return Extraction(text=text,tables=tables)
+                parts=[];locations=[];offset=0
+                for table in tables:
+                    part=table['name']+'\n'+' | '.join(table['headers'])+'\n'+'\n'.join(' | '.join(r) for r in table['rows'])
+                    if parts:offset+=2
+                    locations.append({'start':offset,'end':offset+len(part),'kind':'excel_sheet','sheet':table['name']})
+                    parts.append(part);offset+=len(part)
+                return Extraction(text='\n\n'.join(parts),tables=tables,locations=locations)
             # Reuse existing PDF/DOCX MarkItDown/cleaning code; disable implicit LLM/OCR defaults.
             from src.converter import FileConverter
             class DeterministicConverter(FileConverter):
                 def _build_default_llm_client(self,llm_model=None):return None
-            result=DeterministicConverter().convert_file(str(path),str(path.with_suffix(".parsed.md")))
+                def _extract_pdf_page_text(self,input_file,page_num):
+                    raw=super()._extract_pdf_page_text(input_file,page_num)
+                    self.page_texts=getattr(self,'page_texts',[])+[(page_num,self._normalize_pdf_text(raw))]
+                    return raw
+            converter=DeterministicConverter()
+            result=converter.convert_file(str(path),str(path.with_suffix(".parsed.md")))
             if result.get("status")!="success":raise IntegrationError("PARSER_REJECTION","Existing document parser rejected source")
-            return Extraction(text=result.get("content",""))
+            text=result.get("content","");locations=[]
+            for page,quote in getattr(converter,'page_texts',[]):
+                if quote and text.count(quote)==1:
+                    start=text.index(quote);locations.append({'start':start,'end':start+len(quote),'kind':'pdf_page','page':page})
+            return Extraction(text=text,locations=locations)
         except IntegrationError:raise
         except (ImportError,ModuleNotFoundError):
             raise IntegrationError("UNSUPPORTED_DOCUMENT_FORMAT","Parser dependency unavailable") from None
@@ -147,6 +165,8 @@ def normalize(extraction,job,rules):
     if recognized_tables:
         # Raw recognized numeric series stay in typed artifacts/Timescale, never Qdrant.
         data["text"]="\n\n".join(t["name"]+"\n"+" | ".join(str(x) for x in t["headers"])+"\n"+"\n".join(" | ".join(str(x) for x in r) for r in t["rows"]) for t in extraction.tables if t["name"] not in recognized_tables)
+    from src.document_intelligence import remap_locations
+    data['locations']=remap_locations(extraction.text,data['text'],extraction.locations)
     try:
         result=Extraction.model_validate(data)
         keys={x.key for x in result.entities}
@@ -160,19 +180,19 @@ class Pipeline:
         from .report_adapter import REPORT_PARSER_VERSION,REPORT_EXTRACTION_VERSION
         self.repo.phase(job,"Parsing")
         from .access_policy import require_processing_policy
-        require_processing_policy(job,"TestReport")
+        require_processing_policy(job,"TestReport",enforce=True)
         pkg=self.reports.parse(path,job)
         checkpoint=self.repo.checkpoints(job);references={}
         for phase,write in (("TimescaleDB",self.reports.write_numeric),("Neo4j",self.reports.write_graph),("Qdrant",self.reports.write_vectors)):
             self.repo.phase(job,phase)
             if phase in checkpoint:references[phase]=checkpoint[phase];continue
-            require_processing_policy(job,"TestReport")
+            require_processing_policy(job,"TestReport",enforce=True)
             try:result=write(pkg)
             except IntegrationError:raise
             except Exception:raise IntegrationError("STORAGE_UNAVAILABLE",phase+" writer unavailable",True) from None
             self.repo.checkpoint(job,phase,result)
             references[phase]=result
-        require_processing_policy(job,"TestReport")
+        require_processing_policy(job,"TestReport",enforce=True)
         self.repo.finish(job,references,REPORT_PARSER_VERSION,REPORT_EXTRACTION_VERSION)
 
     def __init__(self,settings,repository,client,writers,parser=None,extractor=None,numeric_rules=(),reports=None):
@@ -186,7 +206,7 @@ class Pipeline:
         if os.getenv('KM_ENV')=='dev_isolated' and self.settings.testreport_ingestion_enabled and str(job['document_id']) not in self.settings.testreport_document_ids:
             raise IntegrationError('TESTREPORT_OUTSIDE_PILOT','TestReport document outside approved pilot')
         from .access_policy import require_processing_policy
-        require_processing_policy(job,"TestReport")
+        require_processing_policy(job,"TestReport",enforce=True)
         s=self.settings
         root=Path(s.storage_root)/str(job["job_id"])
         # Original filename is never a directory or storage identity.
@@ -219,11 +239,12 @@ class Pipeline:
                 extraction=labeled_pdf_report(extraction,job)
             if self.extractor:
                 self.repo.phase(job,"Extracting")
-                require_processing_policy(job,"TestReport")
+                require_processing_policy(job,"TestReport",enforce=True)
                 try:extraction=Extraction.model_validate(self.extractor(extraction.model_dump()))
                 except Exception:raise IntegrationError("SCHEMA_VALIDATION_FAILED","Semantic extraction schema invalid") from None
             self.repo.phase(job,"Normalizing")
             extraction=normalize(extraction,job,self.numeric_rules)
+            extraction=enrich_extraction(extraction)
             raw=extraction.model_dump_json().encode()
             temp=root/("extracted-"+str(job["lease_token"])+".tmp")
             temp.write_bytes(raw)
@@ -231,6 +252,7 @@ class Pipeline:
             self.repo.checkpoint(job,"Extraction",{"sha256":hashlib.sha256(raw).hexdigest(),"artifact":str(canonical)})
         if not extraction.text and not extraction.metrics and not extraction.entities:
             raise IntegrationError("EMPTY_EXTRACTION","No validated knowledge extracted")
+        job['_document_intelligence']=extraction.intelligence
         meta=lineage(job)
         checkpoint=self.repo.checkpoints(job)
         references={}
@@ -245,10 +267,35 @@ class Pipeline:
             if writer is None:raise IntegrationError("STORAGE_UNAVAILABLE","Required "+phase+" writer unavailable",True)
             self.repo.phase(job,phase)
             if phase in checkpoint:references[phase]=checkpoint[phase];continue
-            require_processing_policy(job,"TestReport")
+            require_processing_policy(job,"TestReport",enforce=True)
             try:result=writer.write(items,meta,job)
             except IntegrationError:raise
             except Exception:raise IntegrationError("STORAGE_UNAVAILABLE",phase+" writer unavailable",True) from None
             self.repo.checkpoint(job,phase,result)
             references[phase]=result
         self.repo.finish(job,references,PARSER_VERSION,EXTRACTION_VERSION)
+
+
+def enrich_extraction(extraction, semantic=None):
+    """Project quoted observations into the existing source-version graph model."""
+    from src.document_intelligence import understand
+    analysis=understand(extraction.text,semantic,extraction.locations)
+    entities=list(extraction.entities);relations=list(extraction.relations);keys={e.key for e in entities}
+    if not analysis['observations'] and not analysis['sections']:
+        return extraction.model_copy(update={'intelligence':analysis})
+    prefix='understanding:'
+    while any(k.startswith(prefix) for k in keys):prefix='_'+prefix
+    root=prefix+'document'
+    if root not in keys:entities.append(Entity(key=root,kind='Document',name='來源文件'))
+    for section in analysis['sections']:
+        key=prefix+'section:'+section['id'];entities.append(Entity(key=key,kind='Section',name=section['title'][:1024],evidence=section['evidence']))
+        relations.append(Relation(source=root,target=key,kind='HAS_SECTION',evidence=section['evidence']))
+    for fact in analysis['observations']:
+        key=prefix+'fact:'+fact['id'];entities.append(Entity(key=key,kind=fact['kind'],name=(fact['label']+': '+fact['value'])[:1024],evidence=fact['evidence']))
+        section=next((x for x in analysis['sections'] if x['id']==fact['evidence'].get('section_id')),None)
+        relations.append(Relation(source=prefix+'section:'+section['id'] if section else root,target=key,kind='MENTIONS',evidence=fact['evidence']))
+    for index,rel in enumerate(analysis['relations']):
+        a=prefix+'quoted:'+str(index)+':source';b=prefix+'quoted:'+str(index)+':target'
+        entities.extend([Entity(key=a,kind='TechnicalEntity',name=rel['source'][:1024],evidence=rel['evidence']),Entity(key=b,kind='TechnicalEntity',name=rel['target'][:1024],evidence=rel['evidence'])])
+        relations.append(Relation(source=a,target=b,kind=rel['predicate'][:64],evidence=rel['evidence']))
+    return extraction.model_copy(update={'intelligence':analysis,'entities':entities,'relations':relations})
