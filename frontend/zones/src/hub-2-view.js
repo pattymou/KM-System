@@ -3,7 +3,7 @@ const $ = (selector) => document.querySelector(selector);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = (value) => Number(value || 0).toLocaleString('zh-TW');
 const day = (time) => (time ? new Date(time).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }) : '');
-const label = (id) => META[id].label || '讀取中';
+const label = (id) => META[id].label || id;
 const EVENT = { new_document: ['新增', ''], superseded: ['被新版取代', 'warn'], removed: ['已移除', 'gone'] };
 const hub = { data: null, zone: 'all', more: {} };
 // CPE 與 Smallcell 歸在 4G/5G 知識專區底下（與原本的選單一致）
@@ -15,15 +15,7 @@ function navItem(id, children) {
   const link = `<a class="nav-item${sub ? ' nav-sub' : ''}${children.length ? ' nav-parent' : ''}" href="${zoneUrl(id)}"${children.length ? ' aria-expanded="false"' : ''}><span class="nav-icon" aria-hidden="true">${icon}</span><span>${esc(label(id))}</span>${children.length ? '<span class="nav-caret" aria-hidden="true">▸</span>' : ''}</a>`;
   return children.length ? `${link}<div class="nav-subs" hidden>${children.map((c) => navItem(c, [])).join('')}</div>` : link;
 }
-function renderNav() {
-  $('#primary-nav').innerHTML = `<section class="nav-group"><p class="nav-label">知識中樞</p><a class="nav-item active" href="/hub/" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span><span>首頁總覽</span></a><a class="nav-item" href="/hub/#documents"><span class="nav-icon" aria-hidden="true">▤</span><span>全部文件與分類</span></a></section>`
-    + GROUPS.map((g) => `<section class="nav-group"><p class="nav-label">${g.label}</p>${g.ids.filter((id) => !SUB_OF[id]).map((id) => navItem(id, g.ids.filter((c) => SUB_OF[c] === id))).join('')}</section>`).join('');
-  document.querySelectorAll('.nav-parent').forEach((parent) => parent.addEventListener('click', (event) => {
-    const subs = parent.nextElementSibling;
-    if (!subs.hidden) return;  // 已展開：照連結進入該專區
-    event.preventDefault(); subs.hidden = false; parent.setAttribute('aria-expanded', 'true'); parent.querySelector('.nav-caret').textContent = '▾';
-  }));
-}
+function renderNav() { window.KMWorkspace.navigation('hub'); }
 
 function card(id, s) {
   const m = META[id]; const warn = s.attention.length;
@@ -42,7 +34,7 @@ function renderPage() {
   $('#zone-status').textContent = `${all.length} 個專區 · 依登入權限`;
   $('#page-updated').textContent = new Date().toLocaleString('zh-TW', { hour12: false });
   if (location.hash === '#documents') {
-    window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});
+    if (!$('#hub-body .kb-browser')) window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});
   } else {
     $('#hub-body').innerHTML = panel('三類知識來源', `<div class="hub-grid">${sourceOverview.map(s=>`<article class="hub-card"><h3>${esc(s.label)}</h3><p>${['ok','partial'].includes(s.status) ? `${num(s.count)} 筆目前可讀資料${s.status==='partial' ? '（部分來源）' : ''}` : '目前尚無可讀連線或未選取'}</p><a class="primary-button" href="/hub/?source_group=${encodeURIComponent(s.id)}#documents">分類瀏覽與搜尋</a></article>`).join('')}</div>`)
       + panel('知識專區', `<div class="hub-grid">${Object.keys(hub.data).map(id=>card(id,hub.data[id])).join('')}</div>`);
@@ -73,7 +65,7 @@ function renderFeed() {
   $('#hub-news-stamp').textContent = `彙整時間 ${new Date().toLocaleString('zh-TW', { hour12: false })}`;
 }
 function initFeed() {
-  $('#feed-refresh').addEventListener('click', refresh);
+  $('#feed-refresh').addEventListener('click',()=>refresh(true));
   $('#hub-news-zones').addEventListener('click', (e) => { const b = e.target.closest('[data-zone]'); if (b) { hub.zone = b.dataset.zone; renderFeed(); } });
   $('.hub-news').addEventListener('click', (e) => { const b = e.target.closest('[data-more]'); if (b) { hub.more[b.dataset.more] = !hub.more[b.dataset.more]; renderFeed(); } });
 }
@@ -124,10 +116,19 @@ function initAsk() {
   $('#hub-ask-close').addEventListener('click', () => { panel.hidden = true; });
   $('#hub-ask-clear').addEventListener('click', () => { log.innerHTML = ''; panel.hidden = true; });
 }
-async function refresh() {
-  try { hub.data = await loadAll(); renderPage(); renderFeed(); }
-  catch (error) { hub.data = null; sourceOverview = []; $('#zone-status').textContent = '來源暫時無法讀取'; $('#hub-news-digest').textContent = ''; $('#hub-news-docs').textContent = ''; $('#hub-body').innerHTML = `<div class="error-card" role="alert"><strong>載入失敗</strong><p>${esc(error.message)}</p></div>`; }
-  $('#app').setAttribute('aria-busy', 'false');
+let refreshSequence=0,refreshing;
+function unavailable(error) {
+  hub.data=null;sourceOverview=[];$('#zone-status').textContent='來源暫時無法讀取';
+  $('#hub-news-digest').textContent='';$('#hub-news-docs').textContent='';
+  $('#hub-body').innerHTML=`<div class="error-card" role="alert"><strong>載入失敗</strong><p>${esc(error.message)}</p></div>`;
+}
+async function refresh(force=false) {
+  if(refreshing)return refreshing;
+  const n=++refreshSequence;
+  const apply=data=>{if(n!==refreshSequence)return;hub.data=data;renderPage();renderFeed();};
+  refreshing=(async()=>{try {apply(await loadAll(force,apply,unavailable));}
+    catch(error){unavailable(error);}finally{$('#app').setAttribute('aria-busy','false');refreshing=null;}})();
+  return refreshing;
 }
 /* "What people are asking": a hand-kept list (edit here). Each item opens its zone's assistant with the question already typed in (not sent). */
 const FAQ = [
@@ -144,6 +145,7 @@ function initFaq() {
 }
 renderNav(); initFeed(); initAsk(); initFaq();
 $('#nav-toggle').addEventListener('click', () => { const open = $('#primary-nav').classList.toggle('open'); $('#nav-toggle').setAttribute('aria-expanded', String(open)); });
-$('#refresh-page').addEventListener('click', async (event) => { event.currentTarget.classList.add('is-loading'); event.currentTarget.disabled = true; await refresh(); event.currentTarget.classList.remove('is-loading'); event.currentTarget.disabled = false; });
+$('#refresh-page').addEventListener('click', async (event) => { const button=event.currentTarget;button.classList.add('is-loading');button.disabled=true;try{await Promise.all([refresh(true),$('#hub-body .kb-browser')?.kmRefresh?.()]);}finally{button.classList.remove('is-loading');button.disabled=false;} });
 refresh();
-setInterval(refresh, 10 * 60 * 1000);
+let lastVisible=Date.now();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastVisible>120000){refresh();lastVisible=Date.now();}});

@@ -13,7 +13,7 @@ from ..instance_isolation import configured_instance_id
 from ..km_control import ControlAuthenticationError, ControlAuthorizationError, ControlError, ControlRegistry, issue_entry_session, verify_entry_session
 
 SESSION_COOKIE = "km_entry_session"
-DEFAULT_RETURN_PATH = "/chat-v2.html"
+DEFAULT_RETURN_PATH = "/hub/"
 ALLOWED_RETURN_PATHS = frozenset({
     "/",
     "/upload",
@@ -23,6 +23,8 @@ ALLOWED_RETURN_PATHS = frozenset({
     "/skills",
     "/chat-v2.html",
     "/wifi8/",  # WiFi workspace; its in-page route (#/ai) is restored by the page itself
+    "/hub/",
+    *(f"/zones/{zone}/" for zone in ("csit", "mobile", "broadband", "cert", "integrations", "equipment", "lab", "admin", "cpe", "smallcell")),
 })
 # Only health and the one-time entry callback are public.  Nginx serves the
 # login page; every data-bearing HTTP route is authenticated here as well.

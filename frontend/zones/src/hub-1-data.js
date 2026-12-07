@@ -9,6 +9,7 @@ const META = {
   wifi:{icon:'⌁',url:'/wifi8/'},mobile:{icon:'◌'},broadband:{icon:'≋'},csit:{icon:'◈'},
   cert:{icon:'✦'},integrations:{icon:'⌕'},equipment:{icon:'▣'},lab:{icon:'⚗'},admin:{icon:'▤'},
 };
+for (const [id,label,icon,url] of window.KMWorkspace.zones) META[id]={...META[id],label,icon,url};
 let sourceOverview = [];
 const zoneUrl = (id, route = 'overview') => `${META[id].url || '/zones/'+id+'/'}#/${route}`;
 async function readApi(path) {
@@ -17,8 +18,11 @@ async function readApi(path) {
   if (!response.ok) throw new Error(`目前無法讀取知識來源 (${response.status})`);
   return response.json();
 }
-async function loadAll() {
-  const data = await readApi('/api/knowledge/catalog?zone=all&page_size=1');
+async function loadAll(force, onUpdate, onError) {
+  const data=await window.KMWorkspace.catalog('/api/knowledge/catalog?zone=all&page_size=1',{force,onUpdate:value=>onUpdate(catalogData(value)),onError});
+  return catalogData(data);
+}
+function catalogData(data) {
   sourceOverview = data.overview.sources || [];
   const out={};
   (data.overview.zones || []).forEach(z => {

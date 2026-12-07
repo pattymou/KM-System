@@ -9,6 +9,9 @@ from hashlib import sha256
 from urllib.parse import quote,urlsplit
 import ipaddress
 import re
+import time
+import uuid
+import logging
 from fastapi import APIRouter,HTTPException,Query,Request,Response
 from pydantic import BaseModel,Field,ConfigDict
 from starlette.concurrency import run_in_threadpool
@@ -21,6 +24,59 @@ from . import zone_routes as csit, wifi8_routes as wifi
 router=APIRouter(prefix='/api/knowledge',tags=['Knowledge browsing'])
 PAGE_IDS={PAGE_KEY.get(key,key):key for key in ZONE_BY_ID}
 PAGE_IDS.update({'all':'all','wifi':'wifi','cpe':'mobile','smallcell':'mobile'})
+
+
+def _snapshot_owner(identity):
+    return {'user_id': identity['sub'], 'instance_id': identity['instance_id']}
+
+
+def _save_catalog_snapshot(identity, result, key):
+    # Reuse the existing owner-bound result store and complete source manifest.
+    # Browsers retain only the opaque receipt, never an unchecked local copy.
+    if _context.get() is None or len(key) > 2048:
+        return
+    from ..zone_pages.agent import TaskStore
+    try:
+        receipt = 'catalog-' + uuid.uuid4().hex
+        TaskStore(csit._redis()).save(receipt, {'owner': _snapshot_owner(identity),
+            'kind': 'knowledge_catalog', 'created_at': time.time(), 'catalog_key': key, 'payload': dict(result)})
+        result['snapshot_id'] = receipt
+    except AccessDenied:
+        raise
+    except Exception:
+        logging.getLogger(__name__).info('Catalogue snapshot unavailable; serving freshly authorized data')
+
+
+@router.get('/catalog/snapshot/{receipt}')
+async def catalog_snapshot(receipt: str, request: Request, response: Response, catalog_key: str=Query(max_length=2048)):
+    identity = _identity(request)
+    if not re.fullmatch(r'catalog-[0-9a-f]{32}', receipt):
+        raise HTTPException(404, 'Unknown catalogue snapshot')
+    def work():
+        from ..zone_pages.agent import TaskStore
+        with knowledge_scope(source_context(identity)):
+            saved = TaskStore(csit._redis()).get(receipt, owner=_snapshot_owner(identity))
+            if not saved or saved.get('kind') != 'knowledge_catalog' or saved.get('catalog_key') != catalog_key:
+                raise HTTPException(404, 'Unknown catalogue snapshot')
+            age = max(0, time.time()-saved['created_at'])
+            if age > 600:
+                raise HTTPException(410, 'Catalogue snapshot expired')
+            current_access().revalidate()
+            return {**saved['payload'], 'snapshot_id': receipt, 'snapshot_age': age}
+    try:
+        result = await run_in_threadpool(work)
+    except HTTPException:
+        raise
+    except AccessDenied as exc:
+        code = 403 if str(exc).startswith('KM_SUBJECT_') else 409
+        raise HTTPException(code, 'Catalogue authorization changed') from None
+    except RuntimeError:
+        raise HTTPException(503, 'Catalogue authorization unavailable') from None
+    except Exception:
+        logging.getLogger(__name__).info('Catalogue snapshot unavailable')
+        raise HTTPException(503, 'Catalogue snapshot unavailable') from None
+    response.headers['Cache-Control'] = 'private, no-store'
+    return result
 
 
 class Filters(BaseModel):
@@ -198,8 +254,10 @@ async def catalog(request:Request,response:Response,zone:str='all',source_group:
             pool=[d for d in docs if (include_history or d.get('analysis_eligible',True))]
             definitions=facets(pool)
             pool=[d for d in pool if matches(d,selected) and all(t in ' '.join([str(d.get('title') or ''),str(d.get('summary') or ''),str(d.get('publisher') or ''),str(d.get('classification_values') or {})]).casefold() for t in query.casefold().split())]
-            return {'zone':{'id':PAGE_IDS[zone],'label':ZONE_BY_ID.get(PAGE_IDS[zone],'全部文件與知識分類')},'total':len(pool),'page':page,'page_size':page_size,'documents':[_public(d) for d in pool[(page-1)*page_size:page*page_size]],
+            result = {'zone':{'id':PAGE_IDS[zone],'label':ZONE_BY_ID.get(PAGE_IDS[zone],'全部文件與知識分類')},'total':len(pool),'page':page,'page_size':page_size,'documents':[_public(d) for d in pool[(page-1)*page_size:page*page_size]],
                     'facets':definitions,'source_status':status,'overview':_overview(docs,status),'instance_id':identity['instance_id']}
+            _save_catalog_snapshot(identity, result, request.url.path + ('?' + request.url.query if request.url.query else ''))
+            return result
     try:result=await run_in_threadpool(work)
     except AccessDenied as exc:raise HTTPException(403,str(exc)) from None
     except RuntimeError:raise HTTPException(503,'來源或檢索服務暫時無法使用') from None

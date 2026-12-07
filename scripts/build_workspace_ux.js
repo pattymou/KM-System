@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+// Incremental changes to the current live bundles; preserve every prior asset.
+'use strict';
+const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const root=path.resolve(__dirname,'../frontend'),src=path.join(root,'zones/src');
+const read=f=>fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n');
+const asset=(folder,name,extension,code)=>{const b=Buffer.from(code);const hash=crypto.createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`),b])).digest('hex').slice(0,12);const file=`${name}.${hash}.${extension}`;fs.writeFileSync(path.join(folder,file),code);return '/'+path.relative(root,path.join(folder,file));};
+const shell=asset(root,'km-workspace','js',read(path.join(src,'km-workspace.js')));
+const theme=asset(root,'km-workspace','css',read(path.join(src,'km-workspace.css')));
+const browser=asset(root,'knowledge-browser','js',read(path.join(src,'knowledge-browser.js')));
+const hub=asset(path.join(root,'zones'),'hub','js',`(() => {\n'use strict';\n${['hub-1-data.js','hub-2-view.js'].map(f=>read(path.join(src,f))).join('\n')}\n})();\n`);
+const pages=['hub/index.html','wifi8/index.html',...fs.readdirSync(path.join(root,'zones')).filter(x=>fs.existsSync(path.join(root,'zones',x,'index.html'))).map(x=>'zones/'+x+'/index.html')];
+const updated=new Map();
+for(const page of pages){
+ let html=read(path.join(root,page));
+ const ref=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[0-9a-f]{12}\.js)"/);
+ if(ref){
+  if(!updated.has(ref[1])){
+   let code=read(path.join(root,ref[1]));
+   if(!code.includes('KMWorkspace.tabs')){
+    const nav=/  function renderNav\(\) \{[\s\S]*?\n  \}\n\n  function setHeader/;
+    if(!nav.test(code))throw Error('Existing navigation shape changed: '+page);
+    code=code.replace(nav,`  function renderNav() {
+    const zone=document.documentElement.dataset.zone || 'wifi';
+    window.KMWorkspace.navigation(zone);
+    window.KMWorkspace.tabs(navGroups.flatMap(g=>g.items),state.route);
+    const extras=window.KM_ZONE_CONFIG?.extraNav || [];
+    for (const item of extras) {
+      const a=document.createElement('a');a.className='workspace-tab';a.textContent=item.label;a.href=item.href;
+      document.querySelector('#workspace-tabs').append(a);
+    }
+  }
+
+  function setHeader`);
+    code=code.replace("content.innerHTML = '<div class=\"loading-card\">正在載入…</div>';",'content.innerHTML = window.KMWorkspace.skeleton();');
+    code=code.replace("    try {\n      if (state.route === 'overview')", "    try {\n      await window.KMWorkspace.ready;\n      if (state.route === 'overview')");
+    code=code.replace("body.innerHTML = '<p class=\"feed-empty\">讀取中…</p>'",'body.innerHTML = window.KMWorkspace.skeleton()');
+    code=code.replace("await renderRoute(); event.currentTarget", "document.querySelector('.kb-browser')?.dispatchEvent(new Event('km-catalog-refresh')); if(state.route!=='documents')await renderRoute(); event.currentTarget");
+   }
+   code=code.split('\n').map(line=>line.startsWith("  $('#refresh-page').addEventListener('click'") ? `  $('#refresh-page').addEventListener('click', async (event) => { const button=event.currentTarget;button.classList.add('is-loading');button.disabled=true;try {const browser=document.querySelector('.kb-browser');if(state.route==='documents'&&browser?.kmRefresh)await browser.kmRefresh();else await renderRoute();}finally{button.classList.remove('is-loading');button.disabled=false;} });` : line).join('\n');
+   updated.set(ref[1],asset(path.join(root,ref[1].startsWith('/wifi8/')?'wifi8':'zones'),ref[1].startsWith('/wifi8/')?'wifi8':'zone','js',code));
+  }
+  html=html.replace(ref[1],updated.get(ref[1]));
+ }
+ html=html.replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`);
+ if(page==='hub/index.html')html=html.replace(/src="\/zones\/hub\.[a-f0-9]{12}\.js"/,`src="${hub}"`);
+ html=html.replace(/\s*<link rel="stylesheet" href="\/km-workspace\.[a-f0-9]{12}\.css">/g,'').replace(/\s*<script src="\/km-workspace\.[a-f0-9]{12}\.js" defer><\/script>/g,'');
+ html=html.replace('</head>',`  <link rel="stylesheet" href="${theme}">\n</head>`);
+ html=html.replace(/  <script src="\/knowledge-browser/,`  <script src="${shell}" defer></script>\n  <script src="/knowledge-browser`);
+ html=html.replace('href="/chat-v2.html">返回知識中樞','href="/hub/">返回知識中樞');
+ html=html.replace(/<div class="loading-card">正在讀取[^<]*<\/div>/g,'<div class="workspace-skeleton" role="status" aria-label="正在整理資料"><span></span><span></span><span></span></div>');
+ html=html.replace('<span id="hub-news-stamp">讀取中…</span>','<span id="hub-news-stamp">依目前來源權限提供</span>');
+ fs.writeFileSync(path.join(root,page),html);
+}
+console.log(JSON.stringify({pages:pages.length,bundles:updated.size,shell,theme,browser,hub,priorAssetsPreserved:true}));

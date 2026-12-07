@@ -14,6 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
   <script src="/km-icons.b72766d351f2.js" defer></script>
+  <link rel="stylesheet" href="/km-workspace.d7f209e610d6.css">
 </head>
 <body>
   <div id="app" class="app-shell" aria-busy="true">
@@ -53,22 +54,23 @@
             </div>
           </section>
           <section class="panel hub-news" aria-label="各專區最新動態">
-            <div class="panel-heading"><div><h2>各專區最新動態</h2><span id="hub-news-stamp">讀取中…</span></div><button id="feed-refresh" class="feed-refresh" type="button">重新整理</button></div>
+            <div class="panel-heading"><div><h2>各專區最新動態</h2><span id="hub-news-stamp">依目前來源權限提供</span></div><button id="feed-refresh" class="feed-refresh" type="button">重新整理</button></div>
             <div id="hub-news-zones" class="hub-news-zones" role="group" aria-label="依專區篩選"></div>
             <div class="hub-news-cols">
               <div><h3 class="hub-news-title">專區更新消息</h3><div id="hub-news-digest" class="feed-body" aria-live="polite"></div></div>
               <div><h3 class="hub-news-title">文件更新動態</h3><div id="hub-news-docs" class="feed-body" aria-live="polite"></div></div>
             </div>
           </section>
-          <div id="hub-body"><div class="loading-card">正在讀取各專區資料…</div></div>
+          <div id="hub-body"><div class="workspace-skeleton" role="status" aria-label="正在整理資料"><span></span><span></span><span></span></div></div>
         </main>
       </div>
       <footer class="page-footer"><span>KM Research Platform · KM DEV</span><span>來源、數量及分類依目前登入權限提供</span></footer>
     </section>
   </div>
   <noscript><p class="noscript">知識中樞需要 JavaScript 才能顯示。</p></noscript>
-  <script src="/knowledge-browser.b16a26b2fc6d.js" defer></script>
-  <script src="/zones/hub.f3a67a651d4e.js" defer></script>
+  <script src="/km-workspace.0f35ed291937.js" defer></script>
+  <script src="/knowledge-browser.070b985999d3.js" defer></script>
+  <script src="/zones/hub.bc20f959271f.js" defer></script>
 
   <script src="/km-llm-select.8b10cf5041ba.js" defer></script>
 </body>
