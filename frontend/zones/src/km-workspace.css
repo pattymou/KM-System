@@ -133,3 +133,5 @@ th{background:#113944;color:#d1f5ec}td{border-color:var(--line-soft)}tbody tr:ho
 .kb-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;margin-top:6px;font-size:13px}
 .kb-source-summary{border-top:1px solid var(--line-soft);margin-top:16px;padding-top:12px;color:var(--muted);font-size:13px}.kb-source-summary>summary{cursor:pointer}
 @media(max-width:760px){.kb-browser .panel{padding:16px}.kb-browser .kb-query{grid-template-columns:minmax(100px,1fr) auto}.kb-filter-row>label,.kb-basic-dimensions>label{min-width:140px}.kb-browser .kb-filters{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.kb-list-actions{width:100%}.kb-pagination{justify-content:center;gap:10px}.kb-browser .kb-list-actions button{font-size:13px;padding:7px 10px}}
+
+.km-documents-view .hub-ask,.km-documents-view .hub-news{display:none}

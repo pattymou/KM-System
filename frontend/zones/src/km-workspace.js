@@ -56,6 +56,7 @@
     node.querySelectorAll('[data-km-nav]').forEach(a=>{const active=a.dataset.kmNav===selected;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   }
   function header() {
+    document.documentElement.classList.toggle('km-documents-view',location.pathname.startsWith('/hub/')&&location.hash==='#documents');
     const title=document.querySelector('#page-title')||document.querySelector('.topbar .page-title h1');if(title){title.id='page-title';if(title.textContent!==pageName())title.textContent=pageName();if(!title.dataset.kmTitle){new MutationObserver(()=>{if(title.textContent!==pageName())title.textContent=pageName();}).observe(title,{childList:true,subtree:true,characterData:true});title.dataset.kmTitle='true';}}
     const brand=document.querySelector('.sidebar > .brand');
     if(brand&&!brand.dataset.kmBrand){brand.className='brand';brand.href='/hub/';brand.setAttribute('aria-label','CSIT 知識管理系統首頁');brand.innerHTML='<span class="brand-mark" aria-hidden="true">KM</span><span><strong>CSIT 知識管理系統</strong><small>Knowledge Management</small></span>';brand.dataset.kmBrand='true';}

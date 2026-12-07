@@ -114,7 +114,7 @@ const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
   await page.getByRole('link',{name:'文件瀏覽',exact:true}).click();await verifyDocuments(id);
   if(['wifi','mobile','csit'].includes(id))await capture('03-documents-'+id);
  }
- await page.locator('#primary-nav [data-km-nav="documents"]').click();await verifyDocuments('documents');await capture('04-all-documents');
+ await page.locator('#primary-nav [data-km-nav="documents"]').click();await verifyDocuments('documents');assert.equal(await page.locator('.hub-ask').isVisible(),false);assert.equal(await page.locator('.hub-news').isVisible(),false);await capture('04-all-documents');
  await page.getByRole('button',{name:'進階篩選',exact:true}).click();
  for(const name of ['技術領域','技術主題','測試項目','相關技術','段落搜尋方式','包含可讀歷史版本'])assert(await page.getByLabel(name,{exact:true}).isVisible(),name);
  await page.getByLabel('技術主題',{exact:true}).selectOption('合成分類');await page.waitForTimeout(300);
