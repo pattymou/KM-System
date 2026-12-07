@@ -65,6 +65,12 @@
     document.querySelectorAll('.snapshot-time strong').forEach(el=>el.textContent='更新');
   }
   function updated() {const time=document.querySelector('#page-updated');if(time){time.title=new Date().toISOString();time.textContent=new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false});}}
+  // Version the legacy HTML navigation as well as its assets. An old HTML
+  // cache entry must not silently select a previous standalone layout.
+  function featureLink(href) {
+    if(href!=='/zones/csit/rca.html')return href;
+    return href+'?km_layout=__KM_WORKSPACE_ASSET_VERSION__';
+  }
   function tabs(items,route) {
     let node=document.querySelector('#workspace-tabs');if(!node){node=document.createElement('nav');node.id='workspace-tabs';node.className='workspace-tabs';node.setAttribute('aria-label','專區功能');document.querySelector('.topbar')?.after(node);}
     const order={ai:0,documents:1,overview:2};
@@ -97,7 +103,7 @@
     if(sidebar&&!document.querySelector('#nav-toggle')){const button=document.createElement('button');button.id='nav-toggle';button.className='nav-toggle';button.textContent='開啟功能選單';button.onclick=()=>nav.classList.toggle('open');nav.before(button);}
     if(document.documentElement.dataset.kmPage&&currentZone()==='csit'){
       tabs([['ai','','產品驗證助理'],['documents','','文件瀏覽'],['overview','','總覽']], 'rca');
-      const a=document.createElement('a');a.className='workspace-tab active';a.href='/zones/csit/rca.html';a.textContent='測試報告差異分析';a.setAttribute('aria-current','page');document.querySelector('#workspace-tabs').append(a);
+      const a=document.createElement('a');a.className='workspace-tab active';a.href=featureLink('/zones/csit/rca.html');a.textContent='測試報告差異分析';a.setAttribute('aria-current','page');document.querySelector('#workspace-tabs').append(a);
     }
     if(!document.body.dataset.kmErrors){
       const readable=()=>document.querySelectorAll('.error-card,.alert-row.bad,[role="alert"]').forEach(el=>{const code=el.textContent.match(/KM_[A-Z_]+/)?.[0];if(code&&el.dataset.kmError!==code){el.textContent=errorMessage(code);el.dataset.kmError=code;}});
@@ -151,7 +157,7 @@
   // the previous account's DOM from the browser's back/forward cache.
   window.addEventListener('pagehide',()=>{const app=document.querySelector('#app');if(app)app.hidden=true;});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-  window.KMWorkspace={zones,ready,catalog,navigation,tabs,skeleton,purge,layout,header,errorMessage,errorPanel,emptyPanel,updated};
+  window.KMWorkspace={zones,ready,catalog,navigation,tabs,featureLink,skeleton,purge,layout,header,errorMessage,errorPanel,emptyPanel,updated};
   layout();
   window.addEventListener('hashchange',()=>{navigation();header();});
 })();

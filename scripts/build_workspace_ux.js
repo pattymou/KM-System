@@ -6,7 +6,8 @@ const {patchPage,titles}=require('./workspace_layout_assets.cjs');
 const root=path.resolve(__dirname,'../frontend'),src=path.join(root,'zones/src');
 const read=f=>fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n');
 const asset=(folder,name,extension,code)=>{const b=Buffer.from(code);const hash=crypto.createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`),b])).digest('hex').slice(0,12);const file=`${name}.${hash}.${extension}`;fs.writeFileSync(path.join(folder,file),code);return '/'+path.relative(root,path.join(folder,file));};
-const shell=asset(root,'km-workspace','js',read(path.join(src,'km-workspace.js')));
+const layoutVersion=crypto.createHash('sha256').update(read(path.join(src,'km-workspace.js'))+read(path.join(src,'km-workspace.css'))).digest('hex').slice(0,12);
+const shell=asset(root,'km-workspace','js',read(path.join(src,'km-workspace.js')).replaceAll('__KM_WORKSPACE_ASSET_VERSION__',layoutVersion));
 const theme=asset(root,'km-workspace','css',read(path.join(src,'km-workspace.css')));
 const browser=asset(root,'knowledge-browser','js',read(path.join(src,'knowledge-browser.js')));
 const hub=asset(path.join(root,'zones'),'hub','js',`(() => {\n'use strict';\n${['hub-1-data.js','hub-2-view.js'].map(f=>read(path.join(src,f))).join('\n')}\n})();\n`);
@@ -27,7 +28,7 @@ for(const page of pages){
     window.KMWorkspace.tabs(navGroups.flatMap(g=>g.items),state.route);
     const extras=window.KM_ZONE_CONFIG?.extraNav || [];
     for (const item of extras) {
-      const a=document.createElement('a');a.className='workspace-tab';a.textContent=item.label;a.href=item.href;
+      const a=document.createElement('a');a.className='workspace-tab';a.textContent=item.label;a.href=window.KMWorkspace.featureLink(item.href);
       document.querySelector('#workspace-tabs').append(a);
     }
   }
@@ -38,6 +39,7 @@ for(const page of pages){
     code=code.replace("body.innerHTML = '<p class=\"feed-empty\">讀取中…</p>'",'body.innerHTML = window.KMWorkspace.skeleton()');
     code=code.replace("await renderRoute(); event.currentTarget", "document.querySelector('.kb-browser')?.dispatchEvent(new Event('km-catalog-refresh')); if(state.route!=='documents')await renderRoute(); event.currentTarget");
    }
+   code=code.replace('a.href=item.href;', 'a.href=window.KMWorkspace.featureLink(item.href);');
    code=code.replace(/  function setHeader\(route\) \{[\s\S]*?\n  \}\n\n  function fail/, `  function setHeader(route) {
     window.KMWorkspace.header();
     $('#page-updated').textContent = new Date().toLocaleTimeString('zh-TW', {hour:'2-digit',minute:'2-digit',hour12:false});

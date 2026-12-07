@@ -136,19 +136,24 @@
     } catch(error) {if(sequence===dialogSequence)body.textContent=error.message;}
   }
   async function mount(root, {zone = 'all', force = false} = {}) {
-    style(); root.innerHTML = `<section class="panel kb-browser"><h2>文件與知識分類</h2><p class="kb-note">只顯示目前資料區可讀的資料；分類標籤不會增加權限。</p><div class="kb-sources" aria-label="知識來源統計"></div><form class="kb-form"><div class="kb-query"><label>關鍵字<input name="query" maxlength="200" autocomplete="off" placeholder="搜尋標題、技術主題、型號或測試項目"></label><button class="primary-button" type="submit">套用篩選</button></div><div class="kb-filters"><label>知識來源<select name="source_group"><option value="">全部可讀來源</option></select></label><label>段落搜尋方式<select name="mode"><option value="keyword">關鍵字</option><option value="semantic">語意</option><option value="hybrid" selected>混合搜尋</option><option value="graph">圖譜關聯（GraphRAG）</option></select></label></div><div class="kb-dimensions kb-filters"></div><div class="kb-actions"><label><span><input name="include_history" type="checkbox" style="width:auto;min-height:0"> 包含可讀歷史版本</span></label><button class="secondary-button kb-search" type="button">搜尋來源段落</button><button class="secondary-button kb-clear" type="button">清除篩選</button><button class="secondary-button" type="button" data-km-engineering>工程分析（設備／Benchmark／RCA）</button><button class="secondary-button kb-compare" type="button">比較已選文件（最多 6 份）</button></div></form><p class="kb-status" role="status" aria-live="polite"></p><div class="kb-results"></div></section>`;
+    style(); root.innerHTML = `<section class="kb-browser" aria-label="文件瀏覽"><form class="kb-form panel kb-search-panel"><div class="kb-query"><label>關鍵字<input name="query" maxlength="200" autocomplete="off" placeholder="搜尋文件、技術主題、型號或測試項目"></label><button class="primary-button" type="submit">搜尋</button></div><div class="kb-filter-row"><label>知識來源<select name="source_group" aria-label="知識來源"><option value="">全部可讀來源</option></select></label><div class="kb-basic-dimensions"></div><button class="secondary-button kb-advanced-toggle" type="button" aria-expanded="false" aria-controls="kb-advanced">進階篩選</button><button class="secondary-button kb-clear" type="button">清除篩選</button></div><div id="kb-advanced" class="kb-advanced" hidden><div class="kb-dimensions kb-filters"></div><div class="kb-search-options"><label>段落搜尋方式<select name="mode" aria-label="段落搜尋方式"><option value="keyword">關鍵字</option><option value="semantic">語意</option><option value="hybrid" selected>混合搜尋</option><option value="graph">圖譜關聯（GraphRAG）</option></select></label><label class="kb-check"><input name="include_history" type="checkbox">包含可讀歷史版本</label><button class="secondary-button kb-search" type="button">搜尋來源段落</button></div></div></form><div class="panel kb-list-panel"><div class="kb-list-toolbar"><div><h2>文件列表</h2><span class="kb-total">尚未讀取</span></div><div class="kb-list-actions"><span class="kb-selected" aria-live="polite">已選 0 / 6 份</span><button class="secondary-button kb-compare" type="button" disabled>比較已選文件</button><button class="secondary-button" type="button" data-km-engineering>工程分析（設備／Benchmark／RCA）</button></div></div><p class="kb-status" role="status" aria-live="polite"></p><div class="kb-results"></div><details class="kb-source-summary"><summary>可讀來源概況</summary><div class="kb-sources" aria-label="知識來源統計"></div></details></div></section>`;
     ensureDialog();
     const box = root.querySelector('.kb-browser'), form = box.querySelector('form'), output = box.querySelector('.kb-results'), status = box.querySelector('.kb-status');
     let seq = 0, documents = []; const selected = new Map();
     const incoming = new URLSearchParams(location.search); if (['csit_report','csit_document','external'].includes(incoming.get('source_group'))) { form.source_group.add(new Option('指定來源',incoming.get('source_group'))); form.source_group.value = incoming.get('source_group'); }
     try { const handed = sessionStorage.getItem('km.docQuery'); if (handed) { form.query.value = handed.slice(0,200); sessionStorage.removeItem('km.docQuery'); } } catch (_) { /* private mode */ }
-
     const read = () => Object.fromEntries(new FormData(form));
     const alive = (n) => box.isConnected && n === seq;
+    function selectionState() {
+      box.querySelector('.kb-selected').textContent=`已選 ${selected.size} / 6 份`;
+      box.querySelector('.kb-compare').disabled=selected.size<2 || selected.size>6;
+    }
     function clearUnavailable() {
-      documents = []; selected.clear(); dialogSequence++;
+      documents = []; selected.clear(); selectionState(); dialogSequence++;
+      box.querySelector('.kb-total').textContent='數量尚未確認';
       box.querySelector('.kb-sources').textContent = '來源狀態尚未可確認';
-      box.querySelector('.kb-dimensions').innerHTML = '';
+      box.querySelectorAll('.kb-dimensions,.kb-basic-dimensions').forEach(el=>el.innerHTML='');
+      form.source_group.innerHTML='<option value="">全部可讀來源</option>';
       const dialog = document.getElementById('document-dialog');
       if (dialog?.open) dialog.close();
       const body = document.getElementById('document-dialog-body'); if (body) body.textContent = '';
@@ -157,53 +162,80 @@
     function sourceSummary(data) {
       const sources = data.overview?.sources || [];
       box.querySelector('.kb-sources').innerHTML = sources.map(s => `<span>${esc(s.label)}：${['ok','partial'].includes(s.status) ? `${s.count} 筆可讀資料${s.status === 'partial' ? '（部分來源）' : ''}` : '目前無法讀取或未選取'}</span>`).join('');
-      const selected = form.source_group.value;
-      form.source_group.innerHTML = '<option value="">全部可讀來源</option>' + sources.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join(''); form.source_group.value = selected;
+      const value = form.source_group.value;
+      form.source_group.innerHTML = '<option value="">全部可讀來源</option>' + sources.map(s => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join(''); form.source_group.value = value;
     }
     function classification(data, saved) {
-      box.querySelector('.kb-dimensions').innerHTML = (data.facets || []).filter(f => f.key !== 'knowledge_source').map(f => `<label>${esc(f.label)}<select name="${esc(f.key)}"><option value="">全部${esc(f.label)}</option>${f.values.map(([v,n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join('')}${saved[f.key] && !f.values.some(([v]) => v === saved[f.key]) ? `<option value="${esc(saved[f.key])}">${esc(saved[f.key])}（目前無符合資料）</option>` : ''}</select></label>`).join('');
-      (data.facets || []).forEach(f => { if (form.elements[f.key]) form.elements[f.key].value = saved[f.key] || ''; });
+      const facets=(data.facets || []).filter(f=>f.key!=='knowledge_source');
+      const field=f=>`<label>${esc(f.label)}<select name="${esc(f.key)}" aria-label="${esc(f.label)}"><option value="">全部${esc(f.label)}</option>${f.values.map(([v,n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join('')}${saved[f.key] && !f.values.some(([v]) => v === saved[f.key]) ? `<option value="${esc(saved[f.key])}">${esc(saved[f.key])}（目前無符合資料）</option>` : ''}</select></label>`;
+      const basic=['document_type','model'];
+      box.querySelector('.kb-basic-dimensions').innerHTML=basic.flatMap(key=>facets.filter(f=>f.key===key)).map(field).join('');
+      box.querySelector('.kb-dimensions').innerHTML=facets.filter(f=>!basic.includes(f.key)).map(field).join('');
+      facets.forEach(f=>{if(form.elements[f.key])form.elements[f.key].value=saved[f.key] || '';});
     }
+    const day=value=>{
+      if(!value)return '未提供';
+      const m=String(value).match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]|$)/);
+      return m ? `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}` : '日期未確認';
+    };
     function action(doc, i) {
-      const original = originLink(doc.origin_url);
-      return `<label style="display:inline-flex;margin-right:10px"><input type="checkbox" style="width:auto" data-select="${i}" ${doc.analysis_eligible === false ? 'disabled' : ''}>選取比較</label><button class="table-button" type="button" data-understand="${i}" ${doc.analysis_eligible === false ? 'disabled title="歷史版本僅供來源查看"' : ''}>文件理解</button> ` + (safeApi(doc.detail_url) ? `<button class="table-button" type="button" data-detail="${i}">文件詳情與來源</button>` : original ? `<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>` : '<span>來源尚未提供</span>');
+      const original=originLink(doc.origin_url),links=[];
+      if(safeApi(doc.detail_url))links.push(`<button type="button" data-detail="${i}">文件詳情與來源</button>`);
+      if(safeApi(doc.download_url))links.push(`<a href="${esc(doc.download_url)}">取得原始文件</a>`);
+      if(original)links.push(`<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>`);
+      return `<div class="kb-row-actions"><button class="table-button" type="button" data-understand="${i}" ${doc.analysis_eligible === false ? 'disabled title="歷史版本僅供來源查看"' : ''}>文件理解</button>${links.length ? `<details class="kb-more"><summary>更多操作</summary><div class="kb-more-menu">${links.join('')}</div></details>` : ''}</div>`;
+    }
+    function table(page,total,size,{search=false}={}) {
+      output.innerHTML=`<div class="kb-scroll" tabindex="0" role="region" aria-label="文件列表，可橫向捲動檢視完整欄位"><table class="kb-document-table"><thead><tr><th scope="col" class="kb-pick">選取</th><th scope="col">文件名稱</th><th scope="col">知識來源</th><th scope="col">文件類型</th><th scope="col">日期</th><th scope="col">操作</th></tr></thead><tbody>${documents.map((d,i)=>`<tr><td class="kb-pick"><input type="checkbox" data-select="${i}" aria-label="選取 ${esc(d.title)}" ${d.analysis_eligible===false ? 'disabled title="歷史版本不可用於分析"' : ''}></td><td class="kb-document-name"><strong title="${esc(d.title)}">${esc(d.title)}</strong>${search ? `<p class="kb-note">${esc(d.location_label || '')}</p><div class="kb-excerpt">${esc((d.matched_by || []).includes('graph') ? graphText(d.content) : d.content)}</div>` : ''}</td><td>${esc(d.source_label)}${d.publisher ? `<small>${esc(d.publisher)}</small>` : ''}</td><td>${esc(d.document_role || d.classification_values?.document_type?.join('、') || '未分類')}</td><td class="kb-date"><time title="${esc(d.document_date || '')}">${esc(day(d.document_date))}</time></td><td>${action(d,i)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty" role="status">目前沒有符合條件的可讀資料</div></td></tr>'}</tbody></table></div><nav class="kb-pagination" aria-label="文件分頁"><button type="button" class="secondary-button" data-page="${page-1}" ${page<=1||search ? 'disabled' : ''}>上一頁</button><span>第 ${page} / ${Math.max(1,Math.ceil(total/size))} 頁</span><button type="button" class="secondary-button" data-page="${page+1}" ${page*size>=total||search ? 'disabled' : ''}>下一頁</button></nav>`;
+      selectionState();
     }
     async function load(page = 1, force = false) {
-      const n = ++seq, saved = read(); status.textContent = '正在讀取可讀文件與分類…';
+      const n = ++seq, saved = read(); status.textContent = '正在更新可讀文件…';
+      if(!output.children.length)output.innerHTML=window.KMWorkspace?.skeleton() || '<p role="status">正在整理文件…</p>';
+      selected.clear();selectionState();
       const params = new URLSearchParams({...saved,zone,page:String(page),page_size:'20'}); params.delete('mode');
       const draw=data=>{ if (!alive(n)) return;
         sourceSummary(data); classification(data,saved); selected.clear(); documents = data.documents || [];
-        if (zone !== 'all' && data.zone?.label) {
-          window.KMWorkspace?.header();
-        }
+        window.KMWorkspace?.header();
+        box.querySelector('.kb-total').textContent=`${data.total} 份符合條件`;
         status.textContent = `${data.instance_id.toUpperCase()} 資料區 · ${data.total} 筆符合條件的可讀資料`;
-        output.innerHTML = `<div class="kb-scroll" tabindex="0" role="region" aria-label="文件列表，可橫向捲動檢視完整欄位"><table><thead><tr><th>文件／資訊</th><th>來源</th><th>類型／日期</th><th>追溯來源</th></tr></thead><tbody>${documents.map((d,i) => `<tr><td><strong>${esc(d.title)}</strong><p class="kb-note">${esc(d.source_note)}</p></td><td>${esc(d.source_label)}<br>${esc(d.publisher)}</td><td>${esc(d.document_role)}<br>${esc(d.document_date || '未提供')}</td><td>${action(d,i)}</td></tr>`).join('') || '<tr><td colspan="4">目前沒有符合條件的可讀資料</td></tr>'}</tbody></table></div><div class="kb-actions"><button type="button" class="secondary-button" data-page="${page-1}" ${page <= 1 ? 'disabled' : ''}>上一頁</button><span>第 ${page} / ${Math.max(1,Math.ceil(data.total/data.page_size))} 頁</span><button type="button" class="secondary-button" data-page="${page+1}" ${page*data.page_size >= data.total ? 'disabled' : ''}>下一頁</button></div>`;
+        table(data.page || page,data.total,data.page_size);
       };
-      const failed=error=>{if(alive(n)){clearUnavailable();status.textContent=error.message;output.textContent='資料來源暫時無法使用，請重新讀取或稍後再試。';}};
+      const failed=error=>{if(alive(n)){clearUnavailable();status.textContent=error.message;output.innerHTML=window.KMWorkspace?.errorPanel(error) || '';}};
       try {
         const path='/api/knowledge/catalog?'+params;
         const data=window.KMWorkspace ? await window.KMWorkspace.catalog(path,{force,onUpdate:draw,onError:failed}) : await api(path);
         draw(data);
-      } catch (error) { if (alive(n)) { clearUnavailable(); status.textContent = error.message; output.textContent = '資料來源暫時無法使用，請重新讀取或稍後再試。'; } }
+      } catch (error) {failed(error);}
     }
     async function search() {
       const saved = read(); if (!saved.query.trim()) { status.textContent = '請先輸入關鍵字'; form.query.focus(); return; }
       const n = ++seq; status.textContent = '正在檢索已授權來源…';
-      const filters = {}; [...box.querySelectorAll('.kb-dimensions select')].forEach(el => { if (el.value) filters[el.name] = el.value; });
+      const filters = {}; [...form.querySelectorAll('.kb-dimensions select,.kb-basic-dimensions select')].forEach(el => { if (el.value) filters[el.name] = el.value; });
       try {
         const data = await api('/api/knowledge/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:saved.query,zone,source_group:saved.source_group,mode:saved.mode,filters,include_history:!!saved.include_history})});
-        if (!alive(n)) return; selected.clear(); documents = data.results || []; status.textContent = `${documents.length} 筆檢索結果。${data.note || ''}`;
-        const method = {fulltext:'關鍵字',vector:'語意',graph:'來源圖譜'};
-        output.innerHTML = documents.map((d,i) => `<article class="kb-hit"><h3>${esc(d.title)}</h3><small>${esc(d.source_label)} · ${esc(d.location_label || '')} · ${esc((d.matched_by || []).map(v => method[v] || v).join('＋'))}</small><p>${esc((d.matched_by || []).includes('graph') ? graphText(d.content) : d.content)}</p>${action(d,i)}</article>`).join('') || '<p>沒有符合條件的可讀來源段落</p>';
-      } catch (error) { if (alive(n)) { clearUnavailable(); status.textContent = error.message; output.textContent = ''; } }
+        if (!alive(n)) return; selected.clear(); documents = data.results || [];
+        box.querySelector('.kb-total').textContent=`${documents.length} 筆來源段落`;
+        status.textContent = `${documents.length} 筆檢索結果。${data.note || ''}`;
+        table(1,documents.length,Math.max(1,documents.length),{search:true});
+      } catch (error) {if(alive(n)){clearUnavailable();status.textContent=error.message;output.innerHTML=window.KMWorkspace?.errorPanel(error) || '';}}
     }
     form.addEventListener('submit', e => { e.preventDefault(); load(); });
     form.addEventListener('change', e => { if (e.target.name !== 'mode') load(); });
+    box.querySelector('.kb-advanced-toggle').addEventListener('click',e=>{const panel=box.querySelector('.kb-advanced');panel.hidden=!panel.hidden;e.currentTarget.setAttribute('aria-expanded',String(!panel.hidden));});
     box.querySelector('.kb-search').addEventListener('click',search);
-    box.querySelector('.kb-clear').addEventListener('click',() => { form.reset(); load(); });
-    box.querySelector('.kb-compare').addEventListener('click',() => { if (selected.size < 2) { status.textContent='請先選取 2 至 6 份可讀文件'; return; } understanding([...selected.values()],zone); });
-    output.addEventListener('change',e => { if (!e.target.matches('[data-select]')) return; const d=documents[Number(e.target.dataset.select)],key=d.source_kind+':'+d.revision_id; if (e.target.checked && selected.size>=6) { e.target.checked=false;status.textContent='每次最多比較 6 份文件';return; } if(e.target.checked)selected.set(key,d);else selected.delete(key); });
-    output.addEventListener('click', e => { const page = e.target.closest('[data-page]'), detail = e.target.closest('[data-detail]'), analysis=e.target.closest('[data-understand]'); if (page && !page.disabled) load(Number(page.dataset.page)); if (detail) details(documents[Number(detail.dataset.detail)]); if(analysis)understanding([documents[Number(analysis.dataset.understand)]],zone); });
+    box.querySelector('.kb-clear').addEventListener('click',() => { form.reset();box.querySelectorAll('.kb-basic-dimensions select,.kb-dimensions select').forEach(el=>el.value='');load(); });
+    box.querySelector('.kb-compare').addEventListener('click',() => { if(selected.size>=2 && selected.size<=6)understanding([...selected.values()],zone); });
+    output.addEventListener('change',e => {
+      if (!e.target.matches('[data-select]')) return;
+      const d=documents[Number(e.target.dataset.select)];if(!d || d.analysis_eligible===false)return;
+      const key=d.source_kind+':'+d.revision_id;
+      if(e.target.checked && !selected.has(key) && selected.size>=6){e.target.checked=false;status.textContent='每次最多比較 6 份文件';return;}
+      if(e.target.checked)selected.set(key,d);else selected.delete(key);
+      // Search may return several passages of the same document.
+      output.querySelectorAll('[data-select]').forEach(el=>{const row=documents[Number(el.dataset.select)];el.checked=selected.has(row.source_kind+':'+row.revision_id);});selectionState();
+    });
+    output.addEventListener('click', e => { const page = e.target.closest('[data-page]'), detail = e.target.closest('[data-detail]'), analysis=e.target.closest('[data-understand]'); if (page && !page.disabled) load(Number(page.dataset.page)); if (detail) details(documents[Number(detail.dataset.detail)]); if(analysis && !analysis.disabled)understanding([documents[Number(analysis.dataset.understand)]],zone); });
     box.kmRefresh=()=>load(1,true);
     await load(1,force);
   }
