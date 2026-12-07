@@ -7,7 +7,7 @@
   async function api(url, options = {}) {
     const r = await fetch(url, {credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...(options.headers || {})}});
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `目前無法讀取資料 (${r.status})`);
+    if (!r.ok) throw new Error(window.KMWorkspace?.errorMessage(data.detail) || (typeof data.detail === 'string' ? data.detail : `目前無法讀取資料 (${r.status})`));
     return data;
   }
   function style() {
@@ -174,8 +174,7 @@
       const draw=data=>{ if (!alive(n)) return;
         sourceSummary(data); classification(data,saved); selected.clear(); documents = data.documents || [];
         if (zone !== 'all' && data.zone?.label) {
-          const heading = document.getElementById('page-title'); if (heading) heading.textContent = data.zone.label;
-          document.title = data.zone.label;
+          window.KMWorkspace?.header();
         }
         status.textContent = `${data.instance_id.toUpperCase()} 資料區 · ${data.total} 筆符合條件的可讀資料`;
         output.innerHTML = `<div class="kb-scroll" tabindex="0" role="region" aria-label="文件列表，可橫向捲動檢視完整欄位"><table><thead><tr><th>文件／資訊</th><th>來源</th><th>類型／日期</th><th>追溯來源</th></tr></thead><tbody>${documents.map((d,i) => `<tr><td><strong>${esc(d.title)}</strong><p class="kb-note">${esc(d.source_note)}</p></td><td>${esc(d.source_label)}<br>${esc(d.publisher)}</td><td>${esc(d.document_role)}<br>${esc(d.document_date || '未提供')}</td><td>${action(d,i)}</td></tr>`).join('') || '<tr><td colspan="4">目前沒有符合條件的可讀資料</td></tr>'}</tbody></table></div><div class="kb-actions"><button type="button" class="secondary-button" data-page="${page-1}" ${page <= 1 ? 'disabled' : ''}>上一頁</button><span>第 ${page} / ${Math.max(1,Math.ceil(data.total/data.page_size))} 頁</span><button type="button" class="secondary-button" data-page="${page+1}" ${page*data.page_size >= data.total ? 'disabled' : ''}>下一頁</button></div>`;

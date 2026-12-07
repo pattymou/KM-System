@@ -11,7 +11,7 @@ const META = {
 };
 for (const [id,label,icon,url] of window.KMWorkspace.zones) META[id]={...META[id],label,icon,url};
 let sourceOverview = [];
-const zoneUrl = (id, route = 'overview') => `${META[id].url || '/zones/'+id+'/'}#/${route}`;
+const zoneUrl = (id, route = 'ai') => `${META[id].url || '/zones/'+id+'/'}#/${route}`;
 async function readApi(path) {
   const response = await fetch(path,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
   if (response.status===401) { location.assign('/login.html?next=%2Fhub%2F'); throw new Error('登入已過期'); }

@@ -24,6 +24,8 @@ ALLOWED_RETURN_PATHS = frozenset({
     "/chat-v2.html",
     "/wifi8/",  # WiFi workspace; its in-page route (#/ai) is restored by the page itself
     "/hub/",
+    "/hub/islands.html", "/zones/csit/rca.html", "/legacy/", "/legacy/index.html",
+    "/chat.html", "/wifi8-import.html", "/source-credentials.html", "/control-admin.html",
     *(f"/zones/{zone}/" for zone in ("csit", "mobile", "broadband", "cert", "integrations", "equipment", "lab", "admin", "cpe", "smallcell")),
 })
 # Only health and the one-time entry callback are public.  Nginx serves the

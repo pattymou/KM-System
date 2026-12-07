@@ -15,7 +15,7 @@ function navItem(id, children) {
   const link = `<a class="nav-item${sub ? ' nav-sub' : ''}${children.length ? ' nav-parent' : ''}" href="${zoneUrl(id)}"${children.length ? ' aria-expanded="false"' : ''}><span class="nav-icon" aria-hidden="true">${icon}</span><span>${esc(label(id))}</span>${children.length ? '<span class="nav-caret" aria-hidden="true">▸</span>' : ''}</a>`;
   return children.length ? `${link}<div class="nav-subs" hidden>${children.map((c) => navItem(c, [])).join('')}</div>` : link;
 }
-function renderNav() { window.KMWorkspace.navigation('hub'); }
+function renderNav() { window.KMWorkspace.navigation('hub');window.KMWorkspace.header(); }
 
 function card(id, s) {
   const m = META[id]; const warn = s.attention.length;
@@ -120,7 +120,7 @@ let refreshSequence=0,refreshing;
 function unavailable(error) {
   hub.data=null;sourceOverview=[];$('#zone-status').textContent='來源暫時無法讀取';
   $('#hub-news-digest').textContent='';$('#hub-news-docs').textContent='';
-  $('#hub-body').innerHTML=`<div class="error-card" role="alert"><strong>載入失敗</strong><p>${esc(error.message)}</p></div>`;
+  $('#hub-body').innerHTML=window.KMWorkspace.errorPanel(error);
 }
 async function refresh(force=false) {
   if(refreshing)return refreshing;

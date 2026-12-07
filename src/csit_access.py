@@ -118,19 +118,31 @@ class AuthorityClient:
         self.publication = publication
         self.http = httpx.Client(verify=True, follow_redirects=False, timeout=8, transport=transport)
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, *, policy_lookup=False):
         try:
             headers = {**self.auth.headers(("csit.document.read",)), "Cache-Control": "no-store", "Pragma": "no-cache"}
             response = self.http.get(self.base+"/api/integrations/km/v2/"+path, params=params, headers=headers)
             directives = {v.strip().lower() for v in response.headers.get("cache-control", "").split(",")}
-            if response.status_code != 200 or "no-store" not in directives or int(response.headers.get("age", "0")) > 0: raise ValueError()
+            if "no-store" not in directives or int(response.headers.get("age", "0")) > 0: raise ValueError()
             if len(response.content) > 128*1024: raise ValueError()
+            # A TLS-verified, authenticated policy endpoint's uncached RFC
+            # ProblemDetails 404 denies this exact source. It is not an outage
+            # and must not prevent other independently authorized sources.
+            if policy_lookup and response.status_code == 404 and response.headers.get("content-type", "").split(';')[0].strip() == 'application/problem+json':
+                problem = response.json()
+                if (isinstance(problem, dict) and type(problem.get('status')) is int and problem['status'] == 404
+                        and problem.get('title') == 'Not Found'
+                        and problem.get('type') == 'https://tools.ietf.org/html/rfc9110#section-15.5.5'):
+                    raise AccessDenied('KM_SOURCE_ACCESS_DENIED')
+            if response.status_code != 200: raise ValueError()
             return response.json()
+        except AccessDenied:
+            raise
         except Exception:
             raise AccessDenied("KM_SOURCE_AUTHORITY_UNAVAILABLE") from None
 
     def policy(self, ref):
-        value = validate_policy(self.get(f"documents/{ref.document_id}/access-policy", {"version":ref.version,"sourceType":ref.source_type}), ref)
+        value = validate_policy(self.get(f"documents/{ref.document_id}/access-policy", {"version":ref.version,"sourceType":ref.source_type}, policy_lookup=True), ref)
         self.fence.observe(value)
         return value
 

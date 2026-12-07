@@ -94,6 +94,7 @@ class ZoneCatalog:
     def documents(self, zone_names: list[str], fresh: bool = False) -> list[dict]:
         current_access()  # no shared document/ACL cache; recheck authority on every read
         docs: dict[str, dict] = {}
+        denied = set()  # Negative decisions only, for duplicate chunks in this read.
         for collection, _using, text_key, extra in self.sources:
             for point in self._points(collection, _zone_filter(zone_names, extra), payload=[
                     'source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','index_state']):
@@ -106,7 +107,10 @@ class ZoneCatalog:
                 except AccessDenied as exc:
                     if str(exc) == "KM_SOURCE_REFERENCE_INVALID": continue
                     raise
-                if p.get("index_state") in {"Deleted", "Superseded"} or not _permitted(source_key, ident["revision_id"]):
+                if source_key in denied or p.get("index_state") in {"Deleted", "Superseded"}:
+                    continue
+                if not _permitted(source_key, ident["revision_id"]):
+                    denied.add(source_key)
                     continue
                 d = docs.get(source_key)
                 if d is None:

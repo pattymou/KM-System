@@ -3,7 +3,7 @@
   'use strict';
   const zones = [
     ['wifi','WiFi 知識專區','⌁','/wifi8/','技術類'],
-    ['mobile','4G / 5G 知識專區','◌','/zones/mobile/','技術類'],
+    ['mobile','行動通訊知識專區','◌','/zones/mobile/','技術類'],
     ['broadband','固網寬頻知識專區','≋','/zones/broadband/','技術類'],
     ['csit','產品驗證專區','◈','/zones/csit/','測試與認證類'],
     ['cert','認證知識專區','✦','/zones/cert/','測試與認證類'],
@@ -22,56 +22,108 @@
   function login() { purge(); location.replace('/login.html?next='+encodeURIComponent(location.pathname)); }
   async function json(path, options={}) {
     const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...options.headers}});
-    if(!response.ok) { const error=new Error(response.status===401?'工作階段已過期':response.status===403?'來源授權已變更':'目前無法取得資料，請稍後重新讀取');error.status=response.status;if(response.status===401)login();throw error; }
+    if(!response.ok) {const payload=await response.json().catch(()=>({}));const error=new Error(errorMessage(payload.detail || (response.status===401?'工作階段已過期':response.status===403?'來源授權已變更':'目前無法取得資料，請稍後重新讀取')));error.status=response.status;if(response.status===401)login();throw error; }
     return response.json();
   }
-  function navigation(current='hub') {
-    const node=document.querySelector('#primary-nav');if(!node)return;
-    const home=current==='hub'&&!location.hash;
-    node.innerHTML=`<section class="nav-group"><p class="nav-label">知識中樞</p><a class="nav-item${home?' active':''}" href="/hub/"${home?' aria-current="page"':''}><span class="nav-icon" aria-hidden="true">◈</span><span>首頁總覽</span></a><a class="nav-item${current==='hub'&&location.hash==='#documents'?' active':''}" href="/hub/#documents"><span class="nav-icon" aria-hidden="true">▤</span><span>全部文件與分類</span></a></section>`+
-      [...new Set(zones.map(z=>z[4]))].map(group=>`<section class="nav-group"><p class="nav-label">${group}</p>${zones.filter(z=>z[4]===group).map(([id,label,icon,url])=>`<a class="nav-item${id===current?' active':''}" href="${url}"${id===current?' aria-current="page"':''}><span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`).join('')}</section>`).join('');
+  function currentZone() {
+    return document.documentElement.dataset.zone || (location.pathname.startsWith('/wifi8/')?'wifi':location.pathname.startsWith('/zones/')?location.pathname.split('/')[2]:'hub');
   }
+  function pageName() {
+    const declared=document.documentElement.dataset.kmPage;
+    if(declared)return declared;
+    if(location.pathname==='/hub/'||location.pathname==='/hub/index.html')return location.hash==='#documents'?'全部文件與分類':'首頁總覽';
+    const found=zones.find(z=>z[0]===currentZone());
+    return found?.[1] || '知識管理';
+  }
+  function errorMessage(value) {
+    const text=typeof value==='string'?value:typeof value?.detail==='string'?value.detail:'目前無法完成操作，請稍後重新讀取。';
+    const code=text.match(/KM_[A-Z_]+/)?.[0];
+    const messages={KM_SOURCE_AUTHORITY_UNAVAILABLE:'目前無法確認文件來源權限，請稍後重新讀取；若持續發生，請將錯誤代碼提供維護人員。',KM_SUBJECT_AUTHORITY_UNAVAILABLE:'目前無法確認登入身分，請稍後重試。',KM_SUBJECT_REVOKED:'登入身分或授權已變更，請重新登入。',KM_SOURCE_POLICY_INVALID:'文件來源權限資料不相容，已停止讀取，請聯絡維護人員。',KM_SOURCE_ACCESS_DENIED:'目前無法讀取這份來源，可能已移除或不在您的授權範圍。'};
+    return code&&messages[code]?messages[code]+'（'+code+'）':text;
+  }
+  const errorPanel=error=>`<div class="error-card" role="alert"><strong>暫時無法讀取</strong><p>${esc(errorMessage(error?.message||error))}</p></div>`;
+  const emptyPanel=text=>`<div class="empty" role="status">${esc(text||'目前沒有符合條件的資料。')}</div>`;
+  function navigation(current=currentZone()) {
+    const node=document.querySelector('#primary-nav');if(!node)return;
+    if(node.dataset.kmNavigation!=='2') {
+      node.innerHTML=`<section class="nav-group"><p class="nav-label">知識中樞</p><a class="nav-item" data-km-nav="home" href="/hub/"><span class="nav-icon" aria-hidden="true">◈</span><span>首頁總覽</span></a><a class="nav-item" data-km-nav="documents" href="/hub/#documents"><span class="nav-icon" aria-hidden="true">▤</span><span>全部文件與分類</span></a></section>`+
+        [...new Set(zones.map(z=>z[4]))].map(group=>`<section class="nav-group"><p class="nav-label">${group}</p>${zones.filter(z=>z[4]===group).map(([id,label,icon,url])=>`<a class="nav-item" data-km-nav="${id}" href="${url}#/ai"><span class="nav-icon" aria-hidden="true">${icon}</span><span>${label}</span></a>`).join('')}</section>`).join('');
+      node.dataset.kmNavigation='2';
+      try{node.scrollTop=Number(sessionStorage.getItem('km.navigation.scroll')||0);}catch(_){}
+      node.addEventListener('scroll',()=>{try{sessionStorage.setItem('km.navigation.scroll',String(node.scrollTop));}catch(_){}},{passive:true});
+    }
+    const selected=current==='hub'?(location.hash==='#documents'?'documents':'home'):['cpe','smallcell'].includes(current)?'mobile':current;
+    node.querySelectorAll('[data-km-nav]').forEach(a=>{const active=a.dataset.kmNav===selected;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+  }
+  function header() {
+    const title=document.querySelector('#page-title')||document.querySelector('.topbar .page-title h1');if(title){title.id='page-title';if(title.textContent!==pageName())title.textContent=pageName();if(!title.dataset.kmTitle){new MutationObserver(()=>{if(title.textContent!==pageName())title.textContent=pageName();}).observe(title,{childList:true,subtree:true,characterData:true});title.dataset.kmTitle='true';}}
+    const brand=document.querySelector('.sidebar > .brand');
+    if(brand&&!brand.dataset.kmBrand){brand.className='brand';brand.href='/hub/';brand.setAttribute('aria-label','CSIT 知識管理系統首頁');brand.innerHTML='<span class="brand-mark" aria-hidden="true">KM</span><span><strong>CSIT 知識管理系統</strong><small>Knowledge Management</small></span>';brand.dataset.kmBrand='true';}
+    document.querySelectorAll('.topbar-actions a,.topbar .workspace-context').forEach(el=>el.remove());
+    document.querySelectorAll('.topbar .page-title p').forEach(el=>el.hidden=true);
+    const section=document.querySelector('#page-section');if(section)section.hidden=true;
+    document.querySelectorAll('.snapshot-time strong').forEach(el=>el.textContent='更新');
+  }
+  function updated() {const time=document.querySelector('#page-updated');if(time){time.title=new Date().toISOString();time.textContent=new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false});}}
   function tabs(items,route) {
     let node=document.querySelector('#workspace-tabs');if(!node){node=document.createElement('nav');node.id='workspace-tabs';node.className='workspace-tabs';node.setAttribute('aria-label','專區功能');document.querySelector('.topbar')?.after(node);}
-    node.innerHTML=items.map(([id,,label])=>`<a class="workspace-tab${id===route?' active':''}" href="#/${id}"${id===route?' aria-current="page"':''}>${esc(label)}</a>`).join('');
+    const order={ai:0,documents:1,overview:2};
+    node.innerHTML=[...items].sort((a,b)=>(order[a[0]]??3)-(order[b[0]]??3)).map(([id,,label])=>`<a class="workspace-tab${id===route?' active':''}" href="${document.documentElement.dataset.kmPage&&currentZone()!=='hub'?(zones.find(z=>z[0]===currentZone())?.[3]||''):''}#/${id}"${id===route?' aria-current="page"':''}>${esc(label)}</a>`).join('');
+    header();
   }
-  async function switchInstance(value,select) {
-    const original=identity.instance_id;select.disabled=true;
-    try {
-      const account=await json('/_control/api/auth/me');
-      if(!account.instances.some(item=>item.instance_id===value))throw Error('此資料區授權已失效');
-      const data=await json('/_control/api/auth/select-instance?return_to='+encodeURIComponent('/hub/'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({instance_id:value})});
-      const target=new URL(data.redirect_url,location.origin);
-      if(target.origin!==location.origin||!target.pathname.endsWith('/api/auth/callback'))throw Error('資料區切換目標無法確認');
-      try{localStorage.setItem('km.last-instance:'+account.user_id,value);}catch(_){}
-      purge();location.assign(target.href);
-    } catch(error) {select.value=original;select.disabled=false;document.querySelector('#workspace-status').textContent=error.message;}
+  function layout() {
+    // Older functional pages keep their existing controls and handlers inside
+    // the same shell. No duplicate navigation or page-specific CSS copies.
+    if(!document.querySelector('.app-shell')) {
+      const original=[...document.body.children].filter(el=>!['SCRIPT','STYLE','DIALOG'].includes(el.tagName));
+      if(original.length) {
+        const shell=document.createElement('div');shell.className='app-shell';shell.id=document.getElementById('app')?'km-shared-app':'app';shell.dataset.kmLegacy='true';
+        shell.innerHTML='<aside class="sidebar"><a class="brand" href="/hub/"></a><button id="nav-toggle" type="button" class="nav-toggle" aria-expanded="false" aria-controls="primary-nav">開啟功能選單</button><nav id="primary-nav" class="primary-nav"></nav></aside><section class="workspace"><header class="topbar"><div class="page-title"><h1 id="page-title"></h1></div><div class="topbar-actions"><span class="snapshot-time">更新 <time id="page-updated">—</time></span><button id="refresh-page" type="button" class="refresh-button">重新讀取</button></div></header><div class="workspace-body"><main data-km-legacy-content></main></div></section>';
+        document.body.prepend(shell);original.forEach(el=>shell.querySelector('[data-km-legacy-content]').append(el));
+        document.body.classList.add('km-shared-layout');
+        shell.querySelector('#nav-toggle').onclick=()=>{const nav=shell.querySelector('#primary-nav');nav.classList.toggle('open');shell.querySelector('#nav-toggle').setAttribute('aria-expanded',String(nav.classList.contains('open')));};
+        shell.querySelector('#refresh-page').onclick=()=>location.reload();
+      }
+    }
+    navigation();header();
+    const actions=document.querySelector('.topbar-actions');
+    if(actions&&!document.querySelector('#refresh-page')){
+      const time=document.createElement('span');time.className='snapshot-time';time.innerHTML='更新 <time id="page-updated">—</time>';
+      const button=document.createElement('button');button.id='refresh-page';button.className='refresh-button';button.textContent='重新讀取';button.onclick=async()=>{button.disabled=true;try{if(typeof window.loadRuns==='function')await window.loadRuns();else location.reload();}finally{button.disabled=false;}};actions.append(time,button);
+    }
+    const nav=document.querySelector('#primary-nav');
+    if(nav&&!nav.dataset.kmObserved){new MutationObserver(()=>{if(!nav.querySelector('[data-km-nav]')){delete nav.dataset.kmNavigation;navigation();}}).observe(nav,{childList:true});nav.dataset.kmObserved='true';}
+    const sidebar=document.querySelector('.sidebar');
+    if(sidebar&&!document.querySelector('#nav-toggle')){const button=document.createElement('button');button.id='nav-toggle';button.className='nav-toggle';button.textContent='開啟功能選單';button.onclick=()=>nav.classList.toggle('open');nav.before(button);}
+    if(document.documentElement.dataset.kmPage&&currentZone()==='csit'){
+      tabs([['ai','','產品驗證助理'],['documents','','文件瀏覽'],['overview','','總覽']], 'rca');
+      const a=document.createElement('a');a.className='workspace-tab active';a.href='/zones/csit/rca.html';a.textContent='測試報告差異分析';a.setAttribute('aria-current','page');document.querySelector('#workspace-tabs').append(a);
+    }
+    if(!document.body.dataset.kmErrors){
+      const readable=()=>document.querySelectorAll('.error-card,.alert-row.bad,[role="alert"]').forEach(el=>{const code=el.textContent.match(/KM_[A-Z_]+/)?.[0];if(code&&el.dataset.kmError!==code){el.textContent=errorMessage(code);el.dataset.kmError=code;}});
+      new MutationObserver(readable).observe(document.body,{childList:true,subtree:true});document.body.dataset.kmErrors='true';readable();
+    }
+    const time=document.querySelector('#page-updated');
+    if(time&&!time.dataset.kmCompact){
+      const compact=()=>{const raw=time.textContent,match=raw.match(/\b(\d{1,2}:\d{2})(?::\d{2})?/);if(match&&raw!==match[1]){time.title=raw;time.textContent=match[1];}};
+      new MutationObserver(compact).observe(time,{childList:true,subtree:true,characterData:true});time.dataset.kmCompact='true';compact();
+    }
   }
   async function initialize() {
-    const [entry,control]=await Promise.allSettled([json('/api/auth/me'),json('/_control/api/auth/me')]);
-    if(entry.status!=='fulfilled')throw entry.reason;
-    identity=entry.value;
-    if(!identity.user_id||!identity.instance_id)throw Error('資料區身分尚未確認');
-    const box=document.createElement('div');box.className='workspace-context';
-    box.innerHTML='<label>資料區 <select aria-label="資料區"></select></label><span id="workspace-status" role="status"></span>';
-    document.querySelector('.topbar-actions')?.prepend(box);
-    const select=box.querySelector('select'),account=control.status==='fulfilled'?control.value:null;
-    const grants=account?.user_id===identity.user_id?account.instances:[];
-    const choices=grants?.length?grants:[{instance_id:identity.instance_id}];
-    choices.forEach(item=>select.add(new Option(item.instance_id.toUpperCase(),item.instance_id)));
-    select.value=identity.instance_id;select.disabled=!grants?.length;
-    if(!grants?.length)box.querySelector('[role=status]').textContent='切換暫不可用';
-    else {try{localStorage.setItem('km.last-instance:'+account.user_id,identity.instance_id);}catch(_){}select.addEventListener('change',()=>switchInstance(select.value,select));}
+    const controlOnly=['/control-admin.html','/source-credentials.html'].includes(location.pathname);
+    identity=await json(controlOnly?'/_control/api/auth/me':'/api/auth/me');
+    if(!identity.user_id||(!controlOnly&&!identity.instance_id))throw Error('資料區身分尚未確認');
+    const status=document.querySelector('#zone-status');if(status)status.textContent='依登入權限存取';
+    try{if(identity.instance_id)localStorage.setItem('km.last-instance:'+identity.user_id,identity.instance_id);}catch(_){}
     try {
-      const saved=JSON.parse(sessionStorage.getItem('km.return-route')||'null');
-      sessionStorage.removeItem('km.return-route');
-      if(saved?.path===location.pathname&&/^#(?:documents|\/(?:overview|documents|ai))$/.test(saved.hash))location.hash=saved.hash;
-    }catch(_){/* invalid or unavailable session storage */}
+      const saved=JSON.parse(sessionStorage.getItem('km.return-route')||'null');sessionStorage.removeItem('km.return-route');
+      if(saved?.path===location.pathname&&/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(saved.hash))location.hash=saved.hash;
+    }catch(_){}
     return identity;
   }
   const ready=initialize();ready.catch(()=>{purge();});
   async function catalog(path,{force=false,onUpdate,onError}={}) {
-    const me=await ready;const key=prefix+me.user_id+':'+me.instance_id+':'+path;
+    const me=await ready;if(!me.instance_id)throw Error('此頁沒有資料區內容上下文');const key=prefix+me.user_id+':'+me.instance_id+':'+path;
     const fresh=()=>{
       if(!pending.has(key)) {
         const job=json(path).then(data=>{if(data.snapshot_id){try{sessionStorage.setItem(key,data.snapshot_id);}catch(_){}}return data;}).finally(()=>pending.delete(key));
@@ -99,6 +151,7 @@
   // the previous account's DOM from the browser's back/forward cache.
   window.addEventListener('pagehide',()=>{const app=document.querySelector('#app');if(app)app.hidden=true;});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-  window.KMWorkspace={zones,ready,catalog,navigation,tabs,skeleton,purge};
-  navigation(document.documentElement.dataset.zone||(location.pathname.startsWith('/wifi8/')?'wifi':'hub'));
+  window.KMWorkspace={zones,ready,catalog,navigation,tabs,skeleton,purge,layout,header,errorMessage,errorPanel,emptyPanel,updated};
+  layout();
+  window.addEventListener('hashchange',()=>{navigation();header();});
 })();

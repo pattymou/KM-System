@@ -7,10 +7,10 @@
 (() => {
   'use strict';
   const status=document.querySelector('#status'),retry=document.querySelector('#retry');
-  const allowed=new Set(['/hub/','/wifi8/','/chat-v2.html','/upload','/admin','/admin/chunks','/admin/report-reviews','/skills',...['csit','mobile','broadband','cert','integrations','equipment','lab','admin','cpe','smallcell'].map(id=>'/zones/'+id+'/')]);
+  const allowed=new Set(['/hub/','/wifi8/','/chat-v2.html','/upload','/admin','/admin/chunks','/admin/report-reviews','/skills','/chat.html','/zones/csit/rca.html','/legacy/','/legacy/index.html','/hub/islands.html','/wifi8-import.html','/source-credentials.html','/control-admin.html',...['csit','mobile','broadband','cert','integrations','equipment','lab','admin','cpe','smallcell'].map(id=>'/zones/'+id+'/')]);
   const requested=new URLSearchParams(location.search).get('next');
   const returnPath=allowed.has(requested)?requested:'/hub/';
-  if(location.hash&&/^#\/?[a-z][\w-]*$/.test(location.hash)){try{sessionStorage.setItem('km.return-route',JSON.stringify({path:returnPath,hash:location.hash}));}catch(_){}}
+  if(location.hash&&/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(location.hash)){try{sessionStorage.setItem('km.return-route',JSON.stringify({path:returnPath,hash:location.hash}));}catch(_){}}
   async function start() {
     retry.hidden=true;
     try {
