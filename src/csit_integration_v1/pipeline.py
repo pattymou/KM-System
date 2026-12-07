@@ -244,7 +244,7 @@ class Pipeline:
                 except Exception:raise IntegrationError("SCHEMA_VALIDATION_FAILED","Semantic extraction schema invalid") from None
             self.repo.phase(job,"Normalizing")
             extraction=normalize(extraction,job,self.numeric_rules)
-            extraction=enrich_extraction(extraction)
+            extraction=enrich_extraction(extraction,job=job)
             raw=extraction.model_dump_json().encode()
             temp=root/("extracted-"+str(job["lease_token"])+".tmp")
             temp.write_bytes(raw)
@@ -276,10 +276,14 @@ class Pipeline:
         self.repo.finish(job,references,PARSER_VERSION,EXTRACTION_VERSION)
 
 
-def enrich_extraction(extraction, semantic=None):
+def enrich_extraction(extraction, semantic=None, job=None):
     """Project quoted observations into the existing source-version graph model."""
     from src.document_intelligence import understand
     analysis=understand(extraction.text,semantic,extraction.locations)
+    if job is not None:
+        from src.document_intelligence import compile_document
+        ref={'document_id':str(job.get('document_id') or job.get('document_file_id')),'version':int(job.get('version') or 1),'source_type':job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'),'source_entity_id':str(job['source_entity_id']) if job.get('source_entity_id') else None}
+        analysis['compiled']=compile_document(analysis,ref,job.get('expected_sha256') or job.get('content_sha256'))
     entities=list(extraction.entities);relations=list(extraction.relations);keys={e.key for e in entities}
     if not analysis['observations'] and not analysis['sections']:
         return extraction.model_copy(update={'intelligence':analysis})

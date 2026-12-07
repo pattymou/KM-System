@@ -124,10 +124,13 @@ def graph_passages(graph, question, documents, limit=4):
         ref = ResourceRef(**row['_source_reference'])
         doc = docs[ref]
         passages.append({'source':doc['title'], 'revision_id':doc['revision_id'],
-            'location_label':'知識圖譜關係（原文來源）', 'publisher':doc['publisher'],
+            'location_label':'衍生圖譜摘要（須原文查證）' if row.get('type')=='Community' else '知識圖譜關係（原文來源）', 'publisher':doc['publisher'],
+            'evidence_kind':'ai_summary' if row.get('type')=='Community' else 'graph_association',
             'analysis_eligible':doc['analysis_eligible'], '_source_key':doc['_source_key'],
             'content':json.dumps({'entity':row['entity'], 'type':row.get('type'),
                                   'connections':row['connections'], **({'summary':row['summary']} if 'summary' in row else {})}, ensure_ascii=False)})
+    if re.search(r'多跳|跨文件|原因|解決|multi.hop',question,re.I):
+        passages=(source_hops(graph,question,documents,limit)+passages)[:limit]
     context.revalidate()
     return passages
 
@@ -207,3 +210,46 @@ def legacy_graph_results(graph, keyword, documents, limit=20):
                                'summary':row['summary'][:4000], '_source_reference':asdict(ref)})
     context.revalidate()
     return result[:limit]
+
+
+def source_hops(graph,question,documents,limit=4):
+    """Up to three logical source-local hops; join sources by citations, not authority."""
+    import json
+    from dataclasses import asdict
+    import uuid
+    context=current_access();allowed={}
+    for doc in documents:
+        context.require(doc['_source_key'],doc['revision_id'])
+        ref=context.references[(doc['_source_key'],doc['revision_id'])]
+        # Existing sourceVersion UUID contract; no ingestion/parser import in Web.
+        key=str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(('CSIT',ref.document_id,ref.version),ensure_ascii=False,separators=(',',':'))))
+        allowed[key]=(ref,doc)
+    if not allowed:return []
+    words=re.findall(r'[A-Za-z][A-Za-z0-9_.-]{2,}',question)
+    keyword=next((w for w in words if w.lower() not in {'graphrag','graph','multi','hop','and','the'}),'')
+    if not keyword:return [] # no unanchored all-graph expansion
+    rows=graph.query("""MATCH p=(a:CsitKnowledgeEntity)-[:CSIT_RELATION_SOURCE|CSIT_RELATION_TARGET*4..6]-(b:CsitKnowledgeEntity)
+        WHERE a.sourceVersion IN $sources AND a<>b AND toLower(a.name) CONTAINS toLower($keyword)
+          AND all(n IN nodes(p) WHERE n.sourceVersion=a.sourceVersion)
+          AND all(n IN nodes(p) WHERE single(m IN nodes(p) WHERE m=n))
+        RETURN a.sourceVersion AS source_version,
+          [n IN nodes(p) WHERE n:CsitKnowledgeEntity | {name:n.name,kind:n.kind}] AS entities,
+          [n IN nodes(p) WHERE n:CsitKnowledgeRelation | {kind:n.kind,evidence:n.evidence}] AS relations
+        LIMIT $limit""",params={'sources':list(allowed),'keyword':keyword[:200],'limit':min(max(1,limit),4)})
+    passages=[]
+    for row in rows:
+        if row.get('source_version') not in allowed:raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+        ref,doc=allowed[row['source_version']];entities=row.get('entities') or [];relations=row.get('relations') or []
+        if not 2<=len(relations)<=3 or len(entities)!=len(relations)+1:continue
+        proofs=[]
+        for rel in relations:
+            try:proof=json.loads(rel.get('evidence') or 'null')
+            except (ValueError,TypeError):break
+            if not isinstance(proof,dict) or not isinstance(proof.get('quote'),str) or not 1<=len(proof['quote'])<=1600:break
+            proofs.append(proof)
+        if len(proofs)!=len(relations):continue
+        context.require(doc['_source_key'],doc['revision_id'])
+        passages.append({'source':doc['title'],'revision_id':doc['revision_id'],'location_label':'來源圖譜 '+str(len(relations))+' 跳（關聯，非因果判定）','publisher':doc['publisher'],
+                         'analysis_eligible':doc['analysis_eligible'],'_source_key':doc['_source_key'],'source_reference':asdict(ref),
+                         'content':json.dumps({'entities':entities,'relations':[r['kind'] for r in relations],'source_quotes':proofs},ensure_ascii=False)})
+    context.revalidate();return passages

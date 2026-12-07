@@ -13,6 +13,46 @@ import requests
 logger = logging.getLogger(__name__)
 
 
+# Request-local bounds are opt-in; other callers and shared model settings are unchanged.
+from contextvars import ContextVar
+from contextlib import contextmanager
+import time
+
+
+class RagBudgetExceeded(RuntimeError):
+    pass
+
+
+class RagBudget:
+    def __init__(self, seconds=90, clock=time.monotonic):
+        self.clock=clock;self.deadline=clock()+seconds;self.calls=0;self.input_bytes=0;self.output_reserved=0
+    def check(self):
+        if self.clock()>=self.deadline:raise RagBudgetExceeded('查詢時間預算已用完')
+    def reserve(self,messages,tokens,floor):
+        self.check()
+        size=len(json.dumps(messages,ensure_ascii=False).encode())
+        tokens=min(int(tokens),4096,8192-self.output_reserved)
+        if self.calls>=2 or size>32768 or self.input_bytes+size>65536 or tokens<=0 or floor>tokens:
+            raise RagBudgetExceeded('查詢模型呼叫或Token預算已用完，請縮小文件、設備或條件後重試')
+        self.calls+=1;self.input_bytes+=size;self.output_reserved+=tokens
+        return tokens,max(0.1,self.deadline-self.clock())
+    def public(self):
+        return {'model_attempts':self.calls,'max_model_attempts':2,'max_output_tokens':8192,
+                'reserved_output_tokens':self.output_reserved,'prompt_bytes':self.input_bytes,
+                'max_prompt_bytes':65536,'remaining_seconds':max(0,round(self.deadline-self.clock(),2))}
+
+
+_rag_budget=ContextVar('km_rag_budget',default=None)
+
+
+@contextmanager
+def rag_budget(budget):
+    from ..knowledge_access import _execution_check
+    token=_rag_budget.set(budget);check_token=_execution_check.set(budget.check)
+    try:yield budget
+    finally:_execution_check.reset(check_token);_rag_budget.reset(token)
+
+
 class StreamInterrupted(RuntimeError):
     """A streamed answer broke after text had been delivered: it must not be retried elsewhere."""
 
@@ -86,6 +126,14 @@ class OpenAICompatibleClient:
         }
         payload.update(kwargs)
         payload["max_tokens"] = max(int(payload["max_tokens"]), self.max_tokens_floor)
+        budget=_rag_budget.get()
+        timeout=self.timeout
+        if budget is not None:
+            budget.check()
+            from ..knowledge_access import _context
+            if _context.get() is not None:_context.get().revalidate()
+            payload['max_tokens'],remaining=budget.reserve(messages,payload['max_tokens'],self.max_tokens_floor)
+            timeout=min(timeout,remaining)
         try:
             response = requests.post(
                 f"{self.base_url}/chat/completions",
@@ -94,10 +142,11 @@ class OpenAICompatibleClient:
                     "Content-Type": "application/json",
                 },
                 json=payload,
-                timeout=self.timeout,
+                timeout=timeout,
             )
             response.raise_for_status()
             data = response.json()
+            if budget is not None:budget.check()
         except requests.RequestException as exc:
             logger.error(
                 "OpenAI-compatible request failed: endpoint=%s status=%s error=%s",

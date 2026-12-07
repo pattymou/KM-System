@@ -125,7 +125,7 @@ def measurement_stats(conn, report_type: str, products: list[str] | None = None,
     f = _clean_filters(filters)
     pids = _product_ids(conn, products, roles) if products else None
     series = [d for d in series_of(report_type)] + extra
-    cols = ["r.product_id", "r.dut_model", "r.report_type", "r.document_id", "m.metric_name", "m.unit", "m.value_basis"] + [f"m.{d}" for d in series]
+    cols = ["r.product_id", "r.dut_model", "r.report_type", "r.document_id", "r.document_version", "r.csit_id", "r.source_record_id", "r.test_date", "m.metric_name", "m.unit", "m.value_basis"] + [f"m.{d}" for d in series]
     if "test_case_id" in series:
         cols.append("m.test_case_name")
     # cases whose frequency could not be read (template leftovers) come last, so a result cut at MAX_ROWS loses them rather than the real ones

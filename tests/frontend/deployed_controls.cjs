@@ -15,7 +15,7 @@ for(const page of ['wifi8/index.html','zones/csit/index.html','zones/cpe/index.h
  let funcs=code.slice(begin,end);
  const helper=code.split('\n').find(line=>line.includes('function assistantMessage('));if(helper)funcs=helper+'\n'+funcs;
  const history=code.indexOf('  function restoredTurns(');funcs+=code.slice(history,code.indexOf('  // Progress',history));
- const context={escapeHtml:x=>String(x||'').replace(/"/g,'&quot;'),renderMarkdown:x=>x,extensionPanel:()=>'',groundingPanel:()=>'',citationItem:()=>'',chartHtml:()=>''};
+ const context={window:{},escapeHtml:x=>String(x||'').replace(/"/g,'&quot;'),renderMarkdown:x=>x,extensionPanel:()=>'',groundingPanel:()=>'',citationItem:()=>'',chartHtml:()=>''};
  vm.createContext(context);vm.runInContext(funcs,context);
  assert(context.agentOutput({task_id:'server-task',answer:'answer'}).includes('data-km-task="server-task"'));
  assert(context.restoredTurns([{role:'assistant',content:'answer',task_id:'history-task'}]).includes('data-km-task="history-task"'));

@@ -135,7 +135,7 @@ class AccessTests(unittest.TestCase):
         stats = ReportStats(complete, lambda: nullcontext(SimpleNamespace(catalog=lambda: cat)))
         with knowledge_scope(self.context(principal('RD-A'))):
             ZoneAgent(self.catalog, complete, stats=stats).answer(task_id='fixture', zone_label='Wi-Fi', zone_names=['Wi-Fi'],
-                question='合成問題', history=[{'role':'user','content':'SENTINEL_rd-b 舊授權內容'}],
+                question='合成問題平均', history=[{'role':'user','content':'SENTINEL_rd-b 舊授權內容'}],
                 owner={}, file_records={}, emit=lambda _: None, with_stats=True)
         self.assertEqual(len(calls), 2)  # the actual stats planner and answer paths
         self.assertFalse('SENTINEL_rd-b' in json.dumps(messages), '未授權舊對話不可進入查詢規劃或回答模型')
@@ -186,7 +186,8 @@ class AccessTests(unittest.TestCase):
         who = principal("RD-A")
         self.assertIn("shared", self.docs(who))
         self.active = False
-        self.assertEqual(self.docs(who), set())
+        # Global identity revocation fails closed instead of resembling an empty catalogue.
+        with self.assertRaisesRegex(AccessDenied,'KM_SUBJECT_REVOKED'):self.docs(who)
 
     def test_cached_answer_rechecks_authority_and_subject_version(self):
         cache = {}

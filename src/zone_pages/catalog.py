@@ -240,7 +240,7 @@ class ZoneCatalog:
                     current_access().require(source_key,revision)
                     key=str(point.id)
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
-                        'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or ''}})
+                        'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence')}})
                     hit['matched_by'].append(method)
                     hit['score']+=1.0/(60+rank) if mode=='hybrid' else (float(getattr(point,'score',0) or 0) if method=='vector' else 1.0/rank)
             hits.extend(fused.values())

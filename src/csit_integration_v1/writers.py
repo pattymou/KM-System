@@ -37,7 +37,7 @@ class QdrantWriter:
                 "doc_name":job["file_name"],"source_name":job["file_name"],
                 "source_ext":Path(job["file_name"]).suffix.lower(),
                 "project_id":lineage["project"]["id"],"project_code":lineage["project"]["number"],"document_id":lineage["documentId"],"document_version":lineage["version"],
-                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t))} if analysis else {}),**zone_payload("TestReport",None),"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
+                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),**zone_payload("TestReport",None),"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
         self.client.upsert(collection_name=self.collection,points=points,wait=True)
         return {"collection":self.collection,"pointIds":[str(p.id) for p in points]}
 

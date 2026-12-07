@@ -64,6 +64,15 @@ if (process.argv.includes('--knowledge-browser')) {
     code = code.replace("<div class=\"message assistant markdown\">${renderMarkdown(shown)}", "<div class=\"message assistant markdown\" data-km-task=\"${escapeHtml(value.task_id || '')}\">${renderMarkdown(shown)}");
     code = code.replace("<div class=\"message assistant markdown\">${renderMarkdown(t.content)}", "<div class=\"message assistant markdown\" data-km-task=\"${escapeHtml(t.task_id || '')}\">${renderMarkdown(t.content)}");
     code = code.replace("{role:'assistant',content:result.answer_main", "{role:'assistant',task_id:result.task_id,content:result.answer_main");
+    code = code.replace("{role:'assistant',task_id:result.task_id,content:", "{role:'assistant',task_id:result.task_id,continuation:String(result.stop_reason || '').startsWith('clarification'),content:");
+    if (!code.includes('KMKnowledgeBrowser?.answerEvidence')) {
+      code = code.replace('${extensionPanel(value)}${groundingPanel(value.grounding)}', '${extensionPanel(value)}${window.KMKnowledgeBrowser?.answerEvidence(value) || ""}${groundingPanel(value.grounding)}');
+    }
+    if (!code.includes('KMKnowledgeBrowser.restoreConversation')) {
+      code = code.replace('if (!state.conversation.length) state.conversation = loadConversation();', `if (!state.conversation.length) state.conversation = loadConversation();
+    if (window.KMKnowledgeBrowser) state.conversation = await window.KMKnowledgeBrowser.restoreConversation(state.conversation, id => api('/api/wifi8/agent/' + encodeURIComponent(id)));
+    if (token !== state.renderToken) return;`);
+    }
     const dir = found[1].startsWith('/wifi8/') ? wifi : out;
     const name = dir === wifi ? 'wifi8' : 'zone';
     const file = asset(dir,name,code);

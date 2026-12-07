@@ -160,7 +160,7 @@ def test_a_failure_adds_nothing_and_no_match_is_said_plainly():
 
 
 class Catalog:
-    def search(self, query, names, top_k=8, include_history=False):
+    def search(self, query, names, top_k=8, include_history=False, *, mode="hybrid"):
         return [{"doc": {"title": "報告", "revision_id": "r:1", "_source_key": "fixture-stats:report", "publisher": "測試報告（CSIT）", "analysis_eligible": True}, "chunk": {"location_label": "4.1", "content": "第 1 次：延遲 30→28 ms"}}]
 
 

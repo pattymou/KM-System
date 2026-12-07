@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from .openai_compatible_client import OpenAICompatibleClient, StreamInterrupted
+from .openai_compatible_client import OpenAICompatibleClient, StreamInterrupted, RagBudgetExceeded
 
 logger = logging.getLogger(__name__)
 _OFF = {"", "0", "off", "false", "none"}
@@ -76,7 +76,7 @@ class FailoverClient:
         for client, is_backup in order:
             try:
                 result = call(client, is_backup)
-            except StreamInterrupted:
+            except (StreamInterrupted,RagBudgetExceeded):
                 raise
             except Exception as exc:  # noqa: BLE001 - any failure of one tier moves on to the next
                 last = exc

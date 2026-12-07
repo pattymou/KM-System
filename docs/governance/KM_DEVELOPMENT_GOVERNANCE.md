@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-07 Owner 功能 Phase 4 進階 RAG 授權（優先適用）
+
+接續既有 Agent／Hybrid／GraphRAG、數值工具與來源 ACL，補齊受限查詢策略、多輪來源重驗、入庫知識預處理及證據整合；不另建 RAG／Agent framework 或更改 Gateway。允許相關針對性檢查、Public 發布 Gate 後普通 Push 及原 DEV 有修改的元件部署；不批次重入庫、清空知識、完整 E2E／回歸、重建環境或開始功能 Phase 5。歷史頁碼及排程警告維持原追蹤，完整操作記憶留本機。
+
 ## 2026-12-04 Owner 功能 Phase 3 Document Intelligence 授權（優先適用）
 
 最新核准範圍為既有文件理解、可追溯技術擷取、結構化呈現與來源 ACL 下的跨文件分析。沿用九專區與既有解析、模型 Gateway、儲存及 CSIT 契約；只補實際缺口，不另建分類、資料庫或架構。修改涉及入庫時同步更新原有 Worker 及相關 DEV 元件，不以 Web 更新代稱入庫生效。允許必要針對性檢查、Commit、既有 Public 發布 Gate 後 Push 與原 3030 DEV 部署；不批次重入庫／清空索引、不重建環境／Client、不完整 E2E／重複驗收、不擴充額外隔離入口或修改真正 Production。完整記憶與部署證據持續本機專用。

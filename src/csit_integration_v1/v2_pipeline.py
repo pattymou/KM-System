@@ -230,7 +230,7 @@ class V2QdrantWriter:
         points=[PointStruct(id=stable_id("CSIT",job["source_type"],str(job["source_entity_id"]),str(job["document_id"]),job["version"],job["expected_sha256"],"chunk",i),
             vector=v,payload={"content":t,"source_system":"CSIT",**ident,"csit_job_id":str(job["csit_job_id"]),"event_id":str(job["event_id"]),
                 "doc_name":job["original_file_name"],"source_name":job["original_file_name"],"source_ext":Path(job["original_file_name"]).suffix.lower(),
-                "chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t))} if analysis else {}),"sha256":job["expected_sha256"],"index_state":"Active",
+                "chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),"sha256":job["expected_sha256"],"index_state":"Active",
                 "application_id":src.get("applicationId"),"vendor_id":src.get("vendorId"),"equipment_id":src.get("equipmentId"),**extra})
             for i,(t,v) in enumerate(zip(chunks,vectors))]
         if points:self.client.upsert(collection_name=self.collection,points=points,wait=True)
@@ -322,7 +322,7 @@ class V2Pipeline:
             self.repo.phase_job(job,"Extracting")
             semantic=self.semantic(extraction.text)
         from .pipeline import enrich_extraction
-        extraction=enrich_extraction(extraction,semantic)
+        extraction=enrich_extraction(extraction,semantic,job=job)
         job['_document_intelligence']=extraction.intelligence
         self.repo.phase_job(job,"Storage")
         stored=root/"normalized.json"

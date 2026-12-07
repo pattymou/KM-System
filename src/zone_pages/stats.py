@@ -7,6 +7,7 @@ same grounding check. The model never writes SQL, and any failure here leaves th
 """
 from __future__ import annotations
 from ..knowledge_access import AccessDenied
+from ..web_api.openai_compatible_client import RagBudgetExceeded
 
 import json
 import logging
@@ -573,6 +574,33 @@ def render_empty(params: dict) -> str:
     return f"資料庫中沒有符合此查詢的數據（報告類型 {params['report_type']}，設備 {'、'.join(params['products'] or params.get('documents') or ['全部'])}，{cond}）。不要用其他條件的數值代替。"
 
 
+def historical_trend(result):
+    """Chronological report points; no guessed dates or mixed test conditions."""
+    from datetime import date,datetime
+    groups={};missing=0
+    for row in result['rows']:
+        raw=row.get('test_date')
+        try:
+            day=raw.date() if isinstance(raw,datetime) else raw if isinstance(raw,date) else date.fromisoformat(str(raw))
+        except ValueError:missing+=1;continue
+        keys=('product_id','metric_name','unit','value_basis','test_case_id',*rs.CONDITIONS)
+        key=tuple((k,row.get(k)) for k in keys)
+        groups.setdefault(key,[]).append((day.isoformat(),row))
+    lines=['依報告明列測試日期排序；各設備、測項、單位與條件分開，不推斷因果或優劣。'];charts=[]
+    for key,points in groups.items():
+        points.sort(key=lambda x:(x[0],str(x[1]['document_id'])))
+        label='，'.join(f'{k}={v}' for k,v in key if v is not None)
+        lines.append(label)
+        lines+=[' | '.join([d,str(r['document_id']),'v'+str(r.get('document_version') or '未知'),'平均 '+_num(r['average']),str(r['unit'])]) for d,r in points]
+        if len({d for d,_ in points})>=2:
+            charts.append({'kind':'report_date_trend','title':label,'source':'、'.join(dict.fromkeys(str(r['document_id']) for _,r in points)),
+                           'unit':dict(key)['unit'],'x_label':'報告測試日期','y_label':'平均值','categories':[d+' '+str(r['document_id']) for d,r in points],
+                           'series':[{'name':'資料庫平均值','values':[float(r['average']) for _,r in points]}],'criteria':None})
+    if not groups:lines.append('沒有可驗證的測試日期，無法建立歷史時間趨勢。')
+    if missing:lines.append(f'{missing} 筆彙總缺測試日期，已排除時間趨勢；不以入庫時間代替。')
+    return '\n'.join(lines),charts[:MAX_CHARTS]
+
+
 class ReportStats:
     """`consult(question, history)` returns {"passages": [...], "ask": None}: the passage to add, or {"ask": {"text", "options"}} while the technology, the kind of
     report or the project is still missing (see next_step). `complete` is the text model the answers use; `source` opens the database: a context manager
@@ -592,6 +620,9 @@ class ReportStats:
                 if not cat:
                     return nothing
                 info = info_passages(question, cat)       # who the reports belong to: asked about by name, whether or not numbers are wanted
+                if INFO_WORDS.search(question) and not REPORT_CUES.search(question):return {'passages':info,'ask':None}
+                from ..knowledge_access import _context
+                if _context.get() is not None:_context.get().revalidate()
                 plan = parse_plan(self.complete([{"role": "system", "content": PLAN_PROMPT + describe(cat)}, {"role": "user", "content": asked}]))
                 if plan is None:
                     if INFO_WORDS.search(question) or not REPORT_CUES.search(asked):    # a question about the projects themselves, or not about report content
@@ -609,7 +640,8 @@ class ReportStats:
                     return {"passages": info, "ask": None}
                 params = default_channels(default_statistic(params, cat, asked), cat, asked)
                 result = db.stats(**params)
-        except AccessDenied:
+                if _context.get() is not None:_context.get().revalidate()
+        except (AccessDenied,RagBudgetExceeded):
             raise
         except Exception:                          # no database, an unknown product, a refused parameter: the answer then rests on the passages
             logger.warning("test-data lookup failed for the question %r", question[:80], exc_info=True)
@@ -618,6 +650,7 @@ class ReportStats:
         scope = scope_of(result["rows"], cat) or None
         body = render(result, params)
         charts = charts_of(result)
+        if re.search(r'趨勢|歷年|歷次|trend|over time',question,re.I):body,charts=historical_trend(result)
         if scope and len(body) > WIDE_RESULT_CHARS:
             combos = band_bandwidths(result["rows"])
             if OVERVIEW_WORDS.search(question):
@@ -626,5 +659,15 @@ class ReportStats:
                 return {"passages": info, "ask": {"text": f"符合的數據有 {len(result['rows'])} 筆，分成 {len(combos)} 個頻段與頻寬，一次列出太長。請問要看哪一個頻段與頻寬？",
                                                   "options": [f"{b} {w}MHz" for b, w in combos] + ["全部頻段（只看摘要）"]}}
         content = f"資料來源：{scope}\n{body}" if scope else render_empty(params)
-        return {"passages": [{"source": f"測試數據彙總（{docs}）", "revision_id": f"timescale:{docs[:40]}", "location_label": "資料庫計算結果", "publisher": "資料庫彙總",
+        dependencies=[]
+        from ..csit_access import ResourceRef
+        from dataclasses import asdict
+        for row in result['rows']:
+            try:
+                did,sep,version=str(row.get('source_record_id') or '').rpartition(':v')
+                ref=ResourceRef(did if sep else str(row['csit_id']),int(version if sep else row['document_version']),'TestReport')
+                value=asdict(ref)
+                if value not in dependencies:dependencies.append(value)
+            except (KeyError,ValueError,TypeError,AccessDenied):continue
+        return {"passages": [{**({'source_dependencies':dependencies} if dependencies else {}),"source": f"測試數據彙總（{docs}）", "revision_id": f"timescale:{docs[:40]}", "location_label": "資料庫計算結果", "publisher": "資料庫彙總",
                               "analysis_eligible": True, "content": content, "limit": MAX_CHARS, "scope": scope}, *info], "ask": None, "charts": charts if scope else []}

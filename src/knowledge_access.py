@@ -90,6 +90,8 @@ class AccessContext:
             self.require(source_key, revision)
 
     def require(self, source_key: str, revision: str) -> ResourceGrant:
+        check=_execution_check.get()
+        if check is not None:check()
         p = self.principal
         if not self.verify_subject(p):
             raise AccessDenied("KM_SUBJECT_REVOKED")
@@ -117,6 +119,9 @@ class AccessContext:
             raise AccessDenied("KM_SOURCE_GENERATION_CHANGED")
         self.dependencies.add((source_key, revision))
         return grant
+
+
+_execution_check=ContextVar('km_source_execution_check',default=None)
 
 
 _context: ContextVar[AccessContext | None] = ContextVar("km_knowledge_access", default=None)
@@ -154,11 +159,16 @@ def subject_stamp():
 def revalidate_result(value):
     if value.get("_authority_subject") != subject_stamp():
         raise AccessDenied("KM_CACHED_AUTHORITY_STALE")
+    if any(not isinstance(value.get(k),list) for k in ('_authority_sources','_authority_references','_authority_generations')):
+        raise AccessDenied('KM_CACHED_SOURCE_MANIFEST_REQUIRED')
     from .csit_access import ResourceRef
     for key, revision, ref in value.get("_authority_references", []):
         current_access().register(key, revision, ResourceRef(**ref))
+    generations={(key,revision):version for key,revision,version in value.get('_authority_generations',[])}
     for source_key, revision in value.get("_authority_sources", []):
-        current_access().require(source_key, revision)
+        grant=current_access().require(source_key, revision)
+        if (source_key,revision) not in generations or generations[source_key,revision]!=grant.policy_version:
+            raise AccessDenied('KM_CACHED_SOURCE_GENERATION_STALE')
     if value.get("_authority_userfiles"):
         from .web_api.wifi8_routes import _user_file_store
         for file_id, digest in value["_authority_userfiles"]:

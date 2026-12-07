@@ -16,8 +16,16 @@
     el.textContent = `.kb-browser{font-size:16px;line-height:1.7}.kb-browser label{display:grid;gap:4px;color:var(--ink-soft,#cfe5e9)}.kb-browser input,.kb-browser select{min-height:42px;font:inherit;max-width:100%;width:100%;box-sizing:border-box}.kb-browser .kb-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:14px 0}.kb-browser .kb-query{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:12px;align-items:end}.kb-browser .kb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.kb-browser .kb-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.kb-browser .kb-sources span{padding:8px 12px;border:1px solid var(--line,#345);border-radius:8px}.kb-browser .kb-note{color:var(--muted,#aabfc7);font-size:14px}.kb-browser .kb-hit{padding:18px 0;border-top:1px solid var(--line,#345)}.kb-browser .kb-hit p{white-space:pre-wrap;overflow-wrap:anywhere}.kb-browser .kb-hit h3{font-size:18px;margin:0 0 6px}.kb-browser table{width:100%}.kb-browser td{overflow-wrap:anywhere}.kb-browser button,.kb-browser a{font-size:16px}.kb-browser .kb-scroll{overflow:auto}.kb-browser [role=status]{min-height:24px}@media(max-width:600px){.kb-browser .kb-query{grid-template-columns:1fr}.kb-browser .kb-filters{grid-template-columns:1fr 1fr}.kb-browser .kb-sources{display:grid}.kb-browser .kb-filters label{min-width:0}}`;
     document.head.appendChild(el);
   }
+  function ensureDialog() {
+    if (!document.getElementById('document-dialog')) {
+      const dialog = document.createElement('dialog'); dialog.id = 'document-dialog'; dialog.className = 'document-dialog';
+      dialog.innerHTML = '<div class="dialog-head"><h2 id="document-dialog-title">文件詳情</h2><button type="button" aria-label="關閉文件詳情">×</button></div><div id="document-dialog-body"></div>';
+      dialog.querySelector('button').addEventListener('click', () => dialog.close()); document.body.appendChild(dialog);
+    }
+  }
   let dialogSequence = 0;
   async function details(doc) {
+    ensureDialog();
     const sequence=++dialogSequence;
     const dialog = document.getElementById('document-dialog');
     const body = document.getElementById('document-dialog-body');
@@ -58,11 +66,7 @@
   }
   async function mount(root, {zone = 'all'} = {}) {
     style(); root.innerHTML = `<section class="panel kb-browser"><h2>文件與知識分類</h2><p class="kb-note">只顯示目前資料區可讀的資料；分類標籤不會增加權限。</p><div class="kb-sources" aria-label="知識來源統計"></div><form class="kb-form"><div class="kb-query"><label>關鍵字<input name="query" maxlength="200" autocomplete="off" placeholder="搜尋標題、技術主題、型號或測試項目"></label><button class="primary-button" type="submit">套用篩選</button></div><div class="kb-filters"><label>知識來源<select name="source_group"><option value="">全部可讀來源</option></select></label><label>段落搜尋方式<select name="mode"><option value="keyword">關鍵字</option><option value="semantic">語意</option><option value="hybrid" selected>混合搜尋</option><option value="graph">圖譜關聯（GraphRAG）</option></select></label></div><div class="kb-dimensions kb-filters"></div><div class="kb-actions"><label><span><input name="include_history" type="checkbox" style="width:auto;min-height:0"> 包含可讀歷史版本</span></label><button class="secondary-button kb-search" type="button">搜尋來源段落</button><button class="secondary-button kb-clear" type="button">清除篩選</button><button class="secondary-button kb-compare" type="button">比較已選文件（最多 6 份）</button></div></form><p class="kb-status" role="status" aria-live="polite"></p><div class="kb-results"></div></section>`;
-    if (!document.getElementById('document-dialog')) {
-      const dialog = document.createElement('dialog'); dialog.id = 'document-dialog'; dialog.className = 'document-dialog';
-      dialog.innerHTML = '<div class="dialog-head"><h2 id="document-dialog-title">文件詳情</h2><button type="button" aria-label="關閉文件詳情">×</button></div><div id="document-dialog-body"></div>';
-      dialog.querySelector('button').addEventListener('click', () => dialog.close()); document.body.appendChild(dialog);
-    }
+    ensureDialog();
     const box = root.querySelector('.kb-browser'), form = box.querySelector('form'), output = box.querySelector('.kb-results'), status = box.querySelector('.kb-status');
     let seq = 0, documents = []; const selected = new Map();
     const incoming = new URLSearchParams(location.search); if (['csit_report','csit_document','external'].includes(incoming.get('source_group'))) { form.source_group.add(new Option('指定來源',incoming.get('source_group'))); form.source_group.value = incoming.get('source_group'); }
@@ -127,5 +131,34 @@
     output.addEventListener('click', e => { const page = e.target.closest('[data-page]'), detail = e.target.closest('[data-detail]'), analysis=e.target.closest('[data-understand]'); if (page && !page.disabled) load(Number(page.dataset.page)); if (detail) details(documents[Number(detail.dataset.detail)]); if(analysis)understanding([documents[Number(analysis.dataset.understand)]],zone); });
     await load();
   }
-  window.KMKnowledgeBrowser = {mount};
+  function answerEvidence(value) {
+    if (!value.query_plan) return '';
+    const p=value.query_plan,e=value.evidence_summary || {},b=value.budget || {};
+    const tools={qdrant:'文件檢索',neo4j:'來源圖譜',timescale:'測試數值',metadata:'版本與處理狀態'};
+    return `<section class="grounding" aria-label="查詢策略與證據"><strong>查詢策略與證據</strong>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<p>${esc(p.strategy === 'bounded_multi_source' ? '受限多來源分析' : '直接檢索')} · ${(p.tools || []).map(x=>esc(tools[x] || x)).join('、')}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p><p>重用入庫知識 ${Number(e.compiled_chunks_reused || 0)} 段${e.previous_result_reused ? ' · 已重新驗證前次來源' : ''} · 模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)}</p><p>${value.generation_status === 'unavailable' ? '生成模型尚不可用；本次僅列已授權原文。' : ''}${e.answer_kind === 'source_quotes' ? '原文／資料庫記錄直接引用' : e.answer_kind === 'insufficient_evidence' ? '沒有足夠證據' : 'AI 綜合分析；推論須與原文事實分開判讀'}。頁碼未提供時保持未知。</p><ul>${(value.graph_evidence || []).length ? `<details><summary>圖譜原文關聯（關聯不代表因果）</summary>${value.graph_evidence.map(g=>`<h4>${esc(g.source)} · ${esc(g.revision_id)}</h4><p>${esc(g.location_label)}${g.partial ? '（部分片段）' : ''}</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(g.content)}</pre>`).join('')}</details>` : ''}${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></section>`;
+  }
+  async function restoreConversation(turns, getTask) {
+    const recent=turns.slice(-6);
+    return Promise.all(recent.map(async t=>{
+      if (t.role!=='assistant') return t;
+      if (!t.task_id) return {...t,content:'舊回答缺少可驗證來源，請重新查詢。'};
+      try {
+        const result=await getTask(t.task_id);
+        if (result.status!=='completed') throw new Error('unavailable');
+        return {...t,content:result.answer_main || result.answer || '',evidence:result};
+      } catch (_) { return {...t,content:'來源權限、版本或快取已失效，請重新查詢。',task_id:null}; }
+    }));
+  }
+  document.addEventListener('click',async event => {
+    const button=event.target.closest('[data-km-source]');if(!button)return;
+    event.preventDefault();ensureDialog();
+    const sequence=++dialogSequence,dialog=document.getElementById('document-dialog'),body=document.getElementById('document-dialog-body');
+    document.getElementById('document-dialog-title').textContent='引用來源';body.textContent='正在重新確認來源權限…';if(!dialog.open)dialog.showModal();
+    try {
+      const ref=JSON.parse(button.dataset.kmSource);
+      const data=await api('/api/knowledge/sources/'+[ref.source_type,ref.document_id,ref.version].map(encodeURIComponent).join('/'));
+      if(sequence===dialogSequence && dialog.open)await details(data.document);
+    } catch(error) { if(sequence===dialogSequence)body.textContent=error.message; }
+  });
+  window.KMKnowledgeBrowser = {mount,answerEvidence,restoreConversation};
 })();

@@ -352,3 +352,26 @@ async def document_analysis(body:AnalysisBody,request:Request,response:Response)
     except RuntimeError:raise HTTPException(503,'來源或文件理解服務暫時無法使用') from None
     response.headers['Cache-Control']='private, no-store'
     return result
+
+
+@router.get('/sources/{source_type}/{document_id}/{version}')
+async def source_document(source_type:str,document_id:str,version:int,request:Request,response:Response):
+    """Resolve a versioned citation through the existing readable catalogue."""
+    from ..csit_access import ResourceRef
+    try:ref=ResourceRef(document_id,version,source_type)
+    except AccessDenied:raise HTTPException(404,'來源不存在或無讀取權限') from None
+    identity=_identity(request)
+    def work():
+        with _readable(identity,'all','',False) as (docs,_,__):
+            for doc in docs:
+                if doc['source_kind']!='csit':continue
+                actual=current_access().references.get((doc['_source_key'],doc['revision_id']))
+                if actual and (actual.document_id,actual.version,actual.source_type)==(ref.document_id,ref.version,ref.source_type):
+                    current_access().require(doc['_source_key'],doc['revision_id'])
+                    return {'document':_public(doc)}
+            raise HTTPException(404,'來源不存在或無讀取權限')
+    try:result=await run_in_threadpool(work)
+    except AccessDenied:raise HTTPException(403,'來源授權失效') from None
+    except RuntimeError:raise HTTPException(503,'來源服務暫時無法使用') from None
+    response.headers['Cache-Control']='private, no-store'
+    return result

@@ -22,7 +22,7 @@ from ..knowledge_access import AccessDenied
 from ..csit_integration_v1.zones import PAGE_KEY, UNCLASSIFIED, ZONE_BY_ID, search_names
 from ..wifi8 import feedback, progress, userfiles
 from ..zone_pages import views
-from ..zone_pages.agent import TaskStore, ZoneAgent
+from ..zone_pages.agent import TaskStore, ZoneAgent, FOLLOWUP
 from ..zone_pages.catalog import ZoneCatalog
 from ..zone_pages.digest import DigestService
 from ..zone_pages.stats import ReportStats
@@ -244,6 +244,8 @@ async def zone_feed(zone: str, request: Request):
 
 # ---------- questions ----------
 class Turn(BaseModel):
+    continuation: bool = False
+    task_id: str | None = Field(default=None,pattern=r'^[0-9a-f-]{36}$')
     role: str = Field(pattern="^(user|assistant)$")
     content: str = Field(max_length=4000)
     sources: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=5)
@@ -256,24 +258,37 @@ class AgentBody(BaseModel):
     llm: str | None = Field(default=None, max_length=64)      # LLM profile id (llm_profiles); empty = the default model
 
 
-def _run(task_id: str, zone_label: str, names: list[str], body: AgentBody, owner: dict, records: dict, with_stats: bool = False,
+def _run(*args,**kwargs):
+    from .openai_compatible_client import RagBudget,rag_budget
+    with rag_budget(RagBudget()):_run_bounded(*args,**kwargs)
+
+
+def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBody, owner: dict, records: dict, with_stats: bool = False,
          custom=None, profile=None) -> None:
     redis = _redis()
     emit = progress.Emitter(redis, task_id)
     store = TaskStore(redis)
     try:
         complete = custom if custom is not None else _complete()     # custom: the model the asker chose (already checked against the zone's policy)
-        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages)
+        previous=None
+        for turn in (reversed(body.history[-6:]) if FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:]) else []):
+            if turn.role=='assistant' and turn.task_id:
+                previous=store.get(turn.task_id,owner=owner)
+                if previous and (previous.get('_authority_zone')!=zone_label or previous.get('status')!='completed'):previous=None
+                break
+        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
-                              owner=owner, file_records=records, emit=emit, with_stats=with_stats)
+                              owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous)
         if profile is not None:
             result["llm"] = {"profile": profile.id, "label": profile.label}
         store.save(task_id, result)
         emit.done("completed")
     except Exception as exc:  # noqa: BLE001 - the page shows the failure instead of waiting for ever
         logger.warning("zone answer failed: %s", type(exc).__name__, exc_info=True)
-        store.save(task_id, {"task_id": task_id, "owner": owner, "status": "failed", "question": body.question,
-                         "error": (f"所選模型「{profile.label}」暫時無法使用，請改選「自動」或其他模型再試" if custom is not None and profile is not None else "回答暫時無法產生，請稍後再試")})
+        from .openai_compatible_client import RagBudgetExceeded
+        message=str(exc) if isinstance(exc,RagBudgetExceeded) else '來源授權失效，請重新查詢' if isinstance(exc,AccessDenied) else None
+        store.save(task_id, {"task_id": task_id, "owner": owner, "status": "failed", "question": body.question,"_authority_sources":[],
+                         "error": message or (f"所選模型「{profile.label}」暫時無法使用，請改選「自動」或其他模型再試" if custom is not None and profile is not None else "回答暫時無法產生，請稍後再試")})
         emit.done("failed")
 
 
@@ -296,7 +311,7 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
         raise llm_profiles.http_error(exc) from exc
     task_id = str(uuid.uuid4())
     progress.register(_redis(), task_id, owner)
-    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, zone_id == "verification", custom, profile)
+    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, True, custom, profile)
     return {"task_id": task_id, "status": "submitted", "stream": True, "feedback": _feedback_enabled()}
 
 
@@ -308,7 +323,12 @@ async def zone_events(zone: str, task_id: str, request: Request, after: int = 0)
     # and reauthorized; old cached answers without a manifest are rejected.
     result = TaskStore(_redis()).get(task_id)
     if result is None:
-        return {"events": [], "next": after, "done": False}
+        pending=progress.read(_redis(),task_id,owner,after)
+        if pending is None:raise HTTPException(404,'task not found')
+        # Before dependencies are finalized, publish only generic progress labels.
+        labels={'搜尋專區文件','查詢來源授權的知識圖譜','讀取你上傳的檔案','查詢測試數據','讀取引用段落','檢查回答依據','確認要查的內容'}
+        safe=[{'type':'tool','label':e['label']} for e in pending['events'] if e.get('type')=='tool' and (e.get('label') in labels or e.get('label','').startswith('規劃查詢：'))]
+        return {'events':safe,'next':pending['next'],'done':False}
     if result.get("owner") != owner:
         raise HTTPException(status_code=404, detail="task not found")
     value = progress.read(_redis(), task_id, owner, after)
@@ -523,3 +543,29 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
         await websocket.send_json({k:v for k,v in value.items() if k!='owner' and not k.startswith('_authority_')})
         await websocket.close()
     except WebSocketDisconnect:pass
+
+
+def _metadata_passages(documents):
+    """Fixed read-only job lookup, only after current source ACL registration."""
+    import os,json,psycopg
+    from dataclasses import asdict
+    from ..knowledge_access import current_access
+    access=current_access();selected={}
+    for doc in documents:
+        access.require(doc['_source_key'],doc['revision_id'])
+        selected.setdefault(access.references[(doc['_source_key'],doc['revision_id'])],doc)
+    out=[]
+    if not selected:return out
+    with psycopg.connect(os.environ['KM_CSIT_DB_URL'],options='-c default_transaction_read_only=on -c statement_timeout=8000',connect_timeout=5) as conn:
+        for ref,doc in list(selected.items())[:4]:
+            if ref.source_type=='DocumentLibraryFile' and ref.source_entity_id is None:
+                rows=conn.execute('SELECT status,phase,updated_at FROM km_csit_doclib_jobs WHERE document_file_id=%s ORDER BY updated_at DESC LIMIT 1',(ref.document_id,)).fetchall()
+            else:
+                rows=conn.execute('SELECT status,phase,updated_at FROM km_csit_v2_jobs WHERE document_id=%s AND version=%s AND source_type=%s ORDER BY updated_at DESC LIMIT 1',(ref.document_id,ref.version,ref.source_type)).fetchall()
+                if not rows and ref.source_type=='TestReport':
+                    rows=conn.execute('SELECT status,phase,updated_at FROM km_csit_ingestion_jobs WHERE document_id=%s AND version=%s ORDER BY updated_at DESC LIMIT 1',(ref.document_id,ref.version)).fetchall()
+            access.require(doc['_source_key'],doc['revision_id'])
+            out.append({'source':doc['title'],'revision_id':doc['revision_id'],'location_label':'來源版本及處理狀態（Metadata DB）','publisher':doc['publisher'],'analysis_eligible':doc['analysis_eligible'],
+                        'source_reference':asdict(ref),'_source_key':doc['_source_key'],'evidence_kind':'metadata_record',
+                        'content':json.dumps({'source':asdict(ref),'processing':[{'status':r[0],'phase':r[1],'updated_at':str(r[2])} for r in rows]},ensure_ascii=False)})
+    access.revalidate();return out

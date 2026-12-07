@@ -48,7 +48,7 @@ class DocLibQdrantWriter:
         points=[PointStruct(id=stable_id("CSIT","DocumentLibraryFile",fid,job["expected_sha256"],"chunk",i),vector=v,
             payload={"content":t,"source_system":"CSIT","source_type":"DocumentLibraryFile","document_file_id":fid,
                 "csit_job_id":str(job["csit_job_id"]),"doc_name":job["original_file_name"],"source_name":job["original_file_name"],
-                "source_ext":Path(job["original_file_name"]).suffix.lower(),"chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t))} if analysis else {}),"sha256":job["expected_sha256"],
+                "source_ext":Path(job["original_file_name"]).suffix.lower(),"chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),"sha256":job["expected_sha256"],
                 "classification":names,"classification_ids":ids,**browse,**zone_fields("DocumentLibraryFile",names,semantic,text)}) for i,(t,v) in enumerate(zip(chunks,vectors))]
         if points:self.client.upsert(collection_name=self.collection,points=points,wait=True)
         return {"collection":self.collection,"pointCount":len(points),"indexId":self.collection+"/"+fid}
@@ -87,7 +87,7 @@ class DocLibPipeline:
             self.repo.phase(job,"Extracting")
             semantic=self.semantic(extraction.text)
         from .pipeline import enrich_extraction
-        extraction=enrich_extraction(extraction,semantic)
+        extraction=enrich_extraction(extraction,semantic,job=job)
         job['_document_intelligence']=extraction.intelligence
         self.repo.phase(job,"Storage")
         stored=root/"normalized.json"

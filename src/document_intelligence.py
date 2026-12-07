@@ -493,9 +493,12 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
             'notes':['沒有原文位置的頁碼、單位、時間與因果關係保持未知。','模型摘要另列為推論，不寫入數值或作為圖譜事實。']}
 
 
-def chunk_understanding(analysis: dict, start: int, end: int) -> dict:
+def chunk_understanding(analysis: dict, start: int, end: int, content: str = '') -> dict:
     """Project only this chunk's evidence, without copying a whole document view."""
+    import hashlib
+    compiled=analysis.get('compiled')
     return {'version':analysis['version'],'chunk_start':start,
+            **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
             'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
             'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
             'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
@@ -524,3 +527,25 @@ def comparison(analyses: list[dict]) -> dict:
                          'comparison_status':'matching_explicit_conditions' if unit and json.loads(conditions) else 'conditions_or_unit_incomplete'})
     return {'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'inferences':[],
             'notes':['不同單位或條件分開列示，不換算、不推斷優劣或原因。','共同點與差異只使用目前已授權文件的原文證據。']}
+
+
+def compile_document(analysis: dict, source: dict, source_digest: str | None = None) -> dict:
+    """Reusable extractive knowledge in the existing artifact, never a generated fact."""
+    from datetime import datetime, timezone
+    return {'processing_version':'km-compile-1','generated_at':datetime.now(timezone.utc).isoformat(),
+            'source':source,'source_dependencies':[source],'source_digest':source_digest,
+            'summary_kind':'extractive_source_quotes',
+            'summary':[o['evidence'] for o in analysis['observations'][:6]],
+            'topics':list(dict.fromkeys(s['title'] for s in analysis['sections']))[:20]}
+
+
+def compiled_chunk(annotation: dict, content: str, source: dict) -> list[dict] | None:
+    """Return only quotes backed by this exact chunk and approved source/version."""
+    import hashlib
+    compiled=annotation.get('compiled') or {}
+    if (compiled.get('processing_version')!='km-compile-1' or compiled.get('source')!=source
+        or compiled.get('source_dependencies')!=[source]
+        or compiled.get('chunk_digest')!=hashlib.sha256(content.encode()).hexdigest()):return None
+    return [o for o in annotation.get('observations',[]) if isinstance(o,dict)
+            and isinstance(o.get('evidence'),dict) and o['evidence'].get('quote')
+            and o['evidence']['quote'] in content][:MAX_OBSERVATIONS]
