@@ -16,6 +16,7 @@
   <script src="/km-icons.b72766d351f2.js" defer></script>
   <link rel="stylesheet" href="/km-workspace.c85283298dd8.css">
   <script src="/km-workspace.9ded8ee7dc3b.js" defer></script>
+  <link rel="stylesheet" href="/home-entry.ca04bf6a9785.css">
 </head>
 <body>
   <div id="app" class="app-shell" aria-busy="true">
@@ -25,7 +26,7 @@
       <nav id="primary-nav" class="primary-nav"></nav>
       <div class="sidebar-footer">
         <span class="computer-icon" aria-hidden="true"></span>
-        <span><strong>KM DEV</strong><small><i></i><span id="zone-status">正在整理各專區資料</span></small></span>
+        <span><strong>KM DEV</strong><small><i></i><span id="zone-status">依登入權限存取</span></small></span>
       </div>
     </aside>
     <section class="workspace">
@@ -39,36 +40,32 @@
       </header>
       <div class="workspace-body">
         <main id="page-content" tabindex="-1">
-          <section class="panel hub-ask" aria-label="全專區知識助理">
-            <form id="hub-ask-form" class="hub-ask-form">
-              <span class="hub-ask-title">全專區知識助理</span>
-              <input id="hub-ask-input" type="text" maxlength="500" autocomplete="off" placeholder="告訴我你想找什麼，我帶你去對的專區，例如：Wi-Fi 認證要準備什麼？" aria-label="告訴導覽助理你想找什麼">
-              <button class="primary-button" type="submit">開始查詢</button>
+          <section class="panel hub-ask home-hero" aria-label="全專區知識助理">
+            <h2>今天想了解什麼？</h2><p class="home-subtitle">跨專區查詢技術知識、測試報告及工程經驗。</p>
+            <form id="hub-ask-form">
+              <label class="home-question-label" for="hub-ask-input">您的問題</label>
+              <textarea id="hub-ask-input" rows="4" maxlength="2000" placeholder="輸入技術問題、報告需求或工程情境…"></textarea>
+              <div class="home-composer-tools"><div><button id="hub-attach" class="secondary-button" type="button">附加檔案</button><input id="hub-file-input" type="file" multiple hidden><label class="home-model">模型<select id="hub-model" aria-label="回答使用的模型"><option value="">自動（依系統設定）</option></select></label></div><button id="hub-send" class="primary-button" type="submit">送出問題</button></div>
+              <div id="hub-files" class="home-files"></div><p id="hub-file-status" class="home-small" role="status"></p><p id="hub-model-status" class="home-small" role="status"></p>
             </form>
-            <div class="hub-faq" aria-label="大家最近在問"><div class="hub-faq-head">常見查詢範例<small>點一下，帶著問題直接進入專區</small></div><div id="hub-faq-list" class="hub-faq-list"></div></div>
-            <div id="hub-ask-panel" class="hub-ask-panel" hidden>
-              <div class="hub-ask-bar"><span>我負責帶你到對的專區；專區裡的內容，請到該專區向專家提問</span><span><button id="hub-ask-clear" type="button">清除</button><button id="hub-ask-close" type="button">收合</button></span></div>
-              <div id="hub-ask-log" class="hub-ask-log" aria-live="polite"></div>
-            </div>
+            <div class="home-examples"><span>試著問問</span><div id="hub-faq-list"></div></div>
+            <section id="hub-answer" class="home-answer" aria-live="polite" hidden></section><button id="hub-check-answer" type="button" class="secondary-button" hidden>查看回答</button>
           </section>
-          <section class="panel hub-news" aria-label="各專區最新動態">
-            <div class="panel-heading"><div><h2>各專區最新動態</h2><span id="hub-news-stamp">依目前來源權限提供</span></div><button id="feed-refresh" class="feed-refresh" type="button">重新整理</button></div>
-            <div id="hub-news-zones" class="hub-news-zones" role="group" aria-label="依專區篩選"></div>
-            <div class="hub-news-cols">
-              <div><h3 class="hub-news-title">專區更新消息</h3><div id="hub-news-digest" class="feed-body" aria-live="polite"></div></div>
-              <div><h3 class="hub-news-title">文件更新動態</h3><div id="hub-news-docs" class="feed-body" aria-live="polite"></div></div>
-            </div>
+          <section class="panel hub-news" aria-label="最新知識動態">
+            <div class="home-news-heading"><h2>最新知識動態</h2><a id="hub-news-all" href="/hub/#documents">查看全部</a></div>
+            <div id="hub-news-tabs" class="home-news-tabs" role="tablist" aria-label="知識動態來源"></div>
+            <p id="hub-news-status" class="home-small" role="status" aria-live="polite"></p><div id="hub-news-list"></div>
           </section>
-          <div id="hub-body"><div class="workspace-skeleton" role="status" aria-label="正在整理資料"><span></span><span></span><span></span></div></div>
+          <div id="hub-body" hidden></div>
         </main>
       </div>
-      <footer class="page-footer"><span>KM Research Platform · KM DEV</span><span>來源、數量及分類依目前登入權限提供</span></footer>
+      <footer class="page-footer"><span>KM Research Platform · KM DEV</span><span>內容依目前登入權限提供</span></footer>
     </section>
   </div>
   <noscript><p class="noscript">知識中樞需要 JavaScript 才能顯示。</p></noscript>
-  <script src="/knowledge-browser.3cc72c192b1b.js" defer></script>
-  <script src="/zones/hub.ff8b48d8108c.js" defer></script>
+  <script src="/knowledge-browser.a61cf4ad484c.js" defer></script>
+  <script src="/zones/hub.e6139fbd8835.js" defer></script>
 
-  <script src="/km-llm-select.8b10cf5041ba.js" defer></script>
+
 </body>
 </html>

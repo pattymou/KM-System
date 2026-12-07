@@ -241,6 +241,41 @@ def _overview(docs,status):
             'status':('not_selected' if status.get('scope',{}).get('source_group') and status['scope']['source_group']!=g else status.get('external' if g=='external' else 'csit',{}).get('status','not_selected'))} for g,label in SOURCE_LABELS.items()]}
 
 
+def _latest_updates(docs, limit):
+    def stamp(doc):
+        raw = str(doc.get('document_date') or doc.get('indexed_at') or '')
+        try:
+            value = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+            return value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp()
+        except (ValueError, TypeError, OverflowError):
+            return float('-inf')
+    current = [d for d in docs if d.get('analysis_eligible', True)]
+    return [{**_public(d), 'zone': PAGE_KEY.get(d['_zone_id'], d['_zone_id']),
+             'zone_label': ZONE_BY_ID.get(d['_zone_id'], '未分類'),
+             'updated_at': (d.get('document_date') or d.get('indexed_at') or None) if stamp(d) != float('-inf') else None}
+            for d in sorted(current, key=stamp, reverse=True)[:limit]]
+
+
+@router.get('/updates')
+async def updates(request: Request, response: Response, source_group: str = '', limit: int = Query(10, ge=1, le=50)):
+    """Home list only: no overview, facets or per-zone count calculations."""
+    identity = _identity(request)
+    def work():
+        with _readable(identity, 'all', source_group, False) as (docs, status, _):
+            result = {'items': _latest_updates(docs, limit), 'source_status': status,
+                      'instance_id': identity['instance_id']}
+            _save_catalog_snapshot(identity, result, request.url.path + ('?' + request.url.query if request.url.query else ''))
+            return result
+    try:
+        result = await run_in_threadpool(work)
+    except AccessDenied as exc:
+        raise HTTPException(403, str(exc)) from None
+    except RuntimeError:
+        raise HTTPException(503, '來源暫時無法讀取，請稍後重新讀取') from None
+    response.headers['Cache-Control'] = 'private, no-store'
+    return result
+
+
 @router.get('/catalog')
 async def catalog(request:Request,response:Response,zone:str='all',source_group:str='',query:str=Query(default='',max_length=200),
                   domain:str=Query(default='',max_length=200),topic:str=Query(default='',max_length=200),model:str=Query(default='',max_length=200),

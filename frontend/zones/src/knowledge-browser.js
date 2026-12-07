@@ -273,5 +273,5 @@
     const button=e.target.closest('[data-engineering-doc]');
     if(button){try{details(JSON.parse(button.dataset.engineeringDoc));}catch(_){/* invalid local record */}}
   });
-  window.KMKnowledgeBrowser = {mount,answerEvidence,restoreConversation};
+  window.KMKnowledgeBrowser = {openDocument:details,mount,answerEvidence,restoreConversation};
 })();

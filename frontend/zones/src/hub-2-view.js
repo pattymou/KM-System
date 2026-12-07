@@ -1,151 +1,110 @@
-// Home page of the knowledge zones (part 2 of 2): the page itself.
-const $ = (selector) => document.querySelector(selector);
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = (value) => Number(value || 0).toLocaleString('zh-TW');
-const day = (time) => (time ? new Date(time).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' }) : '');
-const label = (id) => META[id].label || id;
-const EVENT = { new_document: ['新增', ''], superseded: ['被新版取代', 'warn'], removed: ['已移除', 'gone'] };
-const hub = { data: null, zone: 'all', more: {} };
-// CPE 與 Smallcell 歸在 4G/5G 知識專區底下（與原本的選單一致）
-const SUB_OF = { cpe: 'mobile', smallcell: 'mobile' };
-
-// 有子專區的項目（4G/5G）：第一次點擊先展開子專區，再點一次才進入該專區。
-function navItem(id, children) {
-  const sub = SUB_OF[id]; const icon = sub ? '›' : META[id].icon;
-  const link = `<a class="nav-item${sub ? ' nav-sub' : ''}${children.length ? ' nav-parent' : ''}" href="${zoneUrl(id)}"${children.length ? ' aria-expanded="false"' : ''}><span class="nav-icon" aria-hidden="true">${icon}</span><span>${esc(label(id))}</span>${children.length ? '<span class="nav-caret" aria-hidden="true">▸</span>' : ''}</a>`;
-  return children.length ? `${link}<div class="nav-subs" hidden>${children.map((c) => navItem(c, [])).join('')}</div>` : link;
+// The home UI uses the existing zone agent, temporary files and citation renderer.
+function renderRoute() {
+ window.KMWorkspace.navigation('hub');window.KMWorkspace.header();
+ const documents=location.hash==='#documents';$('#hub-body').hidden=!documents;
+ if(documents){if(!$('#hub-body .kb-browser'))window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});}
+ else {$('#hub-body').textContent='';if(!home.modelStarted){home.modelStarted=true;loadModels();}if(!home.feedPromise)loadUpdates();}
+ $('#app').setAttribute('aria-busy','false');
 }
-function renderNav() { window.KMWorkspace.navigation('hub');window.KMWorkspace.header(); }
-
-function card(id, s) {
-  const m = META[id]; const warn = s.attention.length;
-  const stat = (value, name, tone = '') => `<div class="hub-stat ${tone}"><strong>${s.ok ? num(value) : '—'}</strong><small>${name}</small></div>`;
-  const latest = !s.ok ? '暫時無法讀取這個專區的資料' : s.latest ? `最新：${esc(s.latest.title)}（${day(s.latest.time)}）` : '近期沒有更新';
-  return `<article class="hub-card" data-zone="${id}"><div class="hub-card-head"><span class="hub-icon" aria-hidden="true">${m.icon}</span><div><h3>${esc(m.label)}</h3><p>${esc(m.tagline)}</p></div><span class="hub-tag ${m.live ? 'live' : 'demo'}">${s.ok ? '可讀來源' : '尚未可用'}</span></div>
-    <div class="hub-stats">${stat(s.current, '可讀文件／資訊')}${stat(s.history, '可讀歷史版本')}${stat(s.week, '近七日資料')}${stat(warn, '待處理', s.attention.some((a) => a.level === 'warning') ? 'warn' : '')}</div>
-    <p class="hub-latest">${latest}</p>
-    <div class="hub-actions"><a class="primary-button" href="${zoneUrl(id)}">進入專區</a><a class="secondary-button" href="${zoneUrl(id, 'ai')}">直接提問</a></div></article>`;
+function feedTabs(){
+ $('#hub-news-tabs').innerHTML=groups.map(([id,label])=>`<button type="button" role="tab" data-group="${id}" aria-selected="${home.group===id}" class="${home.group===id?'active':''}">${label}</button>`).join('');
+ $('#hub-news-all').href=documentList();
 }
-function panel(title, body, hint = '') { return `<section class="panel hub-section"><div class="panel-heading"><div><h2>${title}</h2>${hint ? `<span>${hint}</span>` : ''}</div></div>${body}</section>`; }
-
-function renderPage() {
-  renderNav(); initFaq();
-  const all = Object.values(hub.data);
-  $('#zone-status').textContent = `${all.length} 個專區 · 依登入權限`;
-  $('#page-updated').textContent = new Date().toLocaleString('zh-TW', { hour12: false });
-  if (location.hash === '#documents') {
-    if (!$('#hub-body .kb-browser')) window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});
-  } else {
-    $('#hub-body').innerHTML = panel('三類知識來源', `<div class="hub-grid">${sourceOverview.map(s=>`<article class="hub-card"><h3>${esc(s.label)}</h3><p>${['ok','partial'].includes(s.status) ? `${num(s.count)} 筆目前可讀資料${s.status==='partial' ? '（部分來源）' : ''}` : '目前尚無可讀連線或未選取'}</p><a class="primary-button" href="/hub/?source_group=${encodeURIComponent(s.id)}#documents">分類瀏覽與搜尋</a></article>`).join('')}</div>`)
-      + panel('知識專區', `<div class="hub-grid">${Object.keys(hub.data).map(id=>card(id,hub.data[id])).join('')}</div>`);
+async function loadUpdates(force=false) {
+ const sequence=++home.feedSequence;feedTabs();
+ const box=$('#hub-news-list'),note=$('#hub-news-status');note.textContent='正在更新知識動態…';
+ if(!box.children.length)box.innerHTML=window.KMWorkspace.skeleton();
+ const draw=data=>{
+  if(sequence!==home.feedSequence || document.visibilityState==='hidden')return;
+  const unavailable=Object.values(data.source_status || {}).filter(s=>s.status&&!['ok','not_selected','not_configured'].includes(s.status));
+  note.textContent=unavailable.length?unavailable.map(s=>s.label || '部分來源暫時無法讀取').join('；'):'';
+  const items=data.items || [];
+  const link=(d,i,label,style)=>originalLink(d.origin_url)?`<a class="${style}" href="${esc(originalLink(d.origin_url))}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`:`<button type="button" class="${style}" data-update="${i}">${esc(label)}</button>`;
+  box.innerHTML=items.length?'<ul class="home-update-list">'+items.map((d,i)=>`<li><div>${link(d,i,d.title,'home-update-title')}<p>${esc(d.source_label)} · ${esc(d.zone_label)} · <time title="${esc(d.updated_at || '')}">${esc(d.updated_at?String(d.updated_at).slice(0,10):'日期未提供')}</time></p></div>${link(d,i,d.origin_url?'查看原文':'查看文件','secondary-button')}</li>`).join('')+'</ul>':window.KMWorkspace.emptyPanel(unavailable.length?'來源狀態尚未確認，目前無法提供知識動態。':'目前沒有最新知識動態。');
+  box.querySelectorAll('[data-update]').forEach(button=>button.onclick=()=>window.KMKnowledgeBrowser.openDocument(items[Number(button.dataset.update)]));
+  window.KMWorkspace.updated();
+ };
+ const failed=error=>{if(sequence!==home.feedSequence)return;note.textContent='來源暫時無法讀取';box.innerHTML=window.KMWorkspace.errorPanel(error);};
+ const path='/api/knowledge/updates?limit=10'+(home.group?'&source_group='+home.group:'');
+ const pending=window.KMWorkspace.catalog(path,{force,onUpdate:draw,onError:failed}).then(draw).catch(failed);
+ home.feedPromise=pending;await pending;if(home.feedPromise===pending)home.feedPromise=null;
+}
+async function loadModels() {
+ const select=$('#hub-model');
+ try {
+  const data=await api('/api/llm/profiles?zone=hub&purpose=zone_answer');home.models=data.profiles || [];
+  select.innerHTML=home.models.map(p=>`<option value="${esc(p.id)}" ${p.available?'':'disabled'}>${esc(p.label)}${p.available?'':'（不可用）'}</option>`).join('');
+  if(home.models.some(p=>p.id===data.default&&p.available))select.value=data.default;
+  else if(home.models.some(p=>p.available))select.value=home.models.find(p=>p.available).id;
+  else{select.innerHTML='<option value="">目前沒有可用模型</option>';select.disabled=true;}
+ }catch(error){$('#hub-model-status').textContent='模型清單暫時無法讀取，送出時仍依伺服器政策檢查。';}
+}
+function renderFiles(){
+ $('#hub-files').innerHTML=home.files.map(f=>`<span>${esc(f.name || f.filename || '附件')}<button type="button" data-remove="${esc(f.file_id)}" aria-label="移除 ${esc(f.name || f.filename || '附件')}">×</button></span>`).join('');
+}
+async function uploadFiles(files) {
+ const status=$('#hub-file-status'),button=$('#hub-attach');if(home.busy)return;home.uploading=true;button.disabled=true;$('#hub-send').disabled=true;
+ try {
+  await window.KMWorkspace.ready;
+  if(!home.filesConfig)home.filesConfig=await api('/api/zones/hub/files/config');
+  const config=home.filesConfig;if(!config.enabled)throw Error('目前未開放附加檔案');
+  home.files=(await api('/api/zones/hub/files')).files || [];
+  for(const file of files){
+   if(home.files.length>=config.max_files)throw Error(`最多同時附加 ${config.max_files} 個檔案`);
+   const extension=(file.name.match(/\.[^.]+$/)||[''])[0].toLowerCase();
+   if(!config.extensions.includes(extension))throw Error('不支援此檔案類型：'+file.name);
+   if(file.size>config.max_bytes)throw Error('檔案超過大小上限：'+file.name);
+   status.textContent='正在處理附件…';const form=new FormData();form.append('file',file);
+   home.files.push(await api('/api/zones/hub/files',{method:'POST',headers:{'x-km-wifi8-userfile':'1'},body:form}));
   }
+  status.textContent='附件暫存於目前帳號與資料區；到期後自動失效。';
+ }catch(error){status.textContent=error.message;}finally{renderFiles();home.uploading=false;button.disabled=false;$('#hub-send').disabled=home.busy;}
 }
-window.addEventListener('hashchange',()=>{if(hub.data)renderPage();});
-
-const feedCard = (meta, title, text) => `<article class="feed-card"><div class="feed-meta">${meta}</div><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}</article>`;
-const SHOW = { few: 5, many: 14 };
-const more = (key, total) => (total > SHOW.few ? `<button class="hub-news-more" type="button" data-more="${key}">${hub.more[key] ? '收合' : `顯示更多（還有 ${total - SHOW.few} 則）`}</button>` : '');
-const shortZone = (id) => label(id).replace(' 知識專區', '').replace('知識專區', '').replace('專區', '');
-function renderFeed() {
-  const digest = $('#hub-news-digest'), docs = $('#hub-news-docs'); if (!digest || !docs || !hub.data) return;
-  const all = Object.values(hub.data), mine = (s) => hub.zone === 'all' || s.id === hub.zone;
-  $('#hub-news-zones').innerHTML = [['all', '全部專區']].concat(all.map((s) => [s.id, shortZone(s.id)]))
-    .map(([id, name]) => `<button type="button" data-zone="${id}" aria-pressed="${hub.zone === id}" class="${hub.zone === id ? 'on' : ''}">${esc(name)}</button>`).join('');
-  const items = all.filter(mine).flatMap((s) => s.items).sort((a, b) => b.time - a.time).slice(0, SHOW.many);
-  const highlights = all.filter(mine).flatMap((s) => s.highlights.slice(0, 1).map((h) => `${label(s.id)}：${h}`)).slice(0, 6);
-  const shownItems = hub.more.digest ? items : items.slice(0, SHOW.few);
-  digest.innerHTML = (highlights.length ? `<div class="feed-card"><div class="feed-section">各專區本週重點</div><ul class="feed-highlights">${highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : '')
-    + shownItems.map((i) => feedCard(`<span class="feed-badge">${esc(label(i.zone))}</span><span>${esc(i.source || '')}</span><span>${day(i.time)}</span>${i.older ? '<span class="feed-badge warn">較早</span>' : ''}`, i.title, i.summary)).join('')
-    + more('digest', items.length) + (items.length || highlights.length ? '' : '<p class="feed-empty">這個專區近期沒有更新消息。</p>')
-    + '<p class="feed-note">每日外部資訊與文件更新沿既有來源讀取；內容與統計依目前登入權限提供。</p>';
-  const events = all.filter(mine).flatMap((s) => s.events).sort((a, b) => b.time - a.time).slice(0, SHOW.many);
-  const shownEvents = hub.more.docs ? events : events.slice(0, SHOW.few);
-  docs.innerHTML = shownEvents.map((e) => { const [name, tone] = EVENT[e.type] || [e.type, '']; return feedCard(`<span class="feed-badge ${tone}">${name}</span><span class="feed-badge">${esc(label(e.zone))}</span><span>${day(e.time)}</span>`, e.title, [e.role, e.version].filter(Boolean).join(' · ')); }).join('')
-    + more('docs', events.length) + (events.length ? '' : '<p class="feed-empty">這個專區近期沒有文件變動。</p>');
-  $('#hub-news-stamp').textContent = `彙整時間 ${new Date().toLocaleString('zh-TW', { hour12: false })}`;
+function showAnswer(value) {
+ const box=$('#hub-answer');
+ box.innerHTML=`<h3>回答與引用</h3><div class="home-answer-text"></div>${window.KMKnowledgeBrowser.answerEvidence(value)}<ul class="home-citations">${(value.citations || []).map(c=>`<li>${esc(c.ref)} · ${esc(c.source)} · ${esc(c.location_label || '位置未提供')}</li>`).join('')}</ul>`;
+ box.querySelector('.home-answer-text').textContent=value.answer_main || value.answer || '目前沒有足夠的來源證據。';
+ const followups=value.followups || value.extended?.followups || [];
+ if(followups.length){const row=document.createElement('div');row.className='home-followups';for(const text of followups){const b=document.createElement('button');b.type='button';b.className='secondary-button';b.textContent=text;b.onclick=()=>{$('#hub-ask-input').value=text;$('#hub-ask-input').focus();};row.append(b);}box.append(row);}
+ if(value.llm){const note=document.createElement('p');note.className='kb-note';note.textContent='回答模型：'+(value.llm.label || value.llm.profile || value.llm.id);box.append(note);}
 }
-function initFeed() {
-  $('#feed-refresh').addEventListener('click',()=>refresh(true));
-  $('#hub-news-zones').addEventListener('click', (e) => { const b = e.target.closest('[data-zone]'); if (b) { hub.zone = b.dataset.zone; renderFeed(); } });
-  $('.hub-news').addEventListener('click', (e) => { const b = e.target.closest('[data-more]'); if (b) { hub.more[b.dataset.more] = !hub.more[b.dataset.more]; renderFeed(); } });
+async function result(task) {
+ const value=await api('/api/zones/hub/agent/'+encodeURIComponent(task));
+ if(value.status==='failed')throw Error(value.error || '來源驗證失效或回答暫時無法產生');
+ return value;
 }
-
-/* The all-zones assistant is a guide: it says which zone a question belongs to and takes the user there. It never answers what is inside a zone
-   (/api/keeper/route only returns zones and a pointer; the experts of each zone answer the content). */
-const plain = (text) => String(text || '')   // the guide's texts talk about "islands"; this page talks about zones
-  .replace(/座島/g, '個專區').replace(/的島/g, '的專區').replace(/各島/g, '各專區').replace(/這些島/g, '這些專區').replace(/島上的專家/g, '該專區的專家')
-  .replace(/不同的島（專區）/g, '不同的專區').replace(/島主/g, '導覽助理');
-function initAsk() {
-  const panel = $('#hub-ask-panel'), log = $('#hub-ask-log'), input = $('#hub-ask-input'), form = $('#hub-ask-form');
-  let busy = false;
-  const stats = () => { const out = {}; Object.values(hub.data || {}).forEach((s) => { out[s.id] = { week: s.ok ? s.week : 0, todo: s.attention ? s.attention.length : 0 }; }); return out; };
-  const add = (cls, html) => { const div = document.createElement('div'); div.className = `hub-msg ${cls}`; div.innerHTML = html; log.appendChild(div); log.scrollTop = log.scrollHeight; return div; };
-  const zoneCard = (z, question) => `<div class="hub-guide-card"><div class="hub-guide-title">${esc(z.name)}${z.simulated ? ' <span class="hub-guide-sim">示範資料</span>' : ''}</div><div class="hub-guide-why">${esc(plain(z.reason))}</div>
-    <div class="hub-guide-actions">${question ? `<a href="${esc(z.url)}?q=${encodeURIComponent(question.slice(0, 300))}#/ai">帶著問題進入</a>` : `<a href="${esc(z.url)}#/overview">進入專區</a>`}</div></div>`;
-  function render(res, question) {
-    const asking = res.intent === 'route' || res.mode === 'index';
-    let html = `<div>${esc(plain(res.answer))}</div>` + (res.zones || []).map((z) => zoneCard(z, asking ? question : '')).join('');
-    if (!(res.zones || []).length && (res.all_zones || []).length) html += '<div class="hub-guide-all">' + res.all_zones.map((z) => `<button type="button" title="${esc(plain(z.reason || ''))}" data-go="${esc(z.id)}">${esc(z.name.replace('知識專區', '').replace('專區', ''))}</button>`).join('') + '</div>';
-    if (res.mode === 'keyword') html += '<div class="hub-guide-note">判斷服務暫時無法使用，這是用關鍵字比對的結果，可能不夠精準。</div>';
-    return html;
+async function ask(event) {
+ event.preventDefault();if(home.busy||home.uploading)return;
+ const input=$('#hub-ask-input'),question=input.value.trim();if(!question){input.focus();return;}
+ const model=home.models.find(p=>p.id===$('#hub-model').value);
+ if(model?.external&&model.experimental&&!window.confirm('此模型會將問題、已授權來源節錄及附件內容送往外部算力。確定使用？'))return;
+ home.busy=true;$('#hub-send').disabled=true;$('#hub-attach').disabled=true;$('#hub-answer').textContent='正在規劃查詢並確認來源權限…';$('#hub-answer').hidden=false;
+ try {
+  await window.KMWorkspace.ready;
+  const started=await api('/api/zones/hub/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question,llm:$('#hub-model').value || null,history:home.history.slice(-6),file_ids:home.files.map(f=>f.file_id)})});
+  home.lastTask=started.task_id;
+  for(let i=0;i<90;i++){
+   if(document.visibilityState==='hidden')return;
+   const value=await result(started.task_id);
+   if(document.visibilityState==='hidden')return;
+   if(value.status==='completed'){
+    showAnswer(value);home.history.push({role:'user',content:question.slice(0,4000)},{role:'assistant',task_id:started.task_id,content:String(value.answer_main || '').slice(0,4000)});return;
+   }
+   await new Promise(resolve=>setTimeout(resolve,1500));
   }
-  /* "take me there": bring the zone's card into view and make it flash */
-  function goTo(id) {
-    const card = document.querySelector(`.hub-card[data-zone="${id}"]`); if (!card) { location.assign(zoneUrl(id)); return; }
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    card.classList.remove('pulse'); void card.offsetWidth; card.classList.add('pulse'); setTimeout(() => card.classList.remove('pulse'), 2600);
-  }
-  async function ask(question) {
-    if (busy) return;
-    busy = true; panel.hidden = false;
-    add('me', esc(question));
-    const waiting = add('bot', '正在找該去哪個專區…');
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 35000);
-    try {
-      const response = await fetch('/api/keeper/route', { method: 'POST', credentials: 'same-origin', signal: controller.signal, headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ question, stats: stats() }) });
-      if (response.status === 401) waiting.textContent = '登入已過期，請重新整理頁面後再問。';
-      else if (response.status === 429) waiting.textContent = '問得太快了，請稍等一下再問。';
-      else if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      else waiting.innerHTML = render(await response.json(), question);
-    } catch (error) { waiting.textContent = error.name === 'AbortError' ? '等太久了，請再問一次。' : '導覽服務暫時無法使用，請直接從下方選擇專區。'; }
-    finally { clearTimeout(timer); busy = false; log.scrollTop = log.scrollHeight; }
-  }
-  form.addEventListener('submit', (e) => { e.preventDefault(); const q = input.value.trim(); if (!q) { input.focus(); return; } input.value = ''; ask(q); });
-  document.querySelectorAll('[data-ask]').forEach((b) => b.addEventListener('click', () => ask(b.dataset.ask)));
-  log.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) goTo(b.dataset.go); });
-  $('#hub-ask-close').addEventListener('click', () => { panel.hidden = true; });
-  $('#hub-ask-clear').addEventListener('click', () => { log.innerHTML = ''; panel.hidden = true; });
+  throw Error('回答尚未完成；未自動重送工作，請稍後按「查看回答」。');
+ }catch(error){$('#hub-answer').textContent=error.message;}finally{home.busy=false;$('#hub-send').disabled=!!home.uploading;$('#hub-attach').disabled=!!home.uploading;$('#hub-check-answer').hidden=!home.lastTask;}
 }
-let refreshSequence=0,refreshing;
-function unavailable(error) {
-  hub.data=null;sourceOverview=[];$('#zone-status').textContent='來源暫時無法讀取';
-  $('#hub-news-digest').textContent='';$('#hub-news-docs').textContent='';
-  $('#hub-body').innerHTML=window.KMWorkspace.errorPanel(error);
-}
-async function refresh(force=false) {
-  if(refreshing)return refreshing;
-  const n=++refreshSequence;
-  const apply=data=>{if(n!==refreshSequence)return;hub.data=data;renderPage();renderFeed();};
-  refreshing=(async()=>{try {apply(await loadAll(force,apply,unavailable));}
-    catch(error){unavailable(error);}finally{$('#app').setAttribute('aria-busy','false');refreshing=null;}})();
-  return refreshing;
-}
-/* "What people are asking": a hand-kept list (edit here). Each item opens its zone's assistant with the question already typed in (not sent). */
-const FAQ = [
-  { zone: 'wifi', q: 'MRU、RRU 與 Wi-Fi 8 DRU 的資源配置方式如何比較？' },
-  { zone: 'wifi', q: 'ELR 的規格重點是什麼？' },
-  { zone: 'wifi', q: 'Wi-Fi 8 的 NPCA 是什麼？適用什麼情境？' },
-  { zone: 'cert', q: 'Wi-Fi 認證要準備什麼？' },
-  { zone: 'equipment', q: '設備預約的借用規範是什麼？' },
-  { zone: 'mobile', q: '5G NR Handover 的測試案例有哪些？' },
-].filter((item) => typeof META !== 'undefined' && META[item.zone]);
-function initFaq() {
-  const box = $('#hub-faq-list'); if (!box) return;
-  box.innerHTML = FAQ.map((item) => `<a class="hub-faq-item" href="${META[item.zone].url || '/zones/'+item.zone+'/'}?q=${encodeURIComponent(item.q)}#/ai"><span class="hub-faq-zone">${esc(shortZone(item.zone))}</span><span class="hub-faq-q">${esc(item.q)}</span></a>`).join('');
-}
-renderNav(); initFeed(); initAsk(); initFaq();
-$('#nav-toggle').addEventListener('click', () => { const open = $('#primary-nav').classList.toggle('open'); $('#nav-toggle').setAttribute('aria-expanded', String(open)); });
-$('#refresh-page').addEventListener('click', async (event) => { const button=event.currentTarget;button.classList.add('is-loading');button.disabled=true;try{await Promise.all([refresh(true),$('#hub-body .kb-browser')?.kmRefresh?.()]);}finally{button.classList.remove('is-loading');button.disabled=false;} });
-refresh();
-let lastVisible=Date.now();
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastVisible>120000){refresh();lastVisible=Date.now();}});
+$('#hub-faq-list').innerHTML=examples.map(q=>`<button type="button" class="home-example">${esc(q)}</button>`).join('');
+$('#hub-faq-list').onclick=event=>{const b=event.target.closest('.home-example');if(b){$('#hub-ask-input').value=b.textContent;$('#hub-ask-input').focus();}};
+$('#hub-ask-form').onsubmit=ask;
+$('#hub-attach').onclick=()=>$('#hub-file-input').click();
+$('#hub-file-input').onchange=event=>{const files=[...event.target.files];event.target.value='';uploadFiles(files);};
+$('#hub-files').onclick=async event=>{const b=event.target.closest('[data-remove]');if(!b)return;try{await api('/api/zones/hub/files/'+encodeURIComponent(b.dataset.remove),{method:'DELETE',headers:{'x-km-wifi8-userfile':'1'}});home.files=home.files.filter(f=>f.file_id!==b.dataset.remove);renderFiles();}catch(error){$('#hub-file-status').textContent=error.message;}};
+$('#hub-check-answer').onclick=async()=>{try{const value=await result(home.lastTask);if(value.status==='completed')showAnswer(value);else $('#hub-answer').textContent='回答仍在處理中，請稍後再查看。';}catch(error){$('#hub-answer').textContent=error.message;}};
+$('#hub-news-tabs').onclick=event=>{const b=event.target.closest('[data-group]');if(b&&b.dataset.group!==home.group){home.group=b.dataset.group;$('#hub-news-list').textContent='';loadUpdates();}};
+$('#nav-toggle').onclick=()=>{const nav=$('#primary-nav');nav.classList.toggle('open');$('#nav-toggle').setAttribute('aria-expanded',String(nav.classList.contains('open')));};
+$('#refresh-page').onclick=async event=>{const button=event.currentTarget;button.disabled=true;try{if(location.hash==='#documents')await $('#hub-body .kb-browser')?.kmRefresh?.();else await loadUpdates(true);}finally{button.disabled=false;}};
+window.addEventListener('hashchange',renderRoute);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){$('#hub-answer').textContent='';$('#hub-news-list').textContent='';}else if(location.hash!=='#documents'){$('#hub-news-list').textContent='';loadUpdates();if(home.lastTask)$('#hub-check-answer').click();}});
+renderRoute();

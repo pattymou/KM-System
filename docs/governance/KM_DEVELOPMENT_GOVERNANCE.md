@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-07 Owner 首頁精簡與助理入口授權（優先適用）
+
+本輪只精簡首頁為既有問答引擎的全專區入口與最新十筆知識列表，移除重複來源／專區卡片及不必要的分類統計計算。允許最小 Web API 配合、來源 ACL／模型外送政策／owner 與 instance 附件限制相關檢查、公開 Gate 後 Commit／普通 Push 及原 DEV Web 部署；不改其他專區版面、Shared Identity、CSIT、資料庫、Worker、Integration API 或 Control。問答及附件沿原引擎／暫存機制，不新增 RAG 模組或假資料；無合法登入 Session 時明列驗證限制，不呼叫非必要真實模型或完整 E2E。
+
 ## 2026-12-07 Owner 舊路由與共用文件瀏覽授權（優先適用）
 
 本輪只追查實際產品驗證助理 Tab 的 HTML／資產／快取路徑，補齊入口版本與既有 ingress 的 HTML 快取規則，整理全部文件及九專區共用瀏覽元件。保留原搜尋、來源追溯、理解、比較、工程分析、身分、資料區隔離及 ACL；不改業務 API／資料庫／CSIT／模型。允許必要操作檢查、公開 Gate 後 Commit／普通 Push 及原 DEV Web／靜態入口更新。無合法登入 Session 時核對實際部署來源，合成操作不能宣稱真實登入驗收；不重跑完整 E2E。完整記憶及實際部署設定留本地受控位置。

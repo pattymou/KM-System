@@ -1,0 +1,22 @@
+/* Home only; zone layouts and document browsing keep their existing styles. */
+#page-content>.home-hero{display:block;padding:26px;margin:0 0 20px}
+.home-hero h2{font-size:30px;line-height:1.4;margin:0 0 6px;color:var(--ink)}
+.home-subtitle{font-size:15px;color:var(--ink-soft);margin:0 0 22px}
+.home-hero #hub-ask-form{display:block}.home-question-label{display:block;font-size:14px;margin-bottom:8px;color:var(--ink-soft)}
+.home-hero #hub-ask-input{display:block;resize:vertical;width:100%;min-height:140px;border:1px solid #39707b;border-radius:12px;background:#07252f;color:var(--ink);padding:16px;font-size:17px;line-height:1.65;font-family:inherit;box-sizing:border-box}
+.home-composer-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}.home-composer-tools>div{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.home-hero button,.home-model select{font-size:14px;line-height:20px;min-height:38px;padding:8px 14px;border-radius:9px}
+.home-model{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink-soft)}.home-model select{max-width:230px}
+.home-small{font-size:13px;color:var(--ink-soft);line-height:1.6;margin:10px 0}.home-small:empty,.home-files:empty{display:none}
+.home-files{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.home-files>span{display:flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px}.home-files button{background:none;border:0;color:var(--ink-soft);min-height:28px;padding:2px 6px;cursor:pointer}
+.home-examples{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-top:18px;font-size:13px;color:var(--muted)}.home-examples>div{display:flex;gap:8px;flex-wrap:wrap}
+.home-hero .home-example{font-size:13px;min-height:32px;padding:5px 10px;color:#c9ede9;background:#0a2b35;border:1px solid var(--line);border-radius:8px;text-align:left;cursor:pointer}.home-example:hover{border-color:var(--green)}
+.home-answer{border-top:1px solid var(--line);margin-top:22px;padding-top:18px;overflow-wrap:anywhere;line-height:1.75;font-size:15px}.home-answer h3{font-size:18px;margin:0 0 12px}.home-answer-text{white-space:pre-wrap}.home-citations{padding-left:20px;font-size:13px;color:var(--ink-soft)}.home-followups{display:flex;gap:8px;flex-wrap:wrap}
+#page-content>.hub-news{margin:0;padding:22px 26px}.home-news-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}.home-news-heading h2{font-size:20px;margin:0}.home-news-heading a{font-size:14px;color:var(--green);text-decoration:none}
+.home-news-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line-soft);padding-bottom:12px}.home-news-tabs button{background:#0b2d37;border:1px solid var(--line);border-radius:8px;color:var(--ink-soft);padding:7px 15px;font-size:14px;cursor:pointer}.home-news-tabs button.active{background:var(--green);color:#062b34;border-color:var(--green);font-weight:700}
+.home-update-list{list-style:none;margin:0;padding:0}.home-update-list>li{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 0;border-bottom:1px solid var(--line-soft)}.home-update-list>li:last-child{border-bottom:0}.home-update-list>li>div{min-width:0}
+.home-update-title{display:block;background:none;color:var(--ink);border:0;padding:0;font-size:15px;font-weight:600;line-height:1.5;font-family:inherit;text-align:left;text-decoration:none;overflow-wrap:anywhere;cursor:pointer}.home-update-title:hover{color:var(--green)}.home-update-list p{font-size:12px;color:var(--muted);margin:5px 0 0}.home-update-list .secondary-button{font-size:13px;padding:6px 10px;white-space:nowrap;flex:none;text-decoration:none}
+#page-content [hidden]{display:none!important}
+@media(max-width:760px){#page-content>.home-hero,#page-content>.hub-news{padding:20px 16px}.home-hero h2{font-size:25px}.home-composer-tools{align-items:flex-end;flex-wrap:wrap}.home-composer-tools>div{gap:10px}.home-model select{max-width:190px}.home-examples>span{width:100%}.home-update-list>li{gap:10px}.home-news-tabs{gap:6px}.home-news-tabs button{font-size:13px;padding:7px 10px}}
+html.km-documents-view #page-content>.home-hero,html.km-documents-view #page-content>.hub-news{display:none}
+.home-model{white-space:nowrap;flex:none}.home-update-list>li{padding:12px 0}.home-update-list .secondary-button{display:inline-flex;align-items:center;min-height:32px;height:auto;line-height:20px}

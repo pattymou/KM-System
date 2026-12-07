@@ -1,38 +1,14 @@
-// The existing hub reads current-instance, source-authorized metadata only.
-const DAY = 86400000;
-const GROUPS = [
-  {label:'技術類',ids:['wifi','mobile','broadband']},
-  {label:'測試與認證類',ids:['csit','cert','integrations']},
-  {label:'資源與管理類',ids:['equipment','lab','admin']},
-];
-const META = {
-  wifi:{icon:'⌁',url:'/wifi8/'},mobile:{icon:'◌'},broadband:{icon:'≋'},csit:{icon:'◈'},
-  cert:{icon:'✦'},integrations:{icon:'⌕'},equipment:{icon:'▣'},lab:{icon:'⚗'},admin:{icon:'▤'},
-};
-for (const [id,label,icon,url] of window.KMWorkspace.zones) META[id]={...META[id],label,icon,url};
-let sourceOverview = [];
-const zoneUrl = (id, route = 'ai') => `${META[id].url || '/zones/'+id+'/'}#/${route}`;
-async function readApi(path) {
-  const response = await fetch(path,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-  if (response.status===401) { location.assign('/login.html?next=%2Fhub%2F'); throw new Error('登入已過期'); }
-  if (!response.ok) throw new Error(`目前無法讀取知識來源 (${response.status})`);
-  return response.json();
+// Home data reads reuse the owner/instance-bound, source-revalidated receipts.
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const home = {group:'',feedSequence:0,feedPromise:null,modelStarted:false,models:[],files:[],filesConfig:null,busy:false,lastTask:null,history:[]};
+const examples=['WiFi 8 有哪些新技術？','最近有哪些測試報告？','如何分析吞吐量異常？','設備儀器的使用規範？'];
+const groups=[['','全部'],['external','外部技術資訊'],['csit_report','測試報告'],['csit_document','技術文件']];
+async function api(url, options={}) {
+ const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...options.headers}});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok){if(response.status===401)location.replace('/login.html?next=%2Fhub%2F');throw Error(window.KMWorkspace.errorMessage(typeof data.detail==='object'?data.detail.message:data.detail)||`目前無法完成操作 (${response.status})`);}
+ return data;
 }
-async function loadAll(force, onUpdate, onError) {
-  const data=await window.KMWorkspace.catalog('/api/knowledge/catalog?zone=all&page_size=1',{force,onUpdate:value=>onUpdate(catalogData(value)),onError});
-  return catalogData(data);
-}
-function catalogData(data) {
-  sourceOverview = data.overview.sources || [];
-  const out={};
-  (data.overview.zones || []).forEach(z => {
-    META[z.id] = {...META[z.id],label:z.label,live:true,tagline:'依目前登入身分顯示可讀來源',url:META[z.id]?.url || `/zones/${z.id}/`};
-    const docs=z.items || [];
-    const events=docs.filter(d=>d.source_kind!=='daily_digest').map(d => ({zone:z.id,type:'new_document',time:Date.parse(d.document_date)||0,title:d.title,publisher:d.publisher,role:d.document_role,version:d.version_label}));
-    out[z.id]={id:z.id,ok:z.ok,current:z.current,history:z.history,events,
-      items:docs.filter(d=>d.source_kind==='daily_digest').map(d=>({zone:z.id,source:d.publisher,time:Date.parse(d.document_date)||0,title:d.title,summary:d.summary,url:d.origin_url})),
-      recent:docs.map(d=>({...d,zone:z.id,date:d.document_date})),highlights:[],attention:[],
-      week:z.week || 0,latest:events[0]||null};
-  });
-  return out;
-}
+const documentList=()=>'/hub/'+(home.group?'?source_group='+encodeURIComponent(home.group):'')+'#documents';
+function originalLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch(_){return '';}}

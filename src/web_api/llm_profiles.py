@@ -179,6 +179,12 @@ class Registry:
             return 422, "not_supported", "這個模型目前不支援這個助理"
         if p.expires_at and self._today() > p.expires_at:
             return 403, "expired", f"這個模型的使用期限已於 {p.expires_at.isoformat()} 結束"
+        # The home assistant can retrieve every zone. A hub-only permission
+        # must not bypass a zone's model/data-egress policy.
+        if zone == 'hub' and purpose == 'zone_answer':
+            scope = set(ZONE_BY_ID) | {'hub'}
+            if scope.intersection(p.blocked_zones) or (p.allowed_zones is not None and not scope.issubset(p.allowed_zones)):
+                return 403, 'zone_blocked', '這個模型不適用跨專區查詢；請使用自動或於核准專區提問'
         if zone in p.blocked_zones or (p.allowed_zones is not None and zone not in p.allowed_zones):
             return 403, "zone_blocked", "這個專區的資料不允許使用這個模型"
         if p.source != "auto":

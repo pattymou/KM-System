@@ -37,6 +37,9 @@ _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
 def _zone(zone: str) -> tuple[str, str, list[str]]:
     """(zone id, label, topic_zone values). 產品驗證專區 also lists what KM could not place yet, next to its own documents."""
     import os
+    if zone == 'hub':
+        names = list(dict.fromkeys(n for z in ZONE_BY_ID for n in search_names(z)))
+        return 'hub', '全專區知識', names + [UNCLASSIFIED[1]]
     zone_id = "wifi" if zone=="wifi" and os.getenv("KM_ENV")=="dev_isolated" else PAGES.get(zone)
     if zone_id is None:
         raise HTTPException(status_code=404, detail="no such zone")
@@ -304,6 +307,8 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
         from .wifi8_routes import _user_file_store
         store = _user_file_store()
         records = {i: r for i in file_ids if (r := store.get(owner, i))}
+        if zone == 'hub' and len(records) != len(file_ids):
+            raise HTTPException(409, '附件已到期或不屬於目前工作階段，請重新附加')
     from . import llm_profiles
     try:   # the chosen model must be allowed for this zone (data-egress policy), exist, and be within its per-account limit
         custom, profile = llm_profiles.get_registry().complete_for(body.llm, zone_id, "zone_answer", owner=str(owner.get("user_id")))
@@ -532,6 +537,8 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
         if any(not userfiles.FILE_ID.match(fid) for fid in body.file_ids):
             await websocket.close(code=4400);return
         records={fid:record for fid in body.file_ids if (record:=_user_file_store().get(owner,fid))}
+        if zone == 'hub' and len(records) != len(set(body.file_ids)):
+            await websocket.close(code=4409, reason='附件已到期或不屬於目前工作階段');return
         custom,profile=llm_profiles.get_registry().complete_for(body.llm,zone_id,'zone_answer',owner=str(owner['user_id']))
         task_id=str(uuid.uuid4())
         def answer():
