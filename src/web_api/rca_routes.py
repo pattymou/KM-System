@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 from typing import Callable, Protocol
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query
 from pydantic import BaseModel, Field
 
 from ..report_numeric import compare, query, rca_service
@@ -30,6 +30,11 @@ ANALYZE_TASK = "tasks.rca_analyze_task"
 class CompareRequest(BaseModel):
     run_ids: list[str] = Field(min_length=2, max_length=compare.MAX_RUNS)
     focus: dict | None = None  # band / bandwidth_mhz / direction: narrows what is compared and what the model sees
+
+
+class EngineeringRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=1, max_length=compare.MAX_RUNS)
+    question: str = Field(default='', max_length=500)
 
 
 class AnalyzeRequest(CompareRequest):
@@ -79,7 +84,7 @@ def default_connect():
         return psycopg.connect(os.environ['TIMESCALEDB_URL'],options='-c default_transaction_read_only=on -c statement_timeout=8000',connect_timeout=5)
     try:
         dsn = Path(os.environ["KM_RCA_DSN_FILE"]).read_text().strip() if os.getenv("KM_RCA_DSN_FILE") else os.environ["KM_RCA_DSN"]
-        return psycopg.connect(dsn, autocommit=True, connect_timeout=5)
+        return psycopg.connect(dsn, autocommit=True, options="-c default_transaction_read_only=on -c statement_timeout=8000", connect_timeout=5)
     except (KeyError, OSError, psycopg.Error):
         logger.warning("RCA report store unavailable", exc_info=True)
         raise HTTPException(status_code=503, detail="RCA report store is not available") from None
@@ -119,16 +124,50 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
                 from contextvars import copy_context
                 from .zone_routes import _pool,_redis
                 from ..zone_pages.agent import TaskStore
+                from ..knowledge_access import current_access,AccessDenied
+                from dataclasses import asdict
+                import hashlib,json
+                principal=current_access().principal
+                stamp={**asdict(principal),'roles':sorted(principal.roles)}
+                cache_key='km:rca:reuse:'+hashlib.sha256(json.dumps(['engineering-1',owner,stamp,run_ids,question,focus],sort_keys=True).encode()).hexdigest()
+                redis=_redis();cached=redis.get(cache_key)
+                if cached:
+                    old_id=cached.decode() if isinstance(cached,bytes) else cached
+                    try:old=TaskStore(redis).get(old_id,owner=owner)
+                    except AccessDenied:
+                        current_access().revalidate();old={'status':'invalidated'}
+                    if old is None or old.get('status')=='done':return old_id
+                    redis.delete(cache_key)
                 task_id=str(uuid.uuid4())
+                # One in-flight task per owner/identity version/evidence selection,
+                # including requests from another browser or web replica.
+                if not redis.set(cache_key,task_id,nx=True,ex=120):
+                    pending=redis.get(cache_key)
+                    if pending:return pending.decode() if isinstance(pending,bytes) else pending
+                    raise RuntimeError('analysis reservation expired')
                 def work():
                     from ..knowledge_access import current_access
                     try:
-                        value=rca_service.analyze(connect_,roles_(),default_llm(),run_ids,question,focus)
+                        from .openai_compatible_client import RagBudget,rag_budget
+                        from .knowledge_browse import engineering_knowledge
+                        holder={}
+                        def complete(messages):
+                            if 'call' not in holder:holder['call']=default_llm()
+                            return holder['call'](messages)
+                        with rag_budget(RagBudget()) as budget:
+                            value=rca_service.analyze(connect_,roles_(),complete,run_ids,question,focus,
+                                knowledge=lambda pack,q: engineering_knowledge(pack['runs'],q))
+                            value['budget']=budget.public()
+                            if value['rca'].get('status')=='unavailable':value['rca']['attempts']=budget.calls
                         current_access().revalidate()
                         TaskStore(_redis()).save(task_id,dict(value,owner=owner,status='done'))
+                        _redis().set(cache_key,task_id,ex=7200)
                     except Exception:
                         TaskStore(_redis()).save(task_id,dict(owner=owner,status='failed',detail='分析失敗或來源授權已失效'))
-                _pool.submit(copy_context().run,work)
+                        redis.delete(cache_key)
+                try:_pool.submit(copy_context().run,work)
+                except Exception:
+                    redis.delete(cache_key);raise
                 return task_id
             def fetch(self,task_id):
                 from .zone_routes import _redis
@@ -204,6 +243,61 @@ def create_router(connect: Callable | None = None, tasks: TaskQueue | None = Non
                     m.test_case_id,m.metric_name,m.unit,m.band,m.bandwidth_mhz,m.direction,m.value_basis
                 ORDER BY r.test_run_id,m.test_case_id,m.metric_name LIMIT 400""",{'roles':roles_(),'apparatus':apparatus_id})
         return {'apparatus_id':apparatus_id,'rows':rows,'comparison_basis':'same source and explicit conditions'}
+
+    def engineering_view(run_ids, question='', request=None):
+        from ..report_numeric import engineering
+        from .knowledge_browse import engineering_knowledge
+        from ..knowledge_access import current_access,AccessDenied
+        from .openai_compatible_client import RagBudget,rag_budget
+        with rag_budget(RagBudget()):
+            with connect_() as conn:
+                runs=compare.load_runs(conn,run_ids,roles_(),minimum=1,maximum=20)
+                value=engineering.dossier(runs,compare.load_directions(conn))
+                pack=compare.compare_runs(runs,compare.load_directions(conn)) if 2<=len(runs)<=compare.MAX_RUNS and len({r['report_type'] for r in runs})==1 else None
+            evidence=engineering_knowledge(runs,question)
+            value.update({k:v for k,v in evidence.items() if k!='texts'})
+            value['comparison']=pack
+            value['validation_strategy']=(engineering.strategy(runs,pack)+evidence.get('validation_strategy',[]))[:12]
+            value['equipment_aggregates']=[]
+            apparatus=sorted({aid for run in runs for aid in engineering.apparatus_ids(run)})
+            if apparatus and request is not None:
+                from .zone_routes import zone_equipment_analyses
+                for aid in apparatus[:3]:
+                    try:
+                        original=zone_equipment_analyses('csit',aid,request)
+                        value['equipment_aggregates'].append({'apparatus_id':aid,'status':'ok',**original})
+                    except AccessDenied:raise
+                    except Exception:
+                        value['equipment_aggregates'].append({'apparatus_id':aid,'status':'unavailable','analyses':[]})
+                value['equipment_aggregates_truncated']=len(apparatus)>3
+            current_access().revalidate()
+            return value
+
+    @router.post('/engineering')
+    def selected_engineering(body: EngineeringRequest, request: Request, response: Response):
+        _guard(request)
+        response.headers['Cache-Control']='private, no-store'
+        try:return engineering_view(body.run_ids,body.question,request)
+        except compare.CompareError as exc:raise HTTPException(422,str(exc)) from None
+
+    @router.get('/engineering')
+    def equipment_history(request: Request, response: Response, product_id: str=Query(default='',max_length=200),
+                          apparatus_id: str=Query(default='',max_length=128)):
+        _guard(request)
+        if bool(product_id)==bool(apparatus_id):raise HTTPException(422,'請指定一個來源產品 ID 或 apparatus_id')
+        with connect_() as conn:
+            rows=compare._rows(conn,"""SELECT r.test_run_id FROM km_test.test_run r
+                WHERE r.access_roles && %(roles)s AND r.publish_status='published'
+                AND (%(product)s='' OR r.product_id=%(product)s)
+                AND (%(apparatus)s='' OR EXISTS(SELECT 1 FROM km_test.test_condition c
+                    WHERE c.test_run_id=r.test_run_id AND c.name='apparatus_id' AND c.text_value=%(apparatus)s))
+                ORDER BY r.test_date DESC NULLS LAST,r.test_run_id LIMIT 21""",
+                {'roles':roles_(),'product':product_id,'apparatus':apparatus_id})
+        response.headers['Cache-Control']='private, no-store'
+        if not rows:return {'reports':[],'trends':[],'cases':[],'validation_strategy':[],'note':'沒有符合此精確 ID 的可讀報告，不以相似名稱替代。'}
+        value=engineering_view([r['test_run_id'] for r in rows[:20]],request=request)
+        value.update(selection={'product_id':product_id,'apparatus_id':apparatus_id},truncated_reports=len(rows)>20)
+        return value
 
     @router.post("/compare")
     def compare_endpoint(body: CompareRequest, request: Request):

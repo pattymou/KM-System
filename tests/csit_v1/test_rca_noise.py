@@ -15,6 +15,12 @@ def run(rid, values, report_type="wifi_throughput", product="P1"):
          "quality_status": "clean", "formula_error_count": 0, "error_summary": [], "measurements": values, "results": [], "criteria": [], "conditions": [],
          "technology": "wifi"}
     r.update({f: r.get(f) for f in FACTORS})
+    # Ranking/noise now require explicitly recorded comparable baselines.
+    r['firmware_version']='fixture-v1'
+    r['conditions']=[{'name':'temperature','value':25,'text_value':None,'unit':'C','band':None,'bandwidth_mhz':None}]
+    r['criteria']=[
+        {'band':None,'bandwidth_mhz':None,'spatial_stream':None,'wireless_mode':None,'attenuation_range':None,
+         'reference_rate_mbps':None,'criteria_value':80,'criteria_unit':'Mbps'}]
     return r
 
 

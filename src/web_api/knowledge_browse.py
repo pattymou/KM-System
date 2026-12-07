@@ -375,3 +375,75 @@ async def source_document(source_type:str,document_id:str,version:int,request:Re
     except RuntimeError:raise HTTPException(503,'來源服務暫時無法使用') from None
     response.headers['Cache-Control']='private, no-store'
     return result
+
+
+def engineering_knowledge(runs, question=''):
+    """Reuse authorized catalogue, literal understanding and source GraphRAG.
+
+    Exact model metadata is a documented association, not physical-device
+    identity. Keyword related cases are labelled candidates, never merged.
+    """
+    from ..knowledge_access import current_access
+    context=current_access();context.revalidate()
+    _,names=_zone('all')
+    documents=_csit_documents(names)
+    external,state=_external_documents('all',False)
+    models={str(r.get('dut_model') or '').strip().casefold() for r in runs}-{''}
+    terms=[t.casefold() for t in re.findall(r'[A-Za-z][A-Za-z0-9_-]{2,}|[一-鿿]{2,8}',str(question)[:500])][:12]
+    candidates=[]
+    for doc in documents+external:
+        known={str(x).strip().casefold() for x in (doc.get('classification_values') or {}).get('model',[])}
+        exact=bool(models & known)
+        text=(str(doc.get('title') or '')+' '+str(doc.get('summary') or '')).casefold()
+        score=sum(t in text for t in terms)
+        if exact or score:candidates.append((int(exact),score,doc))
+    candidates.sort(key=lambda x:(-x[0],-x[1],x[2]['revision_id']))
+    cases=[];representations=[];texts={};text_bytes=0;text_truncated=False
+    for exact,_,doc in candidates[:6]:
+        a=_understanding(doc)
+        observations=[o for o in a['observations'] if o['kind'] in {'issue','solution','condition','test_result','limitation','measurement'}][:12]
+        # Keep original issue/solution quotations separate: adjacency is not a
+        # causal link or proof that a historical remedy succeeded.
+        item={'document':_public(doc),'association':'來源型號欄明確關聯（不等於同一實體設備）' if exact else '主題相似候選（未確認設備關聯）',
+            'observations':observations,'coverage':a['coverage'],'relations':a['relations'][:8],
+            'cause_status':'原文記錄；因果及適用性仍待驗證'}
+        cases.append(item)
+        if doc.get('_representations'):representations.extend(doc['_representations'][:1])
+        priority={'issue':0,'solution':1,'test_result':2,'limitation':3,'condition':4,'measurement':5}
+        for o in sorted(observations,key=lambda o:priority[o['kind']])[:4]:
+            quote=o['evidence']['quote'][:600]
+            if text_bytes+len(quote.encode())>12000:text_truncated=True;continue
+            text_bytes+=len(quote.encode())
+            eid='T'+str(len(texts)+1)
+            texts[eid]={'id':eid,'kind':'document_quote','source':doc['revision_id'],'source_group':doc['source_group'],
+                'document':_public(doc),'association':item['association'],'observation_kind':o['kind'],'text':quote,'partial_quote':quote!=o['evidence']['quote'],
+                'location':o['evidence'].get('location'),'section':o['evidence'].get('section'),
+                'origin_url':doc.get('origin_url')}
+    graph=[];graph_status='not_requested'
+    if representations:
+        try:
+            graph=csit._graph_passages(' '.join(sorted(models))+' 原因 解法 多跳',representations[:6]);graph_status='ok'
+        except AccessDenied:raise
+        except Exception:graph_status='unavailable'
+    for g in graph[:4]:
+        content=str(g.get('content',''))
+        if text_bytes+len(content.encode())>16000:text_truncated=True;continue
+        text_bytes+=len(content.encode())
+        eid='T'+str(len(texts)+1)
+        texts[eid]={'id':eid,'kind':g.get('evidence_kind','graph_association'),'text':g.get('content',''),'source':g.get('revision_id'),
+                    'document':next((c['document'] for c in cases if c['document']['revision_id']==g.get('revision_id')),None),
+                    'source_reference':g.get('source_reference'),
+                    'note':'關聯不代表已確認因果，不可據此確認根因'}
+    context.revalidate()
+    suggestions=[]
+    for case in cases:
+        for o in case['observations']:
+            action={'issue':'確認原異常的測項與條件後安排重現','limitation':'優先驗證原文明列的限制條件',
+                    'solution':'先確認原文處理方法的適用性，再安排對照驗證'}.get(o['kind'])
+            if action:
+                suggestions.append({'priority':'參考','recommendation':action,'basis':o['evidence']['quote'],
+                    'run_ids':[],'source_document':case['document'],
+                    'applicability':case['association']+'；原文經驗不代表已確認適用此設備或已證明因果。'})
+    context.revalidate()
+    return {'validation_strategy':suggestions[:6],'cases':cases,'graph_evidence':graph,'graph_status':graph_status,'external_status':state,
+            'texts':texts,'text_evidence_truncated':text_truncated,'note':'只讀目前授權來源；最多六份文件與四筆圖譜證據，不重新入庫或呼叫生成模型。'}

@@ -29,7 +29,8 @@ SYSTEM_PROMPT = """你是 CSIT 測試報告的根因分析（RCA）助理。你�
    證據包的 mode 為 describe 時（報告之間不只一個變因不同），這是「差異描述」而非根因分析：重點放在 observations；hypotheses 最多 2 個，信心一律 low，且只能寫成「待驗證的候選因素」。
 8. 證據包的 noise 說明門檻是否已依同產品歷史報告的自然波動調整；applied 為 false 代表歷史報告不足、沿用固定門檻，此時不要宣稱某個差異「超出正常波動」。範圍（scope）若帶有 noise，threshold_pct 是該範圍實際採用的門檻。
    證據包沒有解釋到的差異放進 unexplained；資料品質問題（Q#）、涵蓋缺口與單位不符放進 data_gaps，不要略過。
-9. 以繁體中文回答，輸出單一 JSON 物件，不要加說明文字或程式碼區塊。格式：
+9. comparability.comparable 為 false 時，只能描述原始差異，不能排名或判定改善／退化。knowledge_texts 是原文摘錄或圖譜關聯，必須引用 T#；相似案例的處理方法不代表已確認解法或適用此設備，所有原因一律為待驗證假設，不可宣稱已確認根因。
+10. 以繁體中文回答，輸出單一 JSON 物件，不要加說明文字或程式碼區塊。格式：
 {"summary": "...", "observations": [{"text": "...", "evidence": ["D1"]}],
  "hypotheses": [{"cause": "...", "mechanism": "...", "supports": ["F1","D1"], "against": [], "missing_evidence": ["..."], "confidence": "low", "verify_steps": ["..."]}],
  "unexplained": [{"text": "...", "evidence": ["D3"]}], "data_gaps": ["..."]}"""
@@ -94,11 +95,16 @@ def _strings(analysis: dict) -> list[str]:
     return out
 
 
+def text_evidence_view(item):
+    return {k:v for k,v in item.items() if k in {'id','kind','text','source','source_group','association',
+        'observation_kind','location','section','note','partial_quote','source_reference'}}
+
+
 def verify(analysis: Any, pack: dict, texts: dict[str, dict] | None = None, question: str = "") -> dict:
     """{'ok': bool, 'violations': [...], 'warnings': [...], 'analysis': cleaned} -- never raises on model output."""
     violations: list[str] = []
     warnings: list[str] = []
-    evidence = {**pack.get("evidence", {}), **(texts or {})}
+    evidence = {**pack.get("evidence", {}), **{k:text_evidence_view(v) for k,v in (texts or {}).items()}}
     if pack.get("model_ids") is not None:  # D# rows the model was not shown cannot be cited
         evidence = {k: v for k, v in evidence.items() if k in pack["model_ids"] or k not in pack.get("evidence", {})}
     if not isinstance(analysis, dict):
@@ -162,7 +168,7 @@ def verify(analysis: Any, pack: dict, texts: dict[str, dict] | None = None, ques
     if pack.get("quality") and not any("品質" in str(g) or "公式" in str(g) or "錯誤" in str(g) for g in analysis["data_gaps"]):
         warnings.append("證據包有資料品質旗標，但 data_gaps 沒有提到")
     # everything the model was shown counts as given: sheet names such as "4.3 Concurrent Test" or cell addresses are in the run info, not in an evidence entry
-    allowed = allowed_numbers({"evidence": evidence, "shown": prompt_view(pack)}, question)
+    allowed = allowed_numbers({"evidence": evidence, "shown": prompt_view(pack)})  # user question is not measured evidence
     stray = sorted({m for s in _strings(analysis) for m in re.findall(r"(?<![A-Za-z#\[])-?\d+(?:\.\d+)?", re.sub(r"\[[A-Z]\d+\]", "", s))
                     if _norm(float(m)) not in allowed and not (float(m).is_integer() and int(float(m)) in FREE_INTEGERS)})
     if stray:
@@ -172,11 +178,18 @@ def verify(analysis: Any, pack: dict, texts: dict[str, dict] | None = None, ques
         banned = [w for w in BAN_WORDS_WHEN_UNDEFINED if w in text]
         if banned:
             violations.append("指標好壞方向尚未定義，不可使用：" + "、".join(banned))
+    if pack.get('comparability',{}).get('comparable') is False:
+        for h in analysis['hypotheses']:h['confidence']='low'
+        if any(word in '\n'.join(_strings(analysis)) for word in BAN_WORDS_WHEN_UNDEFINED):
+            violations.append('條件／規格尚不可比較，不得判定改善或退化')
+    if any(re.search(r'已確認(?:的)?根因|根因確定為|confirmed root cause',text,re.I) for text in _strings(analysis)):
+        violations.append('此分析只能提出待驗證假設，不得宣稱已確認根因')
+    for h in analysis['hypotheses']:h['status']='hypothesis'
     analysis["cited"] = sorted(cited)
     return {"ok": not violations, "violations": violations, "warnings": warnings, "analysis": analysis if not violations else None}
 
 
-PROMPT_KEYS = ("runs", "factors", "confounded", "confounded_note", "counts", "diffs", "coverage", "result_changes", "criteria_changes", "quality", "directions_defined", "findings", "noise")
+PROMPT_KEYS = ("comparability", "runs", "factors", "confounded", "confounded_note", "counts", "diffs", "coverage", "result_changes", "criteria_changes", "quality", "directions_defined", "findings", "noise")
 
 
 def prompt_view(pack: dict) -> dict:
@@ -236,7 +249,8 @@ def pack_for_prompt(pack: dict, texts: dict[str, dict] | None = None) -> str:
     if "diffs" in view:
         view["diffs"] = [{k: v for k, v in d.items() if k != "key"} for d in view["diffs"]]  # the raw key dict is not sent; the caller's pack is not edited
     if texts:
-        view["knowledge_texts"] = list(texts.values())
+        view["knowledge_texts"] = [text_evidence_view(item) for item in texts.values()]
+
     return json.dumps(view, ensure_ascii=False, default=str)
 
 

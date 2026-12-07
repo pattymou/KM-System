@@ -39,14 +39,14 @@ def _limit(n: int | None, default: int = 60) -> int:
     return max(1, min(int(n or default), MAX_ROWS))
 
 
-def resolve_products(conn, text: str, roles=DEFAULT_ROLES) -> list[dict]:
+def resolve_products(conn, text: str, roles=DEFAULT_ROLES, *, exact_only=False) -> list[dict]:
     """Exact (case-insensitive) product id or model first; otherwise products whose id or model contains the text."""
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     if not t:
         return []
     base = """SELECT DISTINCT product_id, dut_model FROM km_test.test_run WHERE access_roles && %(roles)s AND publish_status = 'published' AND """
     exact = _rows(conn, base + "(lower(product_id) = lower(%(t)s) OR lower(dut_model) = lower(%(t)s))", {"t": t, "roles": list(roles)})
-    if exact:
+    if exact or exact_only:
         return exact
     like = "%" + t.replace("%", "").replace("_", r"\_") + "%"
     return _rows(conn, base + "(product_id ILIKE %(l)s OR dut_model ILIKE %(l)s)", {"l": like, "roles": list(roles)})
@@ -55,7 +55,7 @@ def resolve_products(conn, text: str, roles=DEFAULT_ROLES) -> list[dict]:
 def _product_ids(conn, names, roles) -> list[str]:
     out = []
     for name in names:
-        found = resolve_products(conn, name, roles)
+        found = resolve_products(conn, name, roles, exact_only=True)
         if not found:
             raise QueryError(f"知識庫沒有找到設備「{name}」")
         if len(found) > 1 and len({f["product_id"] for f in found}) > 1:
@@ -137,17 +137,37 @@ def compare_metric(conn, products: list[str], metric: str, band: str, bandwidth_
     if report_type == "wifi_rvr" and metric in ("throughput", "rssi") and attenuation_db is None:
         raise QueryError("RvR 的量測隨衰減變化，比較必須指定 attenuation_db")
     pids = _product_ids(conn, products, roles)
-    rows = _rows(conn, """SELECT r.product_id, r.dut_model, r.report_type, r.document_id, r.quality_status, m.unit, count(*) AS n, round(avg(m.value)::numeric, 4)::float AS average,
+    rows = _rows(conn, """SELECT r.product_id, r.dut_model, r.report_type, r.document_id, r.document_version,
+            r.test_run_id,r.firmware_version,r.hardware_version,r.quality_status,
+            m.test_case_id,m.test_case_name,m.value_basis,m.direction,m.channel,m.attenuation_db,m.angle_deg,
+            m.traffic_mode,m.protocol,m.statistic,m.sample_index,m.wireless_mode,m.time_slot,m.unit,
+            (SELECT jsonb_agg(jsonb_build_object('name',c.name,'value',c.value,'text_value',c.text_value,'unit',c.unit,'band',c.band,'bandwidth_mhz',c.bandwidth_mhz))
+                FROM km_test.test_condition c WHERE c.test_run_id=r.test_run_id) AS conditions,
+            (SELECT jsonb_agg(jsonb_build_object('band',c.band,'bandwidth_mhz',c.bandwidth_mhz,'spatial_stream',c.spatial_stream,'wireless_mode',c.wireless_mode,
+                'attenuation_range',c.attenuation_range,'reference_rate_mbps',c.reference_rate_mbps,'criteria_value',c.criteria_value,'criteria_unit',c.criteria_unit))
+                FROM km_test.criteria_reference c WHERE c.test_run_id=r.test_run_id) AS criteria, count(*) AS n, round(avg(m.value)::numeric, 4)::float AS average,
                                  min(m.value) AS minimum, max(m.value) AS maximum, array_agg(DISTINCT m.source_sheet) AS sheets
         FROM km_test.test_measurement m JOIN km_test.test_run r USING (test_run_id)
         WHERE r.product_id = ANY(%(p)s) AND r.access_roles && %(roles)s AND m.metric_name = %(metric)s AND m.band = %(band)s AND m.bandwidth_mhz = %(bw)s
           AND (%(dir)s::text IS NULL OR m.direction = %(dir)s) AND (%(ch)s::int IS NULL OR m.channel = %(ch)s) AND (%(rt)s::text IS NULL OR r.report_type = %(rt)s)
           AND (%(att)s::float IS NULL OR m.attenuation_db = %(att)s) AND (%(ang)s::float IS NULL OR m.angle_deg = %(ang)s) AND (%(proto)s::text IS NULL OR m.protocol = %(proto)s)
-        GROUP BY r.product_id, r.dut_model, r.report_type, r.document_id, r.quality_status, m.unit ORDER BY r.product_id, r.report_type""",
+        GROUP BY r.product_id,r.dut_model,r.report_type,r.document_id,r.document_version,r.test_run_id,r.firmware_version,r.hardware_version,r.quality_status,
+            m.test_case_id,m.test_case_name,m.value_basis,m.direction,m.channel,m.attenuation_db,m.angle_deg,m.traffic_mode,m.protocol,m.statistic,m.sample_index,m.wireless_mode,m.time_slot,m.unit
+        ORDER BY r.product_id,r.report_type,r.test_run_id,m.test_case_id LIMIT 400""",
                  {"p": pids, "roles": list(roles), "metric": metric, "band": band, "bw": bandwidth_mhz, "dir": direction, "ch": channel, "rt": report_type, "att": attenuation_db,
                   "ang": angle_deg, "proto": protocol})
     missing = sorted(set(pids) - {r["product_id"] for r in rows})
     units = {r["unit"] for r in rows}
+    from .engineering import comparability
+    from .compare import KEY_DIMS
+    basis=comparability([{**r,'conditions':r.get('conditions') or [],'criteria':r.get('criteria') or [],'measurements':[r]} for r in rows])
+    dims={tuple(r.get(k) for k in KEY_DIMS) for r in rows}
+    if len(dims)>1:
+        basis['comparable']=False;basis['status']='descriptive_only';basis['reasons'].append('量測條件分組不同，不能直接排名')
+    if len(rows)>=400:
+        basis['comparable']=False;basis['status']='descriptive_only';basis['reasons'].append('已達 400 個條件群組上限，結果可能不完整')
+    if not rows or missing:
+        basis['comparable']=False;basis['status']='descriptive_only';basis['reasons'].append('缺少所選產品資料')
     from .compare import load_directions
     higher_is_better = load_directions(conn).get(metric)
     if higher_is_better is True:
@@ -159,9 +179,9 @@ def compare_metric(conn, products: list[str], metric: str, band: str, bandwidth_
         note = "指標字典尚未定義好壞方向，不得用『較佳／較差』描述。"
     return {"condition": {"metric": metric, "band": band, "bandwidth_mhz": bandwidth_mhz, "direction": direction, "channel": channel, "report_type": report_type,
                           "attenuation_db": attenuation_db, "angle_deg": angle_deg, "protocol": protocol},
-            "rows": rows, "products_without_data": missing, "comparable": len(units) <= 1,
+            "rows": rows, "truncated":len(rows)>=400, "products_without_data": missing, "comparable": bool(rows) and len(units) == 1 and basis["comparable"], "comparability":basis,
             "higher_is_better": higher_is_better,
-            "note": note + ("" if len(units) <= 1 else " 單位不一致，不可比較。")}
+            "note": note + (" 單位不一致，不可比較。" if len(units)>1 else "") + (" 不可比較："+"；".join(basis["reasons"]) if not basis["comparable"] else "")}
 
 
 def list_results(conn, product: str, band: str | None = None, bandwidth_mhz: int | None = None, result: str | None = None, report_type: str | None = None,
