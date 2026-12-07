@@ -1,8 +1,8 @@
 // Home data reads reuse the owner/instance-bound, source-revalidated receipts.
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const home = {group:'',feedSequence:0,feedPromise:null,modelStarted:false,models:[],files:[],filesConfig:null,busy:false,lastTask:null,history:[]};
-const examples=['WiFi 8 有哪些新技術？','最近有哪些測試報告？','如何分析吞吐量異常？','設備儀器的使用規範？'];
+const home = {group:'',feedSequence:0,feedPromise:null,busy:false,guideSequence:0,guideController:null};
+const examples=['WiFi 8 有哪些新技術？','如何比較測試報告？','設備借用規範是什麼？','5G Handover 如何測試？'];
 const groups=[['','全部'],['external','外部技術資訊'],['csit_report','測試報告'],['csit_document','技術文件']];
 async function api(url, options={}) {
  const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...options.headers}});

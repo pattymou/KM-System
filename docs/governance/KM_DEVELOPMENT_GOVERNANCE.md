@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-07 Owner 恢復原有專區導引（優先適用）
+
+本輪只從 Git 歷史恢復首頁 Keeper 導引入口及原問題帶入，移除首頁綜合問答、附件與模型 UI；共用後端及各專區助理保留。沿原分類器與來源 ACL，僅提供目前可確認可讀來源的導引目標；不明確時選擇、不任意跳轉。最新動態、共用 Layout、文件功能及載入改善不回退。允許本次必要檢查、公開 Gate 後 Commit／普通 Push 與原 DEV Web 部署；不修改 CSIT、Shared Identity、其他 Runtime 或執行完整 E2E，真實登入限制仍須明列。
+
 ## 2026-12-07 Owner 首頁精簡與助理入口授權（優先適用）
 
 本輪只精簡首頁為既有問答引擎的全專區入口與最新十筆知識列表，移除重複來源／專區卡片及不必要的分類統計計算。允許最小 Web API 配合、來源 ACL／模型外送政策／owner 與 instance 附件限制相關檢查、公開 Gate 後 Commit／普通 Push 及原 DEV Web 部署；不改其他專區版面、Shared Identity、CSIT、資料庫、Worker、Integration API 或 Control。問答及附件沿原引擎／暫存機制，不新增 RAG 模組或假資料；無合法登入 Session 時明列驗證限制，不呼叫非必要真實模型或完整 E2E。

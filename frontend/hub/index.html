@@ -16,7 +16,7 @@
   <script src="/km-icons.b72766d351f2.js" defer></script>
   <link rel="stylesheet" href="/km-workspace.c85283298dd8.css">
   <script src="/km-workspace.9ded8ee7dc3b.js" defer></script>
-  <link rel="stylesheet" href="/home-entry.ca04bf6a9785.css">
+  <link rel="stylesheet" href="/home-entry.bcf0a30ff0b0.css">
 </head>
 <body>
   <div id="app" class="app-shell" aria-busy="true">
@@ -40,16 +40,11 @@
       </header>
       <div class="workspace-body">
         <main id="page-content" tabindex="-1">
-          <section class="panel hub-ask home-hero" aria-label="全專區知識助理">
-            <h2>今天想了解什麼？</h2><p class="home-subtitle">跨專區查詢技術知識、測試報告及工程經驗。</p>
-            <form id="hub-ask-form">
-              <label class="home-question-label" for="hub-ask-input">您的問題</label>
-              <textarea id="hub-ask-input" rows="4" maxlength="2000" placeholder="輸入技術問題、報告需求或工程情境…"></textarea>
-              <div class="home-composer-tools"><div><button id="hub-attach" class="secondary-button" type="button">附加檔案</button><input id="hub-file-input" type="file" multiple hidden><label class="home-model">模型<select id="hub-model" aria-label="回答使用的模型"><option value="">自動（依系統設定）</option></select></label></div><button id="hub-send" class="primary-button" type="submit">送出問題</button></div>
-              <div id="hub-files" class="home-files"></div><p id="hub-file-status" class="home-small" role="status"></p><p id="hub-model-status" class="home-small" role="status"></p>
-            </form>
-            <div class="home-examples"><span>試著問問</span><div id="hub-faq-list"></div></div>
-            <section id="hub-answer" class="home-answer" aria-live="polite" hidden></section><button id="hub-check-answer" type="button" class="secondary-button" hidden>查看回答</button>
+          <section class="panel hub-ask home-hero home-guide" aria-label="專區導引助理">
+            <h2>不知道該去哪個專區詢問？</h2><p class="home-subtitle">描述你想了解的問題，我會引導你前往適合的知識專區。</p>
+            <form id="hub-ask-form" class="home-guide-form"><label class="home-question-label" for="hub-ask-input">想了解的問題</label><div><input id="hub-ask-input" type="text" maxlength="300" autocomplete="off" placeholder="例如：WiFi 8 有哪些新技術？"><button id="hub-guide-start" class="primary-button" type="submit">開始導引</button></div></form>
+            <div class="home-examples"><span>常見查詢範例</span><div id="hub-faq-list"></div></div>
+            <div id="hub-guide-result" class="home-guide-result" aria-live="polite" hidden></div>
           </section>
           <section class="panel hub-news" aria-label="最新知識動態">
             <div class="home-news-heading"><h2>最新知識動態</h2><a id="hub-news-all" href="/hub/#documents">查看全部</a></div>
@@ -64,7 +59,7 @@
   </div>
   <noscript><p class="noscript">知識中樞需要 JavaScript 才能顯示。</p></noscript>
   <script src="/knowledge-browser.a61cf4ad484c.js" defer></script>
-  <script src="/zones/hub.e6139fbd8835.js" defer></script>
+  <script src="/zones/hub.482aedf11bfb.js" defer></script>
 
 
 </body>

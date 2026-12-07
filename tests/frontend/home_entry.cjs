@@ -14,7 +14,7 @@ function catalog(u){
  const total=documents.length,page=Number(u.searchParams.get('page')||1),page_size=3;
  return {zone:{id:u.searchParams.get('zone'),label:'文件與知識分類'},instance_id:instance,total,page,page_size,documents:documents.slice((page-1)*page_size,page*page_size),facets:dimensions.map(([key,label])=>({key,label,values:[[rows[0].classification_values[key][0],7]]})),overview:{sources,zones:zones.map(([id,label])=>({id,label,ok:true,current:7,history:1,week:2,items:[{...doc,revision_id:'fixture-'+id}]}))}};
 }
-let feedState='normal',feedDelay=1200;const attached=[];let rcaOutage=false;let instance='da40',grants=['da40','test'],authenticated=true,unavailable=false,revoke=false,snapshotAge=0,delay=200;
+let guideMode='normal';let feedState='normal',feedDelay=1200;const attached=[];let rcaOutage=false;let instance='da40',grants=['da40','test'],authenticated=true,unavailable=false,revoke=false,snapshotAge=0,delay=200;
 const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
 (async()=>{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const context=await browser.newContext({viewport:{width:1440,height:1000}});
@@ -31,14 +31,13 @@ const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
     const group=u.searchParams.get('source_group')||'csit_report';
     return route.fulfill({json:{instance_id:instance,source_status:{csit:{status:feedState==='partial'?'denied':'ok',label:'CSIT 來源暫時無法讀取'}},items:['empty','partial'].includes(feedState)?[]:Array.from({length:10},(_,i)=>({...doc,revision_id:'feed-'+i,title:'合成知識動態 '+i,source_group:group,source_label:group==='external'?'外部技術資訊':group==='csit_document'?'技術文件':'測試報告',zone:'csit',zone_label:'產品驗證專區',updated_at:'2026-12-'+String(20-i).padStart(2,'0'),origin_url:group==='external'?'https://source.example.test/article':null}))}});
    }
-   if(u.pathname==='/api/zones/hub/files/config')return route.fulfill({json:{enabled:true,max_files:5,max_bytes:1048576,extensions:['.txt'],ttl_seconds:3600}});
-   if(u.pathname==='/api/zones/hub/files'){
-    if(req.method()==='POST'){attached.push({file_id:'1111111111111111',name:'fixture.txt'});return route.fulfill({json:attached.at(-1)});}
-    return route.fulfill({json:{files:attached}});
+   if(u.pathname==='/api/keeper/route'){
+    if(guideMode==='error')return route.fulfill({status:403,json:{detail:'KM_SOURCE_AUTHORITY_UNAVAILABLE'}});
+    const q=req.postDataJSON().question;
+    const card=id=>({id,name:zones.find(z=>z[0]===id)[1],url:'https://untrusted.example.invalid/',reason:'明示合成導引候選'});
+    const ambiguous=q.includes('研討會');const unknown=q==='不明確的問題';const ids=ambiguous?['wifi','mobile']:[q.includes('報告')?'csit':q.includes('借用')?'equipment':q.includes('Handover')?'mobile':'wifi'];
+    return route.fulfill({json:{mode:'llm',intent:'route',answer:ambiguous?'請選擇適合的知識專區。':'原有導引結果',clarify:unknown?'請選擇專區':null,zones:unknown?[]:ids.map(card),all_zones:unknown?['wifi','mobile'].map(card):[],authorized_zones:guideMode==='denied'?[]:unknown?['wifi','mobile']:ids}});
    }
-   if(u.pathname.startsWith('/api/zones/hub/files/')){attached.length=0;return route.fulfill({json:{deleted:true}});}
-   if(u.pathname==='/api/zones/hub/agent')return route.fulfill({json:{task_id:'11111111-1111-1111-1111-111111111111',status:'submitted'}});
-   if(u.pathname.startsWith('/api/zones/hub/agent/'))return route.fulfill({json:{status:'completed',answer_main:'明示合成回答，非真實模型產生。 [S1]',query_plan:{strategy:'bounded_multi_source',tools:['qdrant']},citations:[{ref:'S1',source:'合成來源',revision_id:'fixture-doc',location_label:'第 1 頁',source_reference:{document_id:'fixture',version:1,source_type:'TestReport'}}],followups:['如何查證原文？']}});
    if(u.pathname.startsWith('/api/knowledge/sources/'))return route.fulfill({json:{document:doc}});
    if(rcaOutage&&u.pathname==='/api/rca/v1/runs')return route.fulfill({status:503,json:{detail:'KM_SOURCE_AUTHORITY_UNAVAILABLE'}});
    if(u.pathname==='/_control/api/auth/me')return route.fulfill({status:authenticated?200:401,json:{user_id:'fixture-owner',is_admin:true,instances:grants.map(id=>({instance_id:id}))}});
@@ -93,35 +92,29 @@ const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
   await page.screenshot({path:path.join(output,name+'.png'),fullPage:true});
  };
  await page.goto('https://km-ux.example.test/hub/');
- await page.getByRole('heading',{name:'今天想了解什麼？',exact:true}).waitFor();
+ await page.getByRole('heading',{name:'不知道該去哪個專區詢問？',exact:true}).waitFor();
  assert.equal(await page.locator('#primary-nav [data-km-nav]').count(),11);
  assert.equal(await page.locator('.brand strong').innerText(),'CSIT 知識管理系統');
  assert.equal(await page.locator('#page-title').innerText(),'首頁總覽');
- assert.equal(await page.locator('.hub-card').count(),0);
- assert.equal(await page.locator('#hub-news-list li').count(),0,'slow news must not block the question');
- await page.locator('#hub-ask-input').fill('輸入框可立即操作');
- assert(await page.locator('#hub-send').isEnabled());await capture('01-nonblocking-input');
- await page.locator('.home-update-list li').nth(9).waitFor();
- const initial=calls.map(c=>({path:c.path,query:c.query}));assert.equal(initial.length,3);assert(!initial.some(c=>c.path.includes('catalog')||c.path.endsWith('/overview')||c.path.endsWith('/feed')));
- assert.deepStrictEqual(await page.getByRole('tab').allTextContents(),['全部','外部技術資訊','測試報告','技術文件']);
- assert.deepStrictEqual(await page.locator('.home-update-list time').allTextContents(),Array.from({length:10},(_,i)=>'2026-12-'+String(20-i).padStart(2,'0')));
- await page.locator('#hub-ask-input').fill('');await capture('02-home');feedDelay=0;
- for(const label of ['外部技術資訊','測試報告','技術文件']){await page.getByRole('tab',{name:label,exact:true}).click();await page.locator('.home-update-list li').nth(9).waitFor();assert.equal(await page.getByRole('tab',{name:label,exact:true}).getAttribute('aria-selected'),'true');}
- assert((await page.locator('#hub-news-all').getAttribute('href')).includes('csit_document'));
- await page.getByRole('button',{name:'WiFi 8 有哪些新技術？',exact:true}).click();assert.equal(await page.locator('#hub-ask-input').inputValue(),'WiFi 8 有哪些新技術？');assert(!calls.some(c=>c.path==='/api/zones/hub/agent'));
- await page.getByLabel('回答使用的模型',{exact:true}).selectOption('fixture');
- await page.locator('#hub-file-input').setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('explicit synthetic attachment')});await page.locator('#hub-files').getByText('fixture.txt',{exact:false}).waitFor();
- await page.getByRole('button',{name:'送出問題',exact:true}).click();await page.getByText('明示合成回答，非真實模型產生。 [S1]',{exact:true}).waitFor();
- const submit=calls.find(c=>c.path==='/api/zones/hub/agent');assert.equal(submit.body.question,'WiFi 8 有哪些新技術？');assert.equal(submit.body.llm,'fixture');assert.deepStrictEqual(submit.body.file_ids,['1111111111111111']);
- await capture('03-answer-citations');await page.locator('[data-km-source]').first().click();await page.getByText('合成來源正文',{exact:true}).waitFor();await capture('04-source-trace');await page.getByRole('button',{name:'關閉文件詳情',exact:true}).click();
- await page.getByRole('button',{name:'如何查證原文？',exact:true}).click();assert.equal(await page.locator('#hub-ask-input').inputValue(),'如何查證原文？');
- await page.getByRole('button',{name:'移除 fixture.txt',exact:true}).click();await page.waitForTimeout(80);assert.equal(await page.locator('#hub-files>span').count(),0);
- await page.getByRole('link',{name:'查看全部',exact:true}).click();await page.locator('.kb-document-table').waitFor();assert.equal(await page.locator('.home-hero').isVisible(),false);assert.equal(await page.locator('.hub-news').isVisible(),false);
- await page.locator('#primary-nav [data-km-nav=home]').click();await page.locator('.home-update-list li').nth(9).waitFor();
- feedState='empty';await page.locator('#refresh-page').click();await page.getByText('目前沒有最新知識動態。',{exact:true}).waitFor();await capture('05-empty');
- feedState='partial';await page.locator('#refresh-page').click();await page.getByText('來源狀態尚未確認，目前無法提供知識動態。',{exact:true}).waitFor();assert((await page.locator('#hub-news-status').innerText()).includes('CSIT'));await capture('06-source-partial');
- feedState='unavailable';await page.locator('#refresh-page').click();await page.getByRole('alert').waitFor();assert((await page.locator('#hub-news-list').innerText()).includes('KM_SOURCE_AUTHORITY_UNAVAILABLE'));assert(await page.locator('#hub-send').isEnabled());await capture('07-source-error');
- feedState='normal';await page.locator('#refresh-page').click();await page.locator('.home-update-list li').nth(9).waitFor();await page.setViewportSize({width:390,height:844});await capture('08-mobile');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
- assert.equal(calls.filter(c=>c.path==='/api/keeper/route').length,0);assert.deepStrictEqual(errors,[]);assert.deepStrictEqual(failures,[]);
- const summary={status:'PASS_SYNTHETIC_UI',static_source:process.env.KM_USE_DEPLOYED_STATIC==='1'?'DEPLOYED_MOUNT_ONLY':'CANDIDATE_WITH_CONTROLLED_DEPENDENCIES',initial_api_calls:initial,initial_api_count:initial.length,statistics_calls:0,checks:['input usable before slow updates','no home source or zone cards','source tabs latest ten and matching all link','examples fill without submission','existing hub agent payload model attachment citation trace','documents route retained','empty partial outage distinguished','390px no overflow'],assets,console_errors:errors,failed_requests:failures,real_model_calls:0};fs.writeFileSync(path.join(output,'browser-result.json'),JSON.stringify(summary,null,2),{mode:0o600});console.log(JSON.stringify({...summary,assets:assets.length}));await browser.close();
+ assert.equal(await page.locator('.hub-card,#hub-model,#hub-file-input,#hub-answer').count(),0);
+ await page.locator('#hub-ask-input').fill('導引可立即操作');assert(await page.getByRole('button',{name:'開始導引',exact:true}).isEnabled());assert(await page.locator('#hub-ask-input').evaluate(el=>el.getBoundingClientRect().height<60));
+ await page.locator('.home-update-list li').nth(9).waitFor();const initial=calls.map(c=>({path:c.path,query:c.query}));assert.equal(initial.length,2);assert(!initial.some(c=>c.path.includes('catalog')||c.path.includes('profiles')||c.path.endsWith('/overview')));
+ await page.locator('#hub-ask-input').fill('');await capture('01-restored-guide');feedDelay=0;
+ const examples=[['WiFi 8 有哪些新技術？','wifi'],['如何比較測試報告？','csit'],['設備借用規範是什麼？','equipment'],['5G Handover 如何測試？','mobile']];
+ for(const [q,zone] of examples){
+  if(!page.url().includes('/hub/'))await page.locator('#primary-nav [data-km-nav=home]').click();
+  await page.getByRole('button',{name:q,exact:true}).click();assert.equal(await page.locator('#hub-ask-input').inputValue(),q);
+  const before=calls.filter(c=>c.path==='/api/keeper/route').length;
+  await page.getByRole('button',{name:'開始導引',exact:true}).click();await page.locator('#agent-question').waitFor();
+  assert.equal(await page.locator('#agent-question').inputValue(),q);assert.equal(await page.locator('#primary-nav .active').getAttribute('data-km-nav'),zone);assert(page.url().endsWith('#/ai'));assert.equal(calls.filter(c=>c.path==='/api/keeper/route').length,before+1);
+  if(zone==='wifi')await capture('02-zone-question-handoff');
+ }
+ await page.locator('#primary-nav [data-km-nav=home]').click();const uncertain='研討會講義 & 測試? #標記';await page.locator('#hub-ask-input').fill(uncertain);await page.getByRole('button',{name:'開始導引',exact:true}).click();await page.locator('.home-guide-choice').nth(1).waitFor();assert(page.url().includes('/hub/'));await capture('03-candidate-choice');await page.getByRole('button',{name:/行動通訊知識專區 明示/}).click();await page.locator('#agent-question').waitFor();assert.equal(await page.locator('#agent-question').inputValue(),uncertain);
+ await page.locator('#primary-nav [data-km-nav=home]').click();await page.locator('#hub-ask-input').fill('不明確的問題');await page.getByRole('button',{name:'開始導引',exact:true}).click();await page.locator('.home-guide-choice').nth(1).waitFor();assert(page.url().includes('/hub/'));
+ guideMode='denied';await page.locator('#hub-ask-input').fill('WiFi 8');await page.getByRole('button',{name:'開始導引',exact:true}).click();await page.getByText('目前沒有可確認的可讀專區，請確認來源權限或稍後重試。',{exact:true}).waitFor();assert.equal(await page.locator('.home-guide-choice').count(),0);assert(page.url().includes('/hub/'));await capture('04-no-authorized-destination');
+ guideMode='error';await page.getByRole('button',{name:'開始導引',exact:true}).click();await page.locator('#hub-guide-result').getByText(/KM_SOURCE_AUTHORITY_UNAVAILABLE/).waitFor();assert(page.url().includes('/hub/'));await capture('05-authority-error');
+ guideMode='normal';await page.reload();await page.locator('.home-update-list li').nth(9).waitFor();await page.getByRole('tab',{name:'技術文件',exact:true}).click();await page.locator('.home-update-list li').nth(9).waitFor();assert((await page.locator('#hub-news-all').getAttribute('href')).includes('csit_document'));await page.getByRole('link',{name:'查看全部',exact:true}).click();await page.locator('.kb-document-table').waitFor();assert.equal(await page.locator('.home-guide').isVisible(),false);
+ await page.locator('#primary-nav [data-km-nav=home]').click();await page.locator('.home-update-list li').nth(9).waitFor();await page.setViewportSize({width:390,height:844});await capture('06-mobile-guide');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ assert(!calls.some(c=>c.path==='/api/zones/hub/agent'||c.path==='/api/wifi8/agent'||/\/api\/zones\/[^/]+\/agent$/.test(c.path)),'questions must be filled at destination, never auto submitted');assert.deepStrictEqual(errors,[]);assert.deepStrictEqual(failures,[]);
+ const summary={status:'PASS_SYNTHETIC_UI',static_source:process.env.KM_USE_DEPLOYED_STATIC==='1'?'DEPLOYED_MOUNT_ONLY':'CANDIDATE_WITH_CONTROLLED_DEPENDENCIES',initial_api_calls:initial,initial_api_count:2,checks:['historical keeper endpoint only','four examples route to existing assistant and preserve question','no technical answer file or model UI','multiple candidates and clarification do not auto navigate','authorized whitelist and untrusted response URL ignored','source failure stays on home','latest updates and documents link retained','390px no overflow'],assets,console_errors:errors,failed_requests:failures,real_model_calls:0};fs.writeFileSync(path.join(output,'browser-result.json'),JSON.stringify(summary,null,2),{mode:0o600});console.log(JSON.stringify({...summary,assets:assets.length}));await browser.close();
 })().catch(async error=>{console.error(error.stack);if(browser)await browser.close();process.exitCode=1;});

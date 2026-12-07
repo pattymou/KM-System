@@ -107,6 +107,21 @@ async def keeper_route(body: RouteBody, request: Request):
             catalogue=[{**z,'simulated':False} for z in _zones()]
             out = routing.route(body.question, bounded if complete else None, catalogue, stats,
                                 entity_zones=lambda q:_entity_zones(q,documents))
+            # Navigation suggestions are not permission grants. Keep the
+            # original classifier, then constrain links to currently readable
+            # sources; the destination repeats its normal ACL checks.
+            from ..csit_integration_v1.zones import PAGE_KEY
+            readable = {PAGE_KEY.get(d['_zone_id'], d['_zone_id']) for d in documents}
+            permitted = [z for z in catalogue if z['id'] in readable]
+            before = out.get('zones') or []
+            out['zones'] = [z for z in before if z.get('id') in readable]
+            out['all_zones'] = [z for z in out.get('all_zones', []) if z.get('id') in readable]
+            out['authorized_zones'] = [z['id'] for z in permitted]
+            if len(out['zones']) != len(before):
+                out['clarify'] = '建議中有目前無法確認可讀來源的專區，請選擇可讀專區或確認來源權限。'
+                out['answer'] = out['clarify']
+                if not out['zones']:
+                    out['all_zones'] = [{'id':z['id'], 'name':z['name'], 'url':z['url'], 'reason':z['summary']} for z in permitted]
         if isinstance(out, dict):
             out['source_note']='僅依目前可讀來源導覽；專區用途不代表文件存取權。'
             out['answer']=str(out.get('answer') or '')+'\n'+out['source_note']
