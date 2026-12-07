@@ -223,19 +223,38 @@ def source_hops(graph,question,documents,limit=4):
         ref=context.references[(doc['_source_key'],doc['revision_id'])]
         # Existing sourceVersion UUID contract; no ingestion/parser import in Web.
         key=str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(('CSIT',ref.document_id,ref.version),ensure_ascii=False,separators=(',',':'))))
+        if key in allowed and allowed[key][0]!=ref:raise AccessDenied('KM_SOURCE_REFERENCE_CONFLICT')
         allowed[key]=(ref,doc)
     if not allowed:return []
+    # A sourceVersion UUID omits source type. Validate complete provenance and
+    # require every path node (including relation nodes) to carry that same lineage.
+    metadata=graph.query("""MATCH (n:CsitKnowledgeEntity) WHERE n.sourceVersion IN $sources
+        RETURN DISTINCT n.sourceVersion AS source_version,n.lineage AS lineage LIMIT 2001""",params={'sources':list(allowed)})
+    if len(metadata)>2000:raise AccessDenied('KM_GRAPH_SCOPE_LIMIT')
+    lineages={};invalid=set()
+    for item in metadata:
+        key=item.get('source_version')
+        if key not in allowed:raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+        try:
+            value=json.loads(item['lineage'])
+            if value.get('sourceSystem')!='CSIT':raise ValueError()
+            ref=ResourceRef(str(value['documentId']),int(value['version']),value.get('sourceType') or 'TestReport',value.get('sourceEntityId'))
+            if ref!=allowed[key][0] or (key in lineages and lineages[key]!=item['lineage']):raise ValueError()
+            lineages[key]=item['lineage']
+        except (ValueError,TypeError,KeyError,AccessDenied):invalid.add(key)
+    lineages={k:v for k,v in lineages.items() if k not in invalid}
+    if not lineages:return []
     words=re.findall(r'[A-Za-z][A-Za-z0-9_.-]{2,}',question)
     keyword=next((w for w in words if w.lower() not in {'graphrag','graph','multi','hop','and','the'}),'')
     if not keyword:return [] # no unanchored all-graph expansion
     rows=graph.query("""MATCH p=(a:CsitKnowledgeEntity)-[:CSIT_RELATION_SOURCE|CSIT_RELATION_TARGET*4..6]-(b:CsitKnowledgeEntity)
         WHERE a.sourceVersion IN $sources AND a<>b AND toLower(a.name) CONTAINS toLower($keyword)
-          AND all(n IN nodes(p) WHERE n.sourceVersion=a.sourceVersion)
+          AND all(n IN nodes(p) WHERE n.sourceVersion=a.sourceVersion AND n.lineage=$lineages[a.sourceVersion])
           AND all(n IN nodes(p) WHERE single(m IN nodes(p) WHERE m=n))
         RETURN a.sourceVersion AS source_version,
           [n IN nodes(p) WHERE n:CsitKnowledgeEntity | {name:n.name,kind:n.kind}] AS entities,
           [n IN nodes(p) WHERE n:CsitKnowledgeRelation | {kind:n.kind,evidence:n.evidence}] AS relations
-        LIMIT $limit""",params={'sources':list(allowed),'keyword':keyword[:200],'limit':min(max(1,limit),4)})
+        LIMIT $limit""",params={'sources':list(lineages),'lineages':lineages,'keyword':keyword[:200],'limit':min(max(1,limit),4)})
     passages=[]
     for row in rows:
         if row.get('source_version') not in allowed:raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
