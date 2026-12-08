@@ -132,6 +132,8 @@ class TaskStore:
         from dataclasses import asdict
         for key,revision in value.get('_authority_sources',[]):current_access().require(key,revision)
         value = {**value, "_authority_sources": value.get("_authority_sources", list(current_access().dependencies))}
+        if current_access().permissions is not None:
+            value = {**value, "_km_permissions": current_access().permissions.stamp}
         value = {**value, "_authority_subject": subject_stamp(), "_authority_references":
                  [[key, revision, asdict(ref)] for (key, revision), ref in current_access().references.items()
                   if (key, revision) in current_access().dependencies]}

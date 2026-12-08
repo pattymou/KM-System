@@ -39,6 +39,14 @@ for(const page of pages){
     code=code.replace("body.innerHTML = '<p class=\"feed-empty\">讀取中…</p>'",'body.innerHTML = window.KMWorkspace.skeleton()');
     code=code.replace("await renderRoute(); event.currentTarget", "document.querySelector('.kb-browser')?.dispatchEvent(new Event('km-catalog-refresh')); if(state.route!=='documents')await renderRoute(); event.currentTarget");
    }
+   if(!code.includes('KMWorkspace.requireFeature'))code=code.replace('await window.KMWorkspace.ready;', `await window.KMWorkspace.ready;
+      const capability=window.KMWorkspace.requireFeature();
+      if(capability.equipment_mode==='status_only'&&document.documentElement.dataset.zone==='equipment'){await window.KMWorkspace.equipment(content);return;}
+      if(capability.user_class==='external_rd'&&document.documentElement.dataset.zone==='cert')throw Error('KM_CERTIFICATION_AUTHORITY_UNAVAILABLE');`);
+   if(!code.includes('KMWorkspace.requireFeature(); // API capability'))code=code.replace('  async function api(path, options = {}) {', `  async function api(path, options = {}) {
+    await window.KMWorkspace.ready;
+    const capability=window.KMWorkspace.requireFeature(); // API capability
+    if(capability.user_class==='external_rd'&&['equipment','cert'].includes(document.documentElement.dataset.zone))throw Error('KM_FUNCTION_ACCESS_DENIED');`);
    code=code.replace('a.href=item.href;', 'a.href=window.KMWorkspace.featureLink(item.href);');
    code=code.replace(/  function setHeader\(route\) \{[\s\S]*?\n  \}\n\n  function fail/, `  function setHeader(route) {
     window.KMWorkspace.header();

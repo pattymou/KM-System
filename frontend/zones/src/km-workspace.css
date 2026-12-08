@@ -135,3 +135,11 @@ th{background:#113944;color:#d1f5ec}td{border-color:var(--line-soft)}tbody tr:ho
 @media(max-width:760px){.kb-browser .panel{padding:16px}.kb-browser .kb-query{grid-template-columns:minmax(100px,1fr) auto}.kb-filter-row>label,.kb-basic-dimensions>label{min-width:140px}.kb-browser .kb-filters{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.kb-list-actions{width:100%}.kb-pagination{justify-content:center;gap:10px}.kb-browser .kb-list-actions button{font-size:13px;padding:7px 10px}}
 
 .km-documents-view .hub-ask,.km-documents-view .hub-news{display:none}
+
+/* No forbidden-navigation flash while verified capabilities are loading. */
+#primary-nav:not([data-km-permitted]){visibility:hidden}
+#equipment-query{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:16px 0}
+#equipment-query input{display:block;background:var(--bg,#092b34);color:inherit;border:1px solid #397a80;border-radius:7px;padding:10px;font:inherit}
+
+.km-equipment-limited #feed-column{display:none}
+.km-equipment-limited .workspace-body{grid-template-columns:minmax(0,1fr)}

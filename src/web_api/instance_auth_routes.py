@@ -7,7 +7,9 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import HTTPConnection
+from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from ..instance_isolation import configured_instance_id
 from ..km_control import ControlAuthenticationError, ControlAuthorizationError, ControlError, ControlRegistry, issue_entry_session, verify_entry_session
@@ -31,7 +33,7 @@ ALLOWED_RETURN_PATHS = frozenset({
 # Only health and the one-time entry callback are public.  Nginx serves the
 # login page; every data-bearing HTTP route is authenticated here as well.
 PUBLIC_PATHS = frozenset({"/health", "/api/auth/callback", "/api/auth/login-url"})
-router = APIRouter(prefix="/api/auth", tags=["KM data-plane authorization"])
+auth_router = APIRouter(prefix="/api/auth", tags=["KM data-plane authorization"])
 
 
 def safe_return_path(value: str | None) -> str:
@@ -58,24 +60,68 @@ def _identity(request: Request) -> dict:
     return identity
 
 
-class InstanceAuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        instance_id = configured_instance_id()
-        if not instance_id:
-            return await call_next(request)
-        path = request.url.path
-        if path in PUBLIC_PATHS:
-            return await call_next(request)
+class InstanceAuthMiddleware:
+    """One source-aware boundary for HTTP, WebSockets and nginx page guards."""
+    def __init__(self, app): self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] not in {'http','websocket'}:
+            return await self.app(scope, receive, send)
+        from ..knowledge_access import AccessDenied, knowledge_scope, source_context
+        from ..km_permissions import PermissionDenied
+        websocket=scope['type']=='websocket'; started=False
+        async def reject(status, detail):
+            if websocket:return await send({'type':'websocket.close','code':4401 if status==401 else 4403,'reason':detail})
+            if started:return await send({'type':'http.response.body','body':b'','more_body':False})
+            return await JSONResponse({'detail':detail},status,headers={'Cache-Control':'no-store'})(scope,receive,send)
+        path=scope['path']
+        if path in PUBLIC_PATHS or path=='/api/auth/logout':
+            return await self.app(scope,receive,send)
+        instance=configured_instance_id()
+        if not instance:return await reject(503,'KM_INSTANCE_AUTHORITY_UNAVAILABLE')
+        connection=HTTPConnection(scope)
         try:
-            claims = verify_entry_session(request.cookies.get(SESSION_COOKIE, ""), instance_id)
-            ControlRegistry.from_environment().validate_entry_claims(claims["sub"], instance_id, claims["role"], claims["epoch"])
-            request.state.km_identity = claims
-        except (ControlError, ControlAuthenticationError, ControlAuthorizationError):
-            return Response(status_code=401, content='{"detail":"KM instance authorization required"}', media_type="application/json")
-        return await call_next(request)
+            claims=verify_entry_session(connection.cookies.get(SESSION_COOKIE,''),instance)
+            registry=ControlRegistry.from_environment()
+            await run_in_threadpool(registry.validate_entry_claims,claims['sub'],instance,claims['role'],claims['epoch'])
+            context=await run_in_threadpool(source_context,claims)
+            policy=context.permissions
+            policy.http(path,scope.get('query_string',b'').decode('utf-8','strict'),scope.get('method','GET'),websocket)
+            original=connection.headers.get('x-km-original-uri')
+            if original:
+                target=urlsplit(original)
+                if target.scheme or target.netloc:raise PermissionDenied('KM_ROUTE_ACCESS_DENIED')
+                if target.path.startswith(('/api/','/da40/api/','/test/api/')):policy.http(target.path,target.query)
+                else:policy.page(original)
+            if websocket:
+                origin=connection.headers.get('origin','')
+                allowed={os.getenv(k,'').rstrip('/') for k in ('KM_CONTROL_PUBLIC_ORIGIN','KM_DEV_PUBLIC_ORIGIN')}
+                if not origin.startswith('https://') or origin.rstrip('/') not in allowed:
+                    raise PermissionDenied('KM_WEBSOCKET_ORIGIN_DENIED')
+            scope.setdefault('state',{})['km_identity']=claims
+            scope['state']['km_permissions']=policy
+            # Route legacy WiFi answering/retrieval through the source-aware
+            # engine. RD cannot reach the unapproved outside-package readers.
+            if path.startswith('/api/wifi8/'):
+                suffix=path.removeprefix('/api/wifi8/')
+                if policy.external or suffix.startswith(('agent','search','graph','files')):
+                    scope={**scope,'path':'/api/zones/wifi/'+suffix}
+            with knowledge_scope(context):
+                async def guarded(message):
+                    nonlocal started
+                    if message['type'] in {'http.response.start','http.response.body','websocket.send'}:
+                        await run_in_threadpool(context.revalidate)
+                    if message['type']=='http.response.start':
+                        started=True
+                        message={**message,'headers':[h for h in message.get('headers',[]) if h[0].lower()!=b'cache-control']+[(b'cache-control',b'private, no-store')]}
+                    await send(message)
+                return await self.app(scope,receive,guarded)
+        except ControlError:return await reject(401,'KM_SYSTEM_ACCESS_DENIED')
+        except AccessDenied as exc:return await reject(getattr(exc,'status_code',403),str(exc))
+        except (UnicodeError,ValueError):return await reject(403,'KM_ROUTE_ACCESS_DENIED')
 
 
-@router.get("/login-url")
+@auth_router.get("/login-url")
 async def login_url():
     origin = os.getenv("KM_CONTROL_PUBLIC_ORIGIN", "").rstrip("/")
     if not origin.startswith("https://"):
@@ -83,7 +129,7 @@ async def login_url():
     return {"login_url": origin + "/control-login.html"}
 
 
-@router.get("/callback")
+@auth_router.get("/callback")
 async def callback(code: str, return_to: str | None = None):
     instance_id = _instance_id()
     try:
@@ -95,13 +141,43 @@ async def callback(code: str, return_to: str | None = None):
         raise HTTPException(status_code=401, detail="invalid or expired KM entry code")
 
 
-@router.post("/logout")
+@auth_router.post("/logout")
 async def logout(response: Response):
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"status": "logged_out"}
 
 
-@router.get("/me")
+@auth_router.get("/me")
 async def me(request: Request):
     identity = _identity(request)
-    return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"]}
+    return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"], "permissions": request.state.km_permissions.public()}
+
+
+# This deliberately has no staff-token/full-asset fallback. Wire an approved
+# authority projection only after its contract is available and verified.
+equipment_router = APIRouter(prefix='/api/equipment', tags=['Equipment status'])
+
+from datetime import datetime
+from pydantic import BaseModel, Field
+
+class EquipmentStatusView(BaseModel):
+    """KM response allowlist, not an assumed upstream asset DTO."""
+    equipment_id: str
+    name: str
+    model: str = ''
+    in_use: bool | None = None
+    custodian: str | None = None
+    checked_at: datetime | None = None
+
+class EquipmentStatusResponse(BaseModel):
+    items: list[EquipmentStatusView] = Field(default_factory=list)
+
+@equipment_router.get('/status', response_model=EquipmentStatusResponse)
+async def equipment_status(request: Request, query: str = ''):
+    _identity(request)
+    raise HTTPException(503, '目前無法確認即時使用狀態與保管人（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）')
+
+
+router = APIRouter()
+router.include_router(auth_router)
+router.include_router(equipment_router)

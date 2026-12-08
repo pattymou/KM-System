@@ -107,3 +107,7 @@ Processing 的 `timestamps.startedAt` 與 Failed 的 `timestamps.failedAt` 修�
 API 與 worker 都有 resolved dependency lock；worker 使用 PyTorch 官方 CPU index 的固定 2.13.0，model loader 原本即使用 CPU。已確認該版 CPython 3.12 ARM64／AMD64 wheel 存在，本輪實際建置／測試環境為 DGX ARM64。AMD64 尚未實際執行本輪 suite；CI workflow 可重現。
 
 Worker build／module import PASS 不代表已下載 embedding model 或連外部 writers 做新的 live E2E；model weights、核定 revision、DEV service credential 與 downstream provisioning 仍由接手維運方準備。LangChain 未安裝的訊息來自既有 optional GraphRAG import；本分支 focused pipeline 不使用該 optional 路徑。
+
+### KM 使用資格與內外部隔離
+
+Web 共通權限閘門、RD 精簡設備入口及權威介接限制見 [KM 使用資格與專區隔離](docs/KM_ACCESS_CAPABILITIES.md)。現有 KM Grant 與來源 ACL 持續獨立驗證；離線測試不代表已完成真實身分的正式上線安全驗證。

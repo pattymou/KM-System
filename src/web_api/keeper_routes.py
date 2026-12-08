@@ -96,7 +96,7 @@ async def keeper_route(body: RouteBody, request: Request):
                 complete = None
         from .knowledge_browse import _readable, _overview
         from ..knowledge_access import _context
-        with _readable(identity,'all','') as (documents,status,_):
+        with _readable(identity,'all','',scoped_navigation=True) as (documents,status,_):
             stats={z['id']:{'week':z['week'],'todo':0} for z in _overview(documents,status)['zones']}
             def bounded(messages):
                 context=_context.get()
@@ -104,7 +104,11 @@ async def keeper_route(body: RouteBody, request: Request):
                 value=complete(messages)
                 if context:context.revalidate()
                 return value
-            catalogue=[{**z,'simulated':False} for z in _zones()]
+            context=_context.get()
+            allowed=set(context.permissions.zones) if context and context.permissions else None
+            catalogue=[{**z,'simulated':False} for z in _zones() if allowed is None or z['id'] in allowed]
+            if context and context.permissions and context.permissions.external:
+                catalogue=[{**z,'summary':'僅查詢設備是否使用中及保管人，不提供內部設備文件。'} if z['id']=='equipment' else z for z in catalogue]
             out = routing.route(body.question, bounded if complete else None, catalogue, stats,
                                 entity_zones=lambda q:_entity_zones(q,documents))
             # Navigation suggestions are not permission grants. Keep the
@@ -112,6 +116,8 @@ async def keeper_route(body: RouteBody, request: Request):
             # sources; the destination repeats its normal ACL checks.
             from ..csit_integration_v1.zones import PAGE_KEY
             readable = {PAGE_KEY.get(d['_zone_id'], d['_zone_id']) for d in documents}
+            if allowed is not None:readable &= allowed
+            if allowed is not None and 'equipment' in allowed:readable.add('equipment')
             permitted = [z for z in catalogue if z['id'] in readable]
             before = out.get('zones') or []
             out['zones'] = [z for z in before if z.get('id') in readable]

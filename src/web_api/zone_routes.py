@@ -37,6 +37,9 @@ _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
 def _zone(zone: str) -> tuple[str, str, list[str]]:
     """(zone id, label, topic_zone values). 產品驗證專區 also lists what KM could not place yet, next to its own documents."""
     import os
+    from ..knowledge_access import _context
+    context=_context.get()
+    if context is not None and context.permissions is not None:context.permissions.zone(zone)
     if zone == 'hub':
         names = list(dict.fromkeys(n for z in ZONE_BY_ID for n in search_names(z)))
         return 'hub', '全專區知識', names + [UNCLASSIFIED[1]]
@@ -354,7 +357,7 @@ async def zone_result(zone: str, task_id: str, request: Request):
         return {"task_id": task_id, "status": "pending"}
     if value.get("owner") != owner:
         raise HTTPException(status_code=404, detail="task not found")
-    return {k: v for k, v in value.items() if k != "owner" and not k.startswith("_authority_")}
+    return {k: v for k, v in value.items() if k != "owner" and not k.startswith(("_authority_","_km_"))}
 
 
 # ---------- feedback ----------

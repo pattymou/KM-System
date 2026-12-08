@@ -66,6 +66,8 @@ class AccessContext:
     references: dict = field(default_factory=dict, compare=False)
     dependencies: set = field(default_factory=set, compare=False)
     generations: dict = field(default_factory=dict, compare=False)
+    permissions: object | None = field(default=None, compare=False)
+    resolve_zones: Callable | None = field(default=None, compare=False)
 
     def register(self, source_key, revision, reference):
         old = self.references.get((source_key, revision))
@@ -101,10 +103,16 @@ class AccessContext:
                 or grant.current is not True or not grant.policy_version
                 or grant.scope not in {"shared", "department", "csit_internal"}):
             raise AccessDenied("KM_SOURCE_ACCESS_DENIED")
+        if self.permissions is not None:
+            ref = self.references.get((source_key, revision))
+            if self.permissions.external and ref and ref.source_type == 'DocumentLibraryFile' and self.resolve_zones is None:raise AccessDenied('KM_SOURCE_SCOPE_UNAVAILABLE')
+            zones = self.resolve_zones(source_key, revision, ref) if self.permissions.external and ref and ref.source_type == 'DocumentLibraryFile' else ()
+            self.permissions.source(ref, grant, zones)
         # Reports and every derived result keep their exact source department.
-        if grant.report or grant.scope == "department":
+        protected = grant.report or (self.permissions is not None and self.permissions.external and self.references.get((source_key, revision)) is not None and self.references[source_key,revision].source_type == "VerificationApplicationAttachment")
+        if protected or grant.scope == "department":
             allowed = bool(grant.department) and grant.department.strip().casefold() == p.department.strip().casefold()
-            if not grant.report:
+            if not protected:
                 allowed = allowed or grant.explicit_grant
         elif grant.scope == "shared":
             allowed = True     # explicit source approval, never a technology label
@@ -157,6 +165,9 @@ def subject_stamp():
 
 
 def revalidate_result(value):
+    policy = current_access().permissions
+    if policy is not None and value.get('_km_permissions') != policy.stamp:
+        raise AccessDenied('KM_CACHED_SCOPE_STALE')
     if value.get("_authority_subject") != subject_stamp():
         raise AccessDenied("KM_CACHED_AUTHORITY_STALE")
     if any(not isinstance(value.get(k),list) for k in ('_authority_sources','_authority_references','_authority_generations')):
@@ -192,6 +203,13 @@ def source_context(identity):
         principal = Principal.from_verified_claims(issuer, binding["subject"], json.loads(binding["profile_json"]))
     except (KeyError,TypeError,ValueError):
         raise AccessDenied("KM_SUBJECT_AUTHORITY_UNAVAILABLE") from None
+    # Control's explicit active KM account + instance grant is independent of
+    # the CSIT/Shared Identity login and is rechecked on every request.
+    registry = ControlRegistry.from_environment()
+    try:
+        registry.validate_entry_claims(identity['sub'], identity['instance_id'], identity['role'], identity['epoch'])
+    except (KeyError, RuntimeError) as exc:
+        raise AccessDenied('KM_SYSTEM_ACCESS_DENIED') from exc
     client = authority_client()
     if not client.verify(principal):
         raise AccessDenied("KM_SUBJECT_REVOKED")
@@ -207,5 +225,13 @@ def source_context(identity):
             current=registry.bound_identity_for_user(identity["sub"],issuer)
             return bool(current and current["subject"]==who.subject and client.verify(who))
         except ControlError:return False
-    context = AccessContext(principal, verify, resolve)
+    from .km_permissions import Permissions
+    permissions = Permissions.verified(principal, identity)
+    scope_cache = {}
+    def zones(key, revision, reference):
+        if (key, revision) not in scope_cache:
+            from .web_api.zone_routes import _catalog
+            scope_cache[key,revision] = _catalog().source_zones(key, reference)
+        return scope_cache[key,revision]
+    context = AccessContext(principal, verify, resolve, permissions=permissions, resolve_zones=zones)
     return context

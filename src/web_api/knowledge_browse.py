@@ -163,6 +163,9 @@ def _csit_documents(names):
 
 
 def _external_documents(key,history):
+    context=_context.get()
+    if context is not None and context.permissions is not None and context.permissions.external:
+        return [], {'status':'denied','label':'外部技術匯入來源尚缺核准共享權威資料（KM_EXTERNAL_SHARING_UNCONFIRMED）'}
     if key not in {'all','wifi'}:return [],{'status':'not_configured','label':'此專區尚無核准外部來源'}
     documents=[];state={'status':'ok','label':SOURCE_LABELS['external']}
     try:
@@ -199,16 +202,18 @@ def _external_documents(key,history):
 
 
 @contextmanager
-def _readable(identity,zone,group,history=False):
+def _readable(identity,zone,group,history=False,*,scoped_navigation=False):
     key,names=_zone(zone);_group(group);context=None;status={'scope':{'source_group':group}};docs=[]
     try:context=_context.get() or source_context(identity)
-    except AccessDenied as exc:
-        # A local account without a CSIT binding keeps the existing outside-
-        # source access. A revoked/unknown bound identity must never fall back.
-        if str(exc)!='KM_SOURCE_IDENTITY_BINDING_REQUIRED':raise HTTPException(403,'來源身分驗證失效') from None
-        if group and group!='external':raise HTTPException(403,'CSIT 來源授權尚未可用') from None
-        status['csit']={'status':'denied','label':'CSIT 來源授權尚未可用'}
+    except AccessDenied as exc:raise HTTPException(getattr(exc,'status_code',403),str(exc)) from None
     if context:
+        policy=context.permissions
+        if policy is not None:
+            if scoped_navigation and zone=='all':
+                names=list(dict.fromkeys(n for z in policy.data_zones for n in search_names('verification' if z=='csit' else z)))
+                if not policy.external:names.append(UNCLASSIFIED[1])
+                else:status['certification']={'status':'unavailable','label':'認證案件與報告權威資料尚未介接（KM_CERTIFICATION_AUTHORITY_UNAVAILABLE）'}
+            else:policy.zone(zone)
         with knowledge_scope(context):
             context.revalidate()
             if group!='external':
@@ -231,6 +236,8 @@ def _overview(docs,status):
     cutoff=(datetime.now(timezone.utc)-timedelta(days=7)).date().isoformat()
     today=datetime.now(timezone.utc).date().isoformat()
     for key,label in ZONE_BY_ID.items():
+        context=_context.get()
+        if context is not None and context.permissions is not None and PAGE_KEY.get(key,key) not in context.permissions.data_zones:continue
         mine=[d for d in docs if d['_zone_id']==key]
         zones.append({'id':PAGE_KEY.get(key,key),'label':label,'current':sum(d.get('analysis_eligible',True) for d in mine),
             'history':sum(not d.get('analysis_eligible',True) for d in mine),
@@ -261,7 +268,7 @@ async def updates(request: Request, response: Response, source_group: str = '', 
     """Home list only: no overview, facets or per-zone count calculations."""
     identity = _identity(request)
     def work():
-        with _readable(identity, 'all', source_group, False) as (docs, status, _):
+        with _readable(identity, 'all', source_group, False, scoped_navigation=True) as (docs, status, _):
             result = {'items': _latest_updates(docs, limit), 'source_status': status,
                       'instance_id': identity['instance_id']}
             _save_catalog_snapshot(identity, result, request.url.path + ('?' + request.url.query if request.url.query else ''))
@@ -455,7 +462,7 @@ async def source_document(source_type:str,document_id:str,version:int,request:Re
     except AccessDenied:raise HTTPException(404,'來源不存在或無讀取權限') from None
     identity=_identity(request)
     def work():
-        with _readable(identity,'all','',False) as (docs,_,__):
+        with _readable(identity,'all','',False,scoped_navigation=True) as (docs,_,__):
             for doc in docs:
                 if doc['source_kind']!='csit':continue
                 actual=current_access().references.get((doc['_source_key'],doc['revision_id']))

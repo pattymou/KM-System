@@ -15,7 +15,7 @@ from src.knowledge_access import AccessDenied
 class KeeperRestore(TestCase):
     def route(self, payload, readable=('wifi',), failure=False):
         @contextmanager
-        def sources(*args):
+        def sources(*args,**kwargs):
             if failure: raise AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')
             yield [{'_zone_id':zone,'title':'fixture document','classification_values':{}} for zone in readable],{},[]
         complete=lambda messages:json.dumps(payload,ensure_ascii=False)

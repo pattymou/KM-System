@@ -1,5 +1,6 @@
 // Restore the historical keeper guide; keep the latest updates independent.
-function renderRoute() {
+async function renderRoute() {
+ try{await window.KMWorkspace.ready;window.KMWorkspace.requireFeature('hub');}catch(error){$('#hub-body').hidden=false;$('#hub-body').innerHTML=window.KMWorkspace.errorPanel(error);return;}
  window.KMWorkspace.navigation('hub');window.KMWorkspace.header();
  const documents=location.hash==='#documents';$('#hub-body').hidden=!documents;
  if(documents){if(!$('#hub-body .kb-browser'))window.KMKnowledgeBrowser.mount($('#hub-body'),{zone:'all'});}
@@ -8,7 +9,7 @@ function renderRoute() {
 }
 function feedTabs(){
  $('#hub-news-tabs').innerHTML=groups.map(([id,label])=>`<button type="button" role="tab" data-group="${id}" aria-selected="${home.group===id}" class="${home.group===id?'active':''}">${label}</button>`).join('');
- $('#hub-news-all').href=documentList();
+ $('#hub-news-all').href=documentList();$('#hub-news-all').hidden=!window.KMWorkspace.requireFeature('hub').all_documents;
 }
 async function loadUpdates(force=false) {
  const sequence=++home.feedSequence;feedTabs();
@@ -32,7 +33,7 @@ async function loadUpdates(force=false) {
 // Adapted from the historical initAsk/zoneCard/plain guide, not a new router.
 const plain = text => String(text || '').replace(/座島/g,'個專區').replace(/的島/g,'的專區').replace(/各島/g,'各專區').replace(/這些島/g,'這些專區').replace(/島上的專家/g,'該專區的專家').replace(/不同的島（專區）/g,'不同的專區').replace(/島主/g,'導覽助理');
 function destination(id, question) {
- const zone=window.KMWorkspace.zones.find(z=>z[0]===id);
+ const zone=window.KMWorkspace.zones.find(z=>z[0]===id&&window.KMWorkspace.allowed(id));
  return zone ? zone[3]+'?q='+encodeURIComponent(question.slice(0,300))+'#/ai' : null;
 }
 async function guide(event) {

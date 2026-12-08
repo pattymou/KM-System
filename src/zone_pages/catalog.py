@@ -91,6 +91,38 @@ class ZoneCatalog:
             if offset is None:
                 return
 
+    def source_zones(self, source_key, reference):
+        """Fresh metadata restriction, never a substitute for source authority.
+
+        Resolve by exact source identity even when the caller's key came from
+        a graph/cache rather than a collection. Unknown/mixed zones deny.
+        """
+        from qdrant_client.models import FieldCondition, Filter, MatchValue
+        from ..csit_access import ResourceRef
+        from ..csit_integration_v1.zones import PAGE_KEY, zone_id_for_name
+        if reference is None: return ()
+        fields=['source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','topic_zone','index_state']
+        found=set(); count=0
+        query=Filter(should=[FieldCondition(key=k,match=MatchValue(value=v)) for k,v in (
+            ('document_id',reference.document_id),('document_file_id',reference.document_id),
+            ('source_record_id',f'{reference.document_id}:v{reference.version}'))])
+        for collection,_,__,___ in self.sources:
+            for point in self._points(collection,query,payload=fields):
+                count+=1
+                if count>5000: raise AccessDenied('KM_SOURCE_SCOPE_UNAVAILABLE')
+                payload=point.payload or {}; ident=identity(collection,payload)
+                try:
+                    did=payload.get('document_id') or payload.get('document_file_id')
+                    version=payload.get('document_version') or 1
+                    if payload.get('source_record_id'):did,_,version=payload['source_record_id'].rpartition(':v')
+                    actual=ResourceRef(str(did),int(version),ident['source_type'],payload.get('source_entity_id'))
+                except (ValueError,TypeError,AccessDenied):continue
+                if actual!=reference:continue
+                zone=zone_id_for_name(payload.get('topic_zone'))
+                if not zone or payload.get('index_state') in {'Deleted','Superseded'}:return ()
+                found.add(PAGE_KEY.get(zone,zone))
+        return tuple(sorted(found))
+
     def documents(self, zone_names: list[str], fresh: bool = False) -> list[dict]:
         current_access()  # no shared document/ACL cache; recheck authority on every read
         docs: dict[str, dict] = {}
