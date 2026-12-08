@@ -15,7 +15,7 @@
     retry.hidden=true;
     try {
       const me=await fetch('/_control/api/auth/me',{credentials:'same-origin',cache:'no-store'});
-      if(me.status===401) {
+      if(me.status===401||me.status===403) {
         const availability=await fetch('/oidc/availability',{credentials:'same-origin',cache:'no-store'});
         if(!availability.ok||!(await availability.json()).enabled)throw Error('統一登入服務暫時無法使用，請稍後重試。');
         try{sessionStorage.setItem('km.entry-return',returnPath);}catch(_){}
@@ -23,7 +23,7 @@
       }
       if(!me.ok)throw Error('目前無法確認工作階段，請稍後重試。');
       const account=await me.json();
-      if(!account.instances?.length)throw Error('目前沒有已授權資料區，請聯絡管理員。');
+      if(!account.instances?.length)throw Error('中央 KM 登入已確認，但 DA40／TEST 的核准資料區範圍尚未提供，暫時無法進入。請由中央授權管理方補齊資料區政策；不需另外建立或綁定 KM 帳號。');
       let last;try{last=localStorage.getItem('km.last-instance:'+account.user_id);}catch(_){}
       const target=account.instances.find(item=>item.instance_id===last)||account.instances[0];
       let destination=returnPath;

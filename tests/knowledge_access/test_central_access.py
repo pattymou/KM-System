@@ -60,15 +60,15 @@ class CentralAccessTests(unittest.TestCase):
             self.code=code
             with self.subTest(code=code),self.assertRaises(AccessDenied):self.client.verify(self.who)
 
-    def test_legacy_requires_explicit_dev_switch_and_control_remains_separate(self):
+    def test_legacy_fallback_is_retired_even_when_old_switch_is_true(self):
         who=replace(self.who,km_role=None,km_authorization_version=None)
         self.value.update(kmAccessStatus='NotConfigured',kmRole=None,kmAuthorizationVersion=None,isActive=False)
         with patch.dict(os.environ,{'KM_CENTRAL_ACCESS_LEGACY_FALLBACK':'false'}):self.assertFalse(self.client.verify(who))
         with patch.dict(os.environ,{'KM_CENTRAL_ACCESS_LEGACY_FALLBACK':'true'}):
-            self.assertTrue(self.client.verify(who))
+            self.assertFalse(self.client.verify(who))
             self.value['kmAccessStatus']='Disabled';self.assertFalse(self.client.verify(who))
         self.assertEqual(Permissions.verified(self.who,{'role':'admin'}).km_role,'user')
-        self.assertEqual(Permissions.verified(replace(self.who,km_role='Admin'),{'role':'user'}).km_role,'user')
+        self.assertEqual(Permissions.verified(replace(self.who,km_role='Admin'),{'role':'user'}).km_role,'admin')
 
     def test_equipment_session_subject_and_exact_field_allowlist(self):
         value=self.client.equipment_status(self.who,'EQ-1')

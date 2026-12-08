@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-08 Owner 統一帳號來源最終決議（優先適用）
+
+原本地帳號全部不遷移，取消帳號核身及舊管理者中央核准準備。Shared Identity 是唯一使用者帳號來源，中央 KM Access 是唯一系統資格及 User／Admin 角色來源；Disabled、Pending、NotConfigured 與權威故障拒絕，CSIT eligibility fallback 永久停用。底層 Registry／Grant 只作權威身分與核准 instance 政策的技術投影，不由舊本地帳號、角色或 Grant 授權；不要求第二次創帳號或手動身分綁定，不建立新管理頁。缺少資料區權威契約／核准政策則拒絕資料區，不擅授 DA40／TEST。停止本地密碼登入、註冊及重複帳號管理入口，舊 Session 失效；保留歷史帳號、稽核、文件 owner 與關聯，不刪表／資料、不影響服務 M2M。允許本輪必要程式／安全檢查、公開發布 Gate 後 Commit／普通 Push、原 3030 DEV 有修改的 Web／Control 同步部署；不重建環境、全回歸或修改上游與 Production。真實登入與範圍缺口須如實回報，不再安排舊帳號遷移。
+
 ## 2026-12-08 Owner 中央 KM Access 接線（優先適用）
 
 沿指定 CSIT／Shared Identity SHA 契約接入中央 KM 狀態、獨立角色與版本，同時保留既有 Control 綁定及 instance Grant；撤權、停用、過期、權威故障及身分不一致拒絕。DEV 僅保留契約允許的 NotConfigured 相容路徑，正式前須核准逐筆遷移並停用 fallback，不自行批量授權或修改真實角色。設備只接核准六欄即時投影、Session subject 不接受前端指定；KM 外部技術資訊重用來源 metadata／ACL，無共享核准或 lineage 拒絕。保留認證及歷史版本拒絕與已定案 UI。允許本次必要檢查、公開 Gate 後 Commit／普通 Push、原 3030 DEV 實際修改元件及必要 Control 執行路徑同步部署；不修改 CSIT、Shared Identity、Production、28443、不另建環境、不完整回歸。無合法 Session 時完成其餘工作並一次回報真實登入待辦，不以合成資料宣稱正式安全通過；憑證事件仍由管理方確認。

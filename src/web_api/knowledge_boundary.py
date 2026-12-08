@@ -28,7 +28,7 @@ async def source_authorization(connection: HTTPConnection):
             instance = configured_instance_id()
             identity = verify_entry_session(connection.cookies.get(SESSION_COOKIE, ''), instance)
             registry = ControlRegistry.from_environment()
-            await run_in_threadpool(registry.validate_entry_claims, identity['sub'], instance, identity['role'], identity['epoch'])
+            await run_in_threadpool(registry.validate_entry_claims, identity['sub'], instance, identity['role'], identity['epoch'], identity)
             connection.state.km_identity = identity
             if websocket:
                 from urllib.parse import urlsplit
@@ -76,7 +76,7 @@ class KnowledgeBoundary:
         try:
             instance = configured_instance_id()
             identity = verify_entry_session(request.cookies.get(SESSION_COOKIE, ""), instance)
-            ControlRegistry.from_environment().validate_entry_claims(identity["sub"], instance, identity["role"], identity["epoch"])
+            ControlRegistry.from_environment().validate_entry_claims(identity["sub"], instance, identity["role"], identity["epoch"], identity)
             scope.setdefault('state',{})['km_identity']=identity
         except ControlError:
             if websocket:return await send({"type":"websocket.close","code":4401})

@@ -83,7 +83,7 @@ class InstanceAuthMiddleware:
         try:
             claims=verify_entry_session(connection.cookies.get(SESSION_COOKIE,''),instance)
             registry=ControlRegistry.from_environment()
-            await run_in_threadpool(registry.validate_entry_claims,claims['sub'],instance,claims['role'],claims['epoch'])
+            await run_in_threadpool(registry.validate_entry_claims,claims['sub'],instance,claims['role'],claims['epoch'],claims)
             context=await run_in_threadpool(source_context,claims)
             policy=context.permissions
             policy.http(path,scope.get('query_string',b'').decode('utf-8','strict'),scope.get('method','GET'),websocket)
@@ -133,9 +133,9 @@ async def login_url():
 async def callback(code: str, return_to: str | None = None):
     instance_id = _instance_id()
     try:
-        user, role = ControlRegistry.from_environment().consume_login_code(code, instance_id)
+        user, role, authority = ControlRegistry.from_environment().consume_central_login_code(code, instance_id)
         response = RedirectResponse(url=safe_return_path(return_to), status_code=303)
-        response.set_cookie(SESSION_COOKIE, issue_entry_session(user.user_id, instance_id, role, user.session_epoch), httponly=True, secure=True, samesite="strict", max_age=15 * 60, path="/")
+        response.set_cookie(SESSION_COOKIE, issue_entry_session(user.user_id, instance_id, role, user.session_epoch, authority), httponly=True, secure=True, samesite="strict", max_age=15 * 60, path="/")
         return response
     except (ControlError, ControlAuthenticationError, ControlAuthorizationError):
         raise HTTPException(status_code=401, detail="invalid or expired KM entry code")

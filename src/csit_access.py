@@ -182,7 +182,6 @@ class AuthorityClient:
         except Exception: raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
 
     def verify(self, principal):
-        import os
         value = self.km_access(principal.subject)
         common = (value['account'].strip().casefold() == principal.account.casefold()
             and value['department'].strip().casefold() == principal.department.casefold()
@@ -190,24 +189,7 @@ class AuthorityClient:
             and value['identityCategory'] in principal.roles)
         if not common: return False
         status = value['kmAccessStatus']
-        if status == 'NotConfigured':
-            compatible = (os.getenv('KM_CENTRAL_ACCESS_LEGACY_FALLBACK','false').lower() == 'true'
-                and value['csitAccessActive'] is True and principal.km_role is None
-                and principal.km_authorization_version is None and value['kmRole'] is None
-                and value['kmAuthorizationVersion'] is None
-                and value['csitAuthorizationVersion'] == principal.authorization_version)
-            if not compatible: return False
-            # In the locked upstream contract isActive denotes explicit KM
-            # eligibility, so NotConfigured is false even for active accounts.
-            # Only the original uncached identity authority can establish the
-            # account/CSIT eligibility required for this migration exception.
-            legacy = self.identity(principal.subject)
-            return (legacy['account'].strip().casefold()==principal.account.casefold()
-                and legacy['department'].strip().casefold()==principal.department.casefold()
-                and legacy['securityVersion']==principal.security_version
-                and legacy['authorizationVersion']==principal.authorization_version
-                and legacy['accessScope'] in principal.roles)
-        # Disabled/Pending never fall back to a previously valid Control grant.
+        # Only explicit central Active authorizes KM; no CSIT eligibility fallback.
         return (status == 'Active' and value['isActive'] is True and value['kmRole'] in {'User','Admin'}
             and value['kmRole'] == principal.km_role
             and value['kmAuthorizationVersion'] is not None

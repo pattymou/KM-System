@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .instance_isolation import VALID_INSTANCE_IDS
-from .km_accounts import hash_password, verify_password
+from .km_accounts import hash_password
 
 
 CONTROL_ISSUER = "km-control"
@@ -97,12 +97,18 @@ def _verify_token(token: str, key_name: str, audience: str) -> dict:
         raise ControlAuthenticationError("invalid session") from exc
 
 
-def issue_control_session(user: "ControlUser") -> str:
-    return _issue_token({"sub": user.user_id, "aud": "km-control", "epoch": user.session_epoch, "admin": user.is_admin}, "KM_CONTROL_SESSION_SIGNING_KEY", 8 * 60 * 60)
+def issue_control_session(user: "ControlUser", authority: dict | None = None) -> str:
+    if authority is None or authority.get('sub') != user.user_id:
+        raise ControlAuthenticationError('KM_CENTRAL_SESSION_REQUIRED')
+    return _issue_token({**authority, "aud":"km-control", "epoch":user.session_epoch},
+                        "KM_CONTROL_SESSION_SIGNING_KEY", 8 * 60 * 60)
 
 
 def verify_control_session(token: str) -> dict:
-    return _verify_token(token, "KM_CONTROL_SESSION_SIGNING_KEY", "km-control")
+    claims = _verify_token(token, "KM_CONTROL_SESSION_SIGNING_KEY", "km-control")
+    from .central_identity import AUTH_SOURCE
+    if claims.get('auth_source') != AUTH_SOURCE: raise ControlAuthenticationError('KM_CENTRAL_SESSION_REQUIRED')
+    return claims
 
 
 def issue_oidc_binding_session(identity_id: str) -> str:
@@ -116,11 +122,13 @@ def verify_oidc_binding_session(token: str) -> dict:
     return claims
 
 
-def issue_entry_session(user_id: str, instance_id: str, role: str, session_epoch: int) -> str:
+def issue_entry_session(user_id: str, instance_id: str, role: str, session_epoch: int, authority: dict | None = None) -> str:
+    if authority is None or authority.get('sub')!=user_id or authority.get('role')!=role:
+        raise ControlAuthenticationError('KM_CENTRAL_SESSION_REQUIRED')
     if instance_id not in VALID_INSTANCE_IDS or role not in GRANT_ROLES:
         raise ControlAuthorizationError("invalid instance grant")
     return _issue_token(
-        {"sub": user_id, "aud": f"km-{instance_id}", "instance_id": instance_id, "role": role, "epoch": session_epoch},
+        {**authority, "sub": user_id, "aud": f"km-{instance_id}", "instance_id": instance_id, "role": role, "epoch": session_epoch},
         "KM_ENTRY_SESSION_SIGNING_KEY",
         15 * 60,
     )
@@ -128,6 +136,8 @@ def issue_entry_session(user_id: str, instance_id: str, role: str, session_epoch
 
 def verify_entry_session(token: str, instance_id: str) -> dict:
     payload = _verify_token(token, "KM_ENTRY_SESSION_SIGNING_KEY", f"km-{instance_id}")
+    from .central_identity import AUTH_SOURCE
+    if payload.get('auth_source') != AUTH_SOURCE: raise ControlAuthenticationError('KM_CENTRAL_SESSION_REQUIRED')
     if payload.get("instance_id") != instance_id or payload.get("role") not in GRANT_ROLES:
         raise ControlAuthenticationError("cross-instance session rejected")
     return payload
@@ -325,15 +335,7 @@ class ControlRegistry:
         return [self._user(row) for row in rows if self._user(row)]
 
     def authenticate(self, username: str, password: str) -> ControlUser:
-        with self._connection() as connection:
-            row = connection.execute(self._sql("SELECT * FROM km_users WHERE username = ?"), (username.strip().lower(),)).fetchone()
-            user = self._user(row)
-            if not row or not user or not verify_password(password, row["password_hash"]):
-                raise ControlAuthenticationError("invalid username or password")
-            self._audit(connection, "login_succeeded" if user.status == "active" else "login_pending_or_disabled", user.user_id, user.user_id)
-        if user.status != "active":
-            raise ControlAuthorizationError("account is not active")
-        return user
+        raise ControlAuthenticationError('KM_SHARED_IDENTITY_LOGIN_REQUIRED')
 
     def set_user_status(self, actor_user_id: str, user_id: str, status: str) -> ControlUser:
         if status not in USER_STATUSES:
@@ -465,13 +467,76 @@ class ControlRegistry:
             self._audit(connection, "entry_code_consumed", user.user_id, user.user_id, {"instance_id": expected_instance_id})
         return user, grant["role"]
 
-    def validate_entry_claims(self, user_id: str, instance_id: str, role: str, epoch: int) -> None:
-        user = self.get_user(user_id)
-        if not user or user.status != "active" or user.session_epoch != int(epoch):
-            raise ControlAuthorizationError("session revoked")
-        grants = {grant["instance_id"]: grant["role"] for grant in self.grants_for(user_id)}
-        if grants.get(instance_id) != role:
-            raise ControlAuthorizationError("grant revoked or changed")
+    def project_central_identity(self, claims: dict) -> ControlUser:
+        from .central_identity import authorize, projection_marker
+        principal, instances = authorize(claims)
+        key, now = claims['sub'], _now()
+        name='central_'+key.replace('-','')
+        marker=projection_marker(claims)
+        with self._connection() as connection:
+            connection.execute(self._sql("INSERT INTO km_users (user_id,username,password_hash,status,is_admin,session_epoch,created_at,updated_at) VALUES (?,?,?,'active',?,1,?,?) ON CONFLICT(user_id) DO NOTHING"),
+                (key,name,marker,principal.km_role=='Admin',now,now))
+            lock=' FOR UPDATE' if self.is_postgres else ''
+            row=connection.execute(self._sql('SELECT * FROM km_users WHERE user_id=?'+lock),(key,)).fetchone()
+            if row['username']!=name or not row['password_hash'].startswith('!central-v1!'):
+                raise ControlAuthorizationError('KM_CENTRAL_PROJECTION_CONFLICT')
+            changed=row['password_hash']!=marker
+            connection.execute(self._sql("UPDATE km_users SET password_hash=?,status='active',is_admin=?,session_epoch=session_epoch+?,updated_at=? WHERE user_id=?"),
+                (marker,principal.km_role=='Admin',int(changed),now,key))
+            connection.execute(self._sql('UPDATE km_instance_grants SET active=FALSE,updated_at=? WHERE user_id=?'),(now,key))
+            for instance in instances:
+                connection.execute(self._sql("INSERT INTO km_instance_grants (user_id,instance_id,role,active,approved_by,approved_at,updated_at) VALUES (?,?,?,TRUE,?,?,?) ON CONFLICT(user_id,instance_id) DO UPDATE SET role=excluded.role,active=TRUE,approved_by=excluded.approved_by,updated_at=excluded.updated_at"),
+                    (key,instance,claims['role'],'central-policy:'+claims['policy_receipt'],now,now))
+            self._audit(connection,'central_identity_projected',key,key,{'issuer':principal.issuer,'subject':principal.subject,'policy_receipt':claims['policy_receipt']})
+            current=connection.execute(self._sql('SELECT * FROM km_users WHERE user_id=?'),(key,)).fetchone()
+        return self._user(current)
+
+    def validate_entry_claims(self, user_id: str, instance_id: str, role: str, epoch: int,
+                              authority: dict | None = None) -> None:
+        from .central_identity import authorize, projection_marker
+        from .knowledge_access import AccessDenied
+        try:
+            if authority is None or authority.get('sub')!=user_id or authority.get('role')!=role:
+                raise AccessDenied('KM_CENTRAL_SESSION_REQUIRED')
+            authorize(authority, instance_id)
+            with self._connection() as connection:
+                row=connection.execute(self._sql('SELECT password_hash,status,session_epoch FROM km_users WHERE user_id=?'),(user_id,)).fetchone()
+            if (not row or row['password_hash']!=projection_marker(authority)
+                or row['status']!='active' or int(row['session_epoch'])!=int(epoch)):
+                raise AccessDenied('KM_CENTRAL_PROJECTION_STALE')
+        except (AccessDenied,KeyError,TypeError,ValueError):
+            raise ControlAuthorizationError('KM_CENTRAL_AUTHORIZATION_DENIED') from None
+
+    def create_central_login_code(self, user: ControlUser, instance_id: str, authority: dict) -> str:
+        self.validate_entry_claims(user.user_id,instance_id,authority['role'],user.session_epoch,authority)
+        claims={**authority,'epoch':user.session_epoch,'aud':'km-entry-code:'+instance_id,'instance_id':instance_id}
+        signed=_issue_token(claims,'KM_ENTRY_SESSION_SIGNING_KEY',60)
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        from cryptography.hazmat.primitives import hashes
+        key=HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'km-central-entry-code-v1').derive(_token_key('KM_ENTRY_SESSION_SIGNING_KEY'))
+        nonce=secrets.token_bytes(12)
+        code='v1.'+_b64(nonce+AESGCM(key).encrypt(nonce,signed.encode(),b'km-central-entry-code-v1'))
+        with self._connection() as connection:
+            connection.execute(self._sql('INSERT INTO km_login_codes (code_hash,user_id,instance_id,expires_at,used_at) VALUES (?,?,?,?,NULL)'),
+                (hashlib.sha256(code.encode()).hexdigest(),user.user_id,instance_id,_now()+60))
+        return code
+
+    def consume_central_login_code(self, code: str, instance_id: str):
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+            from cryptography.hazmat.primitives import hashes
+            if not code.startswith('v1.') or len(code)>8192: raise ValueError()
+            key=HKDF(algorithm=hashes.SHA256(),length=32,salt=None,info=b'km-central-entry-code-v1').derive(_token_key('KM_ENTRY_SESSION_SIGNING_KEY'))
+            raw=_unb64(code[3:]);signed=AESGCM(key).decrypt(raw[:12],raw[12:],b'km-central-entry-code-v1').decode()
+            claims=_verify_token(signed,'KM_ENTRY_SESSION_SIGNING_KEY','km-entry-code:'+instance_id)
+            self.validate_entry_claims(claims['sub'],instance_id,claims['role'],claims['epoch'],claims)
+            user,role=self.consume_login_code(code,instance_id)
+            if user.user_id!=claims['sub'] or role!=claims['role'] or user.session_epoch!=claims['epoch']: raise ValueError()
+            return user,role,claims
+        except Exception:
+            raise ControlAuthenticationError('KM_CENTRAL_ENTRY_CODE_DENIED') from None
 
     def create_oidc_transaction(self) -> tuple[str, str, str]:
         state, verifier, nonce, now = _b64(secrets.token_bytes(32)), _b64(secrets.token_bytes(48)), _b64(secrets.token_bytes(24)), _now()

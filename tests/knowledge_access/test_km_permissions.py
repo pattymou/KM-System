@@ -118,14 +118,15 @@ class CapabilityTests(unittest.TestCase):
         with patch.object(cat,'_points',return_value=[point('WiFi 知識專區')]):self.assertEqual(cat.source_zones('CSIT:key',ref),('wifi',))
         with patch.object(cat,'_points',return_value=[point('WiFi 知識專區'),point('實驗室管理專區')]):self.assertEqual(cat.source_zones('cache:key',ref),('lab','wifi'))
 
-    def test_existing_control_entitlement_rechecks_active_exact_instance_grant(self):
+    def test_legacy_control_grants_never_create_central_entitlement(self):
         import time
         with tempfile.TemporaryDirectory() as tmp:
             registry=control.ControlRegistry('sqlite:///'+tmp+'/control.db')
             uid=str(uuid.uuid4());now=int(time.time())
             with registry._connection() as conn:conn.execute('INSERT INTO km_users VALUES(?,?,?,?,?,?,?,?)',(uid,'fixture','not-a-login-password','active',False,1,now,now))
             with self.assertRaises(control.ControlAuthorizationError):registry.validate_entry_claims(uid,'test','user',1)
-            registry.grant(uid,uid,'test','user');epoch=registry.get_user(uid).session_epoch;registry.validate_entry_claims(uid,'test','user',epoch)
+            registry.grant(uid,uid,'test','user');epoch=registry.get_user(uid).session_epoch
+            with self.assertRaises(control.ControlAuthorizationError):registry.validate_entry_claims(uid,'test','user',epoch)
             with self.assertRaises(control.ControlAuthorizationError):registry.validate_entry_claims(uid,'da40','user',1)
             registry.revoke_grant(uid,uid,'test')
             with self.assertRaises(control.ControlAuthorizationError):registry.validate_entry_claims(uid,'test','user',1)

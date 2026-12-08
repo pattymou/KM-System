@@ -10,7 +10,7 @@ import hmac
 import secrets
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field, ConfigDict, SecretStr
 
@@ -42,7 +42,14 @@ logger.propagate = False
 CONTROL_COOKIE = "km_control_session"
 BINDING_COOKIE = "km_oidc_binding"
 TRANSACTION_COOKIE = "km_oidc_transaction"
-router = APIRouter(prefix="/api/auth", tags=["KM control authentication"])
+def _retired_local_account_api(request: Request):
+    path=request.scope['path']
+    if (path in {'/api/auth/login','/api/auth/register'}
+        or path.startswith(('/api/auth/admin/','/api/auth/oidc/binding'))):
+        raise HTTPException(410, 'KM_CENTRAL_ACCOUNT_MANAGEMENT_ONLY')
+
+
+router = APIRouter(prefix="/api/auth", tags=["KM control authentication"], dependencies=[Depends(_retired_local_account_api)])
 oidc_router = APIRouter(tags=["KM OIDC control authentication"])
 
 
@@ -94,30 +101,12 @@ def _visible_grants(user_id: str) -> list[dict]:
 
 def _identity(request: Request) -> dict:
     try:
-        claims = verify_control_session(request.cookies.get(CONTROL_COOKIE, ""))
-        user = ControlRegistry.from_environment().get_user(str(claims["sub"]))
-        if not user or user.status != "active" or user.session_epoch != int(claims.get("epoch", 0)):
-            raise ControlAuthenticationError("session revoked")
-        principal = _central_identity(user.user_id)
-        return {**claims, "admin": user.is_admin and (principal is None or principal.km_role == 'Admin'
-                or principal.km_role is None)}
-    except (ControlError, ControlAuthenticationError, ValueError, TypeError) as exc:
-        raise HTTPException(status_code=401, detail="KM Control login required") from exc
-
-
-def _central_identity(user_id):
-    from .knowledge_access import Principal, AccessDenied
-    from .csit_access import central_client
-    issuer = os.getenv('KM_OIDC_ISSUER', '')
-    if not issuer: return None  # Non-OIDC installations retain local Control.
-    try:
-        binding = ControlRegistry.from_environment().bound_identity_for_user(user_id, issuer)
-        if not binding: raise AccessDenied('KM_SOURCE_IDENTITY_BINDING_REQUIRED')
-        principal = Principal.from_verified_claims(issuer, binding['subject'], json.loads(binding['profile_json']))
-        if not central_client().verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
-        return principal
-    except (AccessDenied, KeyError, ValueError, TypeError):
-        raise HTTPException(403, 'KM_CENTRAL_ACCESS_DENIED') from None
+        claims=verify_control_session(request.cookies.get(CONTROL_COOKIE,''))
+        ControlRegistry.from_environment().validate_entry_claims(
+            claims['sub'],None,claims['role'],claims['epoch'],claims)
+        return {**claims,'admin':claims['role']=='admin'}
+    except (ControlError,KeyError,ValueError,TypeError):
+        raise HTTPException(401,'KM_SHARED_IDENTITY_LOGIN_REQUIRED') from None
 
 
 def _admin(request: Request) -> dict:
@@ -153,25 +142,14 @@ def _binding_identity(request: Request) -> dict:
     return identity
 
 
-@router.post("/register", status_code=201)
+@router.post('/register')
 async def register(payload: Credentials):
-    try:
-        user = ControlRegistry.from_environment().register(payload.username, payload.password)
-    except ControlError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"user_id": user.user_id, "username": user.username, "status": user.status}
+    raise HTTPException(410,'KM_CENTRAL_ACCOUNT_MANAGEMENT_ONLY')
 
 
-@router.post("/login")
+@router.post('/login')
 async def login(payload: Credentials, response: Response):
-    try:
-        user = ControlRegistry.from_environment().authenticate(payload.username, payload.password)
-        response.set_cookie(CONTROL_COOKIE, issue_control_session(user), httponly=True, secure=True, samesite="strict", max_age=8 * 60 * 60, path=_control_cookie_path())
-        return {"user_id": user.user_id, "username": user.username, "is_admin": user.is_admin, "instances": _visible_grants(user.user_id), "enabled_instances": sorted(_enabled_instance_ids())}
-    except ControlAuthenticationError as exc:
-        raise HTTPException(status_code=401, detail="invalid username or password") from exc
-    except ControlAuthorizationError as exc:
-        raise HTTPException(status_code=403, detail="account pending approval or disabled") from exc
+    raise HTTPException(410,'KM_SHARED_IDENTITY_LOGIN_REQUIRED')
 
 
 @router.post("/logout")
@@ -209,7 +187,7 @@ async def oidc_client_jwks():
 
 @oidc_router.get("/oidc/callback", include_in_schema=False)
 async def oidc_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
-    from .knowledge_access import Principal, AccessDenied
+    from .knowledge_access import AccessDenied
     if error or not code or not state:
         raise HTTPException(status_code=401, detail="OIDC authorization was denied")
     settings = _oidc_settings()
@@ -231,31 +209,23 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
         logger.info("oidc_e2e trace=%s step=id_token_validation result=PASS signature=PASS issuer=PASS audience=PASS nonce=PASS expiry=PASS jwks=PASS", trace)
         stage = "identity_mapping"
         profile = settings.profile(claims)
-        from .csit_access import central_client
-        principal = Principal.from_verified_claims(settings.issuer, str(claims['sub']), profile)
-        if not central_client().verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        from .central_identity import snapshot
+        authority = snapshot(settings.issuer, str(claims['sub']), profile)
+        user = registry.project_central_identity(authority)
         # Only field presence is logged; neither tokens nor claim values enter logs.
         logger.info("oidc_e2e trace=%s step=profile_claims present=%s", trace,
                     ",".join(sorted(field for field, value in profile.items() if value is not None)))
         claim_names = [key for key in claims if isinstance(key, str) and len(key) <= 128
                        and all(char.isalnum() or char in "_:/.-" for char in key)]
         logger.info("oidc_e2e trace=%s step=claim_names names=%s", trace, ",".join(sorted(claim_names)))
-        identity = registry.upsert_external_identity(settings.issuer, str(claims["sub"]), profile)
-        logger.info("oidc_e2e trace=%s step=identity_mapping result=PASS key=iss_sub binding_status=%s binding_reference=%s", trace, identity["binding_status"], identity["identity_id"])
-    except (OIDCError, ControlError, ControlAuthenticationError, AccessDenied):
-        logger.warning("oidc_e2e trace=%s step=%s result=FAIL", trace, stage)
-        raise HTTPException(status_code=401, detail="OIDC authentication failed") from None
-    if identity["binding_status"] == "bound" and identity["user_id"]:
-        user = registry.get_user(str(identity["user_id"]))
-        if user and user.status == "active":
-            response = RedirectResponse(url="/login.html", status_code=303, headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
-            logger.info("oidc_e2e trace=%s step=km_session result=ISSUED authorization_source=KM", trace)
-            _clear_km_cookies(response)
-            response.set_cookie(CONTROL_COOKIE, issue_control_session(user), httponly=True, secure=True, samesite="strict", max_age=8 * 60 * 60, path=_control_cookie_path())
-            return response
-    response = RedirectResponse(url="/oidc/binding.html", status_code=303, headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
+        logger.info("oidc_e2e trace=%s step=central_projection result=PASS",trace)
+    except (OIDCError,ControlError,ControlAuthenticationError,AccessDenied):
+        logger.warning("oidc_e2e trace=%s step=%s result=FAIL",trace,stage)
+        raise HTTPException(401,'KM_CENTRAL_ACCESS_DENIED') from None
+    response=RedirectResponse(url='/login.html',status_code=303,headers={'Referrer-Policy':'no-referrer','Cache-Control':'no-store'})
     _clear_km_cookies(response)
-    response.set_cookie(BINDING_COOKIE, issue_oidc_binding_session(str(identity["identity_id"])), httponly=True, secure=True, samesite="strict", max_age=10 * 60, path=_control_cookie_path())
+    response.set_cookie(CONTROL_COOKIE,issue_control_session(user,authority),httponly=True,secure=True,
+                        samesite='strict',max_age=8*60*60,path=_control_cookie_path())
     return response
 
 
@@ -342,10 +312,16 @@ async def reject_oidc_binding(identity_id: str, payload: BindingRejection, reque
     return {"binding_request_id": identity_id, "status": "rejected"}
 
 
-@router.get("/me")
+@router.get('/me')
 async def me(request: Request):
-    claims = _identity(request)
-    return {"user_id": claims["sub"], "is_admin": bool(claims.get("admin")), "instances": _visible_grants(claims["sub"]), "enabled_instances": sorted(_enabled_instance_ids())}
+    claims=_identity(request)
+    from .central_identity import authorize
+    _,instances=authorize(claims)
+    allowed=set(instances)&_enabled_instance_ids()
+    return dict(user_id=claims['sub'],is_admin=claims['role']=='admin',
+        instances=[dict(instance_id=i,role=claims['role']) for i in sorted(allowed)],
+        enabled_instances=sorted(_enabled_instance_ids()),
+        authorization_status='confirmed' if allowed else 'KM_INSTANCE_SCOPE_UNCONFIRMED')
 
 
 class SourceCredentialInput(BaseModel):
@@ -459,9 +435,9 @@ async def select_instance(payload: InstanceSelection, request: Request, return_t
     if not user or user.session_epoch != int(claims["epoch"]):
         raise HTTPException(status_code=401, detail="session revoked")
     try:
-        code = ControlRegistry.from_environment().create_login_code(user, payload.instance_id)
+        code = ControlRegistry.from_environment().create_central_login_code(user, payload.instance_id, claims)
     except ControlAuthorizationError as exc:
-        raise HTTPException(status_code=403, detail="instance is not granted") from exc
+        raise HTTPException(status_code=403, detail="KM_INSTANCE_SCOPE_UNCONFIRMED") from exc
     origin = _instance_entry_origin(payload.instance_id, request.headers.get("origin"))
     callback_query = {"code": code}
     if return_to:

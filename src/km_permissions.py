@@ -29,11 +29,9 @@ class Permissions:
         roles = principal.roles
         if len(roles & {'CsitStaff','RdApplicant'}) != 1 or identity.get('role') not in {'user','admin'}:
             raise PermissionDenied('KM_ACCESS_UNCONFIRMED')
-        # Neither authority can promote the other: central User caps a local
-        # Admin grant; a central Admin still needs the existing Admin grant.
-        role = identity['role']
-        if principal.km_role == 'User': role = 'user'
-        return cls('RdApplicant' in roles, role)
+        if principal.km_role not in {'User','Admin'}:
+            raise PermissionDenied('KM_CENTRAL_ACCESS_DENIED')
+        return cls('RdApplicant' in roles, principal.km_role.lower())
 
     @property
     def zones(self): return RD_ZONES if self.external else ALL_ZONES
@@ -64,6 +62,8 @@ class Permissions:
         if parsed.scheme or parsed.netloc or '\\' in value or any(x in unquote(parsed.path).split('/') for x in ('.','..')):
             raise PermissionDenied('KM_ROUTE_ACCESS_DENIED')
         path=unquote(parsed.path)
+        if path in {'/control-admin.html','/oidc/binding.html','/oidc-binding.html'}:
+            raise PermissionDenied('KM_CENTRAL_ACCOUNT_MANAGEMENT_ONLY')
         if path.startswith('/wifi8/') and path!='/wifi8/index.html' and not re.search(r'\.(js|css|svg|png|woff2?)$',path): self.zone('wifi',data=False)
         match=re.match(r'^/zones/([^/]+)(?:/|$)',path)
         if match and not re.search(r'\.(js|css|svg|png|woff2?)$',path):self.zone(match[1],data=False)

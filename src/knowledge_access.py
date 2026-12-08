@@ -172,7 +172,7 @@ def permits(source_key, revision):
 
 def subject_stamp():
     p = current_access().principal
-    return [p.issuer, p.subject, p.security_version, p.authorization_version, p.km_role, p.km_authorization_version]
+    return ["shared-identity-km-v1", p.issuer, p.subject, p.security_version, p.authorization_version, p.km_role, p.km_authorization_version]
 
 
 def revalidate_result(value):
@@ -207,46 +207,35 @@ def revalidate_result(value):
 
 
 def source_context(identity):
-    import json, os
     from .km_control import ControlRegistry
+    from .central_identity import principal_from_session
     from .csit_access import authority_client
-    issuer = os.environ.get("KM_OIDC_ISSUER", "")
-    binding = ControlRegistry.from_environment().bound_identity_for_user(identity["sub"], issuer)
-    if not isinstance(binding, dict):
-        raise AccessDenied("KM_SOURCE_IDENTITY_BINDING_REQUIRED")
+    principal=principal_from_session(identity)
+    registry=ControlRegistry.from_environment()
     try:
-        principal = Principal.from_verified_claims(issuer, binding["subject"], json.loads(binding["profile_json"]))
-    except (KeyError,TypeError,ValueError):
-        raise AccessDenied("KM_SUBJECT_AUTHORITY_UNAVAILABLE") from None
-    # Control's explicit active KM account + instance grant is independent of
-    # the CSIT/Shared Identity login and is rechecked on every request.
-    registry = ControlRegistry.from_environment()
-    try:
-        registry.validate_entry_claims(identity['sub'], identity['instance_id'], identity['role'], identity['epoch'])
-    except (KeyError, RuntimeError) as exc:
+        registry.validate_entry_claims(identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
+    except (KeyError,RuntimeError) as exc:
         raise AccessDenied('KM_SYSTEM_ACCESS_DENIED') from exc
-    client = authority_client()
-    if not client.verify(principal):
-        raise AccessDenied("KM_SUBJECT_REVOKED")
-    def resolve(who, key, revision):
-        ref = context.references.get((key, revision))
-        if ref is None: raise AccessDenied("KM_SOURCE_REFERENCE_REQUIRED")
-        return client.grant(who, ref, key, revision)
+    client=authority_client()
+    if not client.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+    def resolve(who,key,revision):
+        ref=context.references.get((key,revision))
+        if ref is None: raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
+        return client.grant(who,ref,key,revision)
     def verify(who):
         from .km_control import ControlError
         try:
-            registry=ControlRegistry.from_environment()
-            registry.validate_entry_claims(identity["sub"],identity["instance_id"],identity["role"],identity["epoch"])
-            current=registry.bound_identity_for_user(identity["sub"],issuer)
-            return bool(current and current["subject"]==who.subject and client.verify(who))
-        except ControlError:return False
+            ControlRegistry.from_environment().validate_entry_claims(
+                identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
+            return who==principal_from_session(identity) and client.verify(who)
+        except (ControlError,AccessDenied): return False
     from .km_permissions import Permissions
-    permissions = Permissions.verified(principal, identity)
-    scope_cache = {}
-    def zones(key, revision, reference):
-        if (key, revision) not in scope_cache:
+    permissions=Permissions.verified(principal,identity)
+    scope_cache={}
+    def zones(key,revision,reference):
+        if (key,revision) not in scope_cache:
             from .web_api.zone_routes import _catalog
-            scope_cache[key,revision] = _catalog().source_zones(key, reference)
+            scope_cache[key,revision]=_catalog().source_zones(key,reference)
         return scope_cache[key,revision]
-    context = AccessContext(principal, verify, resolve, permissions=permissions, resolve_zones=zones)
+    context=AccessContext(principal,verify,resolve,permissions=permissions,resolve_zones=zones)
     return context

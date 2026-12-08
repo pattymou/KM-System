@@ -1,13 +1,13 @@
 # KM 使用資格與專區隔離
 
-KM 使用現有 Shared Identity 綁定、Control 啟用帳號及指定資料區 Grant，並向 CSIT 驗證身分狀態與版本。CSIT 登入不會建立 KM Grant；CSIT Admin 不會產生 KM 管理角色。分類只接受權威 `CsitStaff`／`RdApplicant`，不分析帳號或 Email。
+KM 僅接受 Shared Identity OIDC 與顯式中央 KM Access Active。中央是 User／Admin 角色來源，CSIT Admin 不產生 KM 管理角色。使用者不需建立 KM 帳號或人工綁定；必要 Registry／Grant 是技術投影，不能獨立授權。分類只接受權威 `CsitStaff`／`RdApplicant`，不分析帳號或 Email。
 
 | 身分 | 主導覽 | 一般功能 | 管理功能 |
 |---|---|---|---|
-| CSIT 內部 | 首頁、全部文件及九專區 | 原來源 ACL 下的查詢與分析 | 另需現有 KM 管理授權 |
+| CSIT 內部 | 首頁、全部文件及九專區 | 原來源 ACL 下的查詢與分析 | 中央 KM Admin，且符合來源及功能政策 |
 | 外部 RD | 首頁、WiFi、行動通訊、固網寬頻、產品驗證、認證、設備 | 核准共享技術文件；本部門驗證案件與測試報告 | 不開放 |
 
-HTTP、WebSocket、靜態頁面入口與 API 都需要檢查。舊未適配來源授權的代理、全域歷史、原始圖譜與側車匯出入口拒絕存取；正式專區的來源授權下載、比較、Benchmark 與 RCA 保留。維護入口沿既有 KM 角色與 Control 管理權限，不由 CSIT 角色推導。
+HTTP、WebSocket、靜態頁面入口與 API 都需要檢查。舊未適配來源授權的代理、全域歷史、原始圖譜與側車匯出入口拒絕存取；正式專區的來源授權下載、比較、Benchmark 與 RCA 保留。維護入口取中央 KM 角色，不由舊本地或 CSIT 角色推導；來源 ACL 仍先於管理角色。舊本地帳號管理、註冊、密碼登入與人工綁定 API 已退役。
 
 外部 RD 的來源讀取仍需 CSIT 當前有效權威政策、核准共享或部門規則，以及允許的專區。分類索引只能縮限範圍，不能授予來源權限。測試報告與驗證申請附件強制比對權威所屬部門，Grant、Team Leader 或 Admin 不能繞過。設備附件及廠商檔案不進外部 RD 的搜尋、RAG、圖譜或分析。非 CSIT 匯入技術套件在缺少可驗證共享政策時拒絕外部讀取。
 
@@ -17,9 +17,17 @@ HTTP、WebSocket、靜態頁面入口與 API 都需要檢查。舊未適配來�
 
 鎖定 CSIT 契約 `4a18680118f12f9222b3bbcb6401342308b69175`。以原 M2M client 逐次查詢 `identities/{subject}/km-access-status`，同時核對真實綁定、帳號、部門、身分類別、security 與兩系統授權版本。OIDC 保留原六個權威 claims，新增 `km_role`、`km_authorization_version`；不以 `csit_roles` 推導 CSIT 使用資格。KM-only 的舊 `authorization_version` 比對 KM 版本，雙資格比對 CSIT 版本，另必須核對 KM 版本。
 
-中央 `Active` 與 Control active／instance Grant 缺一不可；角色取兩者較小權限。`Disabled`、`Pending`、缺值、過期、權威故障或版本不符拒絕。背景作業、WebSocket 輸出、快取與歷史結果沿相同重驗；權威 claim 變更會使既有 Control／entry session epoch 失效，不替舊 Cookie 換權限。
+中央 `Active`、有效帳號／權威身分及版本皆需通過；`Disabled`、`Pending`、`NotConfigured`、缺值、過期或故障拒絕。`KM_CENTRAL_ACCESS_LEGACY_FALLBACK` 不再授權任何相容路徑，DEV 設為 `false`。舊本地使用者不遷移，原資料、稽核、owner 與關聯保留，但不能密碼登入、沿舊 Cookie 或 Grant 取資料。
 
-`KM_CENTRAL_ACCESS_LEGACY_FALLBACK` 預設 `false`。DEV 遷移可顯式啟用：僅中央 `NotConfigured`、原 CSIT 即時帳號狀態有效、既有合法綁定與 Grant 同時成立才允許。此狀態不代表中央 KM 已授權。正式上線前依私有核對清單逐筆取得核准並遷移，再關閉此開關；不得批量授予 CSIT 帳號或自行變更使用者角色。
+OIDC callback 以精確 `(issuer, sub)` 產生獨立技術 user ID，不按帳名／Email 連結舊帳號。投影不可登入的密碼欄位、中央角色與核准資料區；不改舊 external binding。Control／entry Session 保存登入時的身分、兩套版本及政策收據；重新登入不能替舊 Cookie 或工作升權。一次性登入碼沿原表，60 秒、雜湊、單次消耗及 instance audience；版本快照經用途分離的驗證式加密，避免明文身分進 URL。每次後續受保護操作仍重驗中央狀態、scope 及來源 ACL。
+
+### 資料區權威最小缺口
+
+目前鎖定契約只有中央 KM 資格／角色／版本，沒有 DA40／TEST 的授權範圍。Active 不表示所有 instance 均可用。中央需補充或確認可信政策：精確 subject 的允許 instance 集合、政策版本／撤銷語義、可信確認時間，以及與 KM authorization version 的一致性。這是資料區政策，不是再次建立 KM 使用資格。
+
+程式保留 `KM_CENTRAL_INSTANCE_POLICY_FILE` 受控部署政策投影入口，供已核准範圍接線。格式見 `config/central-instance-policy.example.json`：核准證據、版本、到期、精確 issuer／subject 與 instances；沒有角色欄位，不從舊 Grant 匯入。讀取不快取，政策變更使舊 Session 拒絕並需新登入。檔案須受控且唯讀掛載至 Control 與 Web；空白範本沒有任何可用授權。
+
+本輪沒有核准範圍可填入，Runtime 不設定此政策。中央 Active 可完成身分登入，但 `instances=[]` 且回報 `KM_INSTANCE_SCOPE_UNCONFIRMED`，資料區選擇與讀取拒絕；不要求管理者改到 KM 建帳號或綁定。待中央補足契約或正式核准共同部署政策後，沿此投影銜接，不新增帳號管理介面。
 
 ## 設備與外部技術資訊
 
@@ -31,7 +39,7 @@ CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技�
 
 ## 正式上線前仍未解除的條件
 
-- 完成核准的既有綁定／Grant 遷移，停用 DEV fallback。
+- 補足中央資料區授權契約／核准部署政策，驗證中央資格可用且不跨 DA40／TEST；不再執行舊帳號遷移。
 - 用合法真實 Session 完成內部、RD-A、RD-B、KM-only、無資格／撤權的登入、部門隔離、停用、故障、設備及 RAG／引用／快取檢查。合成測試不代表正式安全通過。
 - 提供需要共享的 KM 外部來源核准證據；缺 lineage／核准維持拒絕。
 - 設備名稱／型號搜尋仍缺權威識別來源。
