@@ -25,7 +25,7 @@ def policy(ref=None, **overrides):
 
 def subject(department="RD-A", roles="RdApplicant"):
     return Principal.from_verified_claims("https://identity.example.test/", str(uuid.uuid4()),
-        dict(account="synthetic", department=department, csit_roles=roles, security_version=2, authorization_version=3))
+        dict(account="synthetic", department=department, csit_roles=roles, security_version=2, authorization_version=3, km_role="User", km_authorization_version=7))
 
 
 class Fence:
@@ -47,7 +47,13 @@ class Auth:
 
 def fixture_context(who, policies):
     def handler(request):
-        if request.url.path.endswith("access-status"):
+        if request.url.path.endswith("km-access-status"):
+            value=dict(subject=who.subject,account=who.account,department=who.department,
+                identityCategory='CsitStaff' if 'CsitStaff' in who.roles else 'RdApplicant',
+                isActive=True,csitAccessActive=True,kmAccessStatus='Active',kmRole=who.km_role,
+                securityVersion=who.security_version,kmAuthorizationVersion=who.km_authorization_version,
+                csitAuthorizationVersion=who.authorization_version,checkedAtUtc=datetime.now(timezone.utc).isoformat())
+        elif request.url.path.endswith("access-status"):
             value = dict(schemaVersion="1.0", sourceSystem="CSIT", subject=who.subject, account=who.account,
                 department=who.department, accessScope="CsitStaff" if "CsitStaff" in who.roles else "RdApplicant",
                 isCsitInternal="CsitStaff" in who.roles, isAdmin="Admin" in who.roles, isTeamLeader=False,

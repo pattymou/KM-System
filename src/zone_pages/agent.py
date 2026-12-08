@@ -138,6 +138,8 @@ class TaskStore:
                  [[key, revision, asdict(ref)] for (key, revision), ref in current_access().references.items()
                   if (key, revision) in current_access().dependencies]}
         value['_authority_generations']=[[key,rev,version] for (key,rev),version in current_access().generations.items() if (key,rev) in current_access().dependencies]
+        current_access().revalidate()
+        value['_external_sharing']=[[key,fingerprint,version] for (key,fingerprint),version in current_access().external_dependencies.items()]
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
     def get(self, task_id: str, *, owner: dict | None = None) -> dict | None:

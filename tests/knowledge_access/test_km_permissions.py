@@ -166,8 +166,22 @@ class BoundaryTests(unittest.TestCase):
         self.assertIsNone(view.in_use)
 
     def test_equipment_endpoint_returns_no_internal_data_on_authority_gap(self):
-        r=self.client.get('/api/equipment/status?query=fixture');self.assertEqual(r.status_code,503)
+        with patch('src.csit_access.authority_client') as authority:
+            authority.return_value.equipment_status.side_effect=AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')
+            r=self.client.get('/api/equipment/status?query=fixture')
+        self.assertEqual(r.status_code,503)
         self.assertEqual(set(r.json()),{'detail'});self.assertIn('無法確認',r.json()['detail'])
+
+    def test_equipment_endpoint_uses_context_and_rejects_frontend_subject(self):
+        from datetime import datetime, timezone
+        with patch('src.csit_access.authority_client') as authority:
+            authority.return_value.equipment_status.return_value=dict(equipmentId='EQ-1',equipmentName='Fixture',
+                model=None,isInUse=True,custodian='Fixture keeper',checkedAtUtc=datetime.now(timezone.utc).isoformat())
+            response=self.client.get('/api/equipment/status?query=EQ-1')
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(set(response.json()['items'][0]),{'equipment_id','name','model','in_use','custodian','checked_at'})
+            authority.return_value.equipment_status.assert_called_once_with(self.context.principal,'EQ-1')
+            self.assertEqual(self.client.get('/api/equipment/status?query=EQ-1&subject=other').status_code,422)
 
     def test_no_grant_disabled_anonymous_and_revoked(self):
         with patch('src.web_api.instance_auth_routes.verify_entry_session',side_effect=control.ControlAuthenticationError('invalid')):self.assertEqual(self.client.get('/api/auth/me').status_code,401)

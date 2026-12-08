@@ -167,10 +167,10 @@
   async function equipment(content) {
     document.documentElement.classList.add('km-equipment-limited');
     const time=document.querySelector('#page-updated');if(time){time.textContent='—';time.title='尚未取得權威即時資料';}
-    content.innerHTML='<section class="card"><h2>設備使用狀態查詢</h2><p>僅提供設備識別、目前是否有人使用及保管人。</p><form id="equipment-query"><label>設備名稱或型號 <input name="query" maxlength="100" autocomplete="off"></label> <button class="primary-button" type="submit">查詢</button></form><div id="equipment-result" role="status"></div></section>';
+    content.innerHTML='<section class="card"><h2>設備使用狀態查詢</h2><p>僅提供設備識別、目前是否有人使用及保管人。</p><form id="equipment-query"><label>設備 ID <input name="query" maxlength="100" autocomplete="off"></label> <button class="primary-button" type="submit">查詢</button></form><div id="equipment-result" role="status"></div></section>';
     document.querySelector('#workspace-tabs')?.replaceChildren();
     const result=content.querySelector('#equipment-result');
-    const load=async query=>{result.innerHTML=skeleton();try{await json('/api/equipment/status?query='+encodeURIComponent(query));result.innerHTML=errorPanel('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE');}catch(error){result.innerHTML=errorPanel(error);}};
+    const load=async query=>{if(!query.trim()){result.textContent='請輸入設備 ID；名稱或型號搜尋尚待權威來源。';return;}result.innerHTML=skeleton();try{const data=await json('/api/equipment/status?query='+encodeURIComponent(query));result.replaceChildren();for(const item of data.items){const card=document.createElement('div');card.className='card';for(const value of [item.name,item.model,item.in_use===true?'使用中':item.in_use===false?'未使用':'目前無法確認','保管人：'+(item.custodian||'目前無法確認'),'資料確認時間：'+(item.checked_at||'—')]){const line=document.createElement('p');line.textContent=value;card.append(line);}result.append(card);}}catch(error){result.innerHTML=errorPanel(error);}};
     content.querySelector('form').onsubmit=e=>{e.preventDefault();load(new FormData(e.currentTarget).get('query'));};await load('');
   }
   const skeleton=()=>'<div class="workspace-skeleton" role="status" aria-label="正在整理資料"><span></span><span></span><span></span></div>';

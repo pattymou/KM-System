@@ -29,7 +29,11 @@ class Permissions:
         roles = principal.roles
         if len(roles & {'CsitStaff','RdApplicant'}) != 1 or identity.get('role') not in {'user','admin'}:
             raise PermissionDenied('KM_ACCESS_UNCONFIRMED')
-        return cls('RdApplicant' in roles, identity['role'])
+        # Neither authority can promote the other: central User caps a local
+        # Admin grant; a central Admin still needs the existing Admin grant.
+        role = identity['role']
+        if principal.km_role == 'User': role = 'user'
+        return cls('RdApplicant' in roles, role)
 
     @property
     def zones(self): return RD_ZONES if self.external else ALL_ZONES

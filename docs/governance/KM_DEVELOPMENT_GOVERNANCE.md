@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-08 Owner 中央 KM Access 接線（優先適用）
+
+沿指定 CSIT／Shared Identity SHA 契約接入中央 KM 狀態、獨立角色與版本，同時保留既有 Control 綁定及 instance Grant；撤權、停用、過期、權威故障及身分不一致拒絕。DEV 僅保留契約允許的 NotConfigured 相容路徑，正式前須核准逐筆遷移並停用 fallback，不自行批量授權或修改真實角色。設備只接核准六欄即時投影、Session subject 不接受前端指定；KM 外部技術資訊重用來源 metadata／ACL，無共享核准或 lineage 拒絕。保留認證及歷史版本拒絕與已定案 UI。允許本次必要檢查、公開 Gate 後 Commit／普通 Push、原 3030 DEV 實際修改元件及必要 Control 執行路徑同步部署；不修改 CSIT、Shared Identity、Production、28443、不另建環境、不完整回歸。無合法 Session 時完成其餘工作並一次回報真實登入待辦，不以合成資料宣稱正式安全通過；憑證事件仍由管理方確認。
+
 ## 2026-12-08 Owner 正式上線前 DEV 權限隔離（優先適用）
 
 沿用 Shared Identity、既有 Control 啟用帳號／資料區 Grant 與 CSIT 權威身分、來源 ACL；補齊系統、專區、功能、部門及欄位限制。內部人員九專區，外部 RD 僅首頁及六專區；設備僅允許權威即時使用狀態與保管人投影，認證／歷史版本／中央 KM Access 等缺少契約時明確拒絕並集中回報。不憑帳號字串分類、不繼承 CSIT 管理員權限、不放寬來源與測試報告部門規則、不另建帳號庫。允許本次必要檢查、既有公開 Gate 後 Commit／普通 Push、原 3030 DEV 有修改的 Web 與既有入口配置部署；不切換 Production、不改上游系統、資料庫、其他 Runtime 或完整 E2E。合成測試與無合法 Session 的真實驗證限制須分別呈現，不宣稱正式上線條件已滿足。

@@ -153,8 +153,7 @@ async def me(request: Request):
     return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"], "permissions": request.state.km_permissions.public()}
 
 
-# This deliberately has no staff-token/full-asset fallback. Wire an approved
-# authority projection only after its contract is available and verified.
+# Only the approved six-field projection; no full-asset fallback.
 equipment_router = APIRouter(prefix='/api/equipment', tags=['Equipment status'])
 
 from datetime import datetime
@@ -175,7 +174,21 @@ class EquipmentStatusResponse(BaseModel):
 @equipment_router.get('/status', response_model=EquipmentStatusResponse)
 async def equipment_status(request: Request, query: str = ''):
     _identity(request)
-    raise HTTPException(503, '目前無法確認即時使用狀態與保管人（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）')
+    if set(request.query_params) - {'query'} or len(request.query_params.getlist('query')) > 1:
+        raise HTTPException(422, 'KM_EQUIPMENT_ID_REQUIRED')
+    from ..knowledge_access import current_access, AccessDenied
+    from ..csit_access import authority_client
+    context = current_access()
+    try:
+        context.revalidate()
+        value = await run_in_threadpool(authority_client().equipment_status, context.principal, query.strip())
+        context.revalidate()
+        return {'items':[dict(equipment_id=value['equipmentId'], name=value['equipmentName'],
+            model=value['model'] or '', in_use=value['isInUse'], custodian=value['custodian'], checked_at=value['checkedAtUtc'])]}
+    except AccessDenied as exc:
+        if str(exc)=='KM_SUBJECT_REVOKED': raise HTTPException(403,str(exc)) from None
+        if str(exc)=='KM_EQUIPMENT_ID_REQUIRED': raise HTTPException(422,str(exc)) from None
+        raise HTTPException(503, '目前無法確認（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）') from None
 
 
 router = APIRouter()

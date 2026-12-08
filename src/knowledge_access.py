@@ -24,6 +24,8 @@ class Principal:
     roles: frozenset[str]
     security_version: int
     authorization_version: int
+    km_role: str | None = None
+    km_authorization_version: int | None = None
 
     @classmethod
     def from_verified_claims(cls, issuer, subject, profile):
@@ -39,7 +41,12 @@ class Principal:
                     or ("Admin" in roles and "CsitStaff" not in roles)
                     or any(type(v) not in (int, str) or not str(v).isdigit() for v in versions)):
                 raise ValueError()
-            return cls(issuer, subject, account, department, roles, *map(int, versions))
+            km_role, km_version = profile.get('km_role'), profile.get('km_authorization_version')
+            if (km_role is None) != (km_version is None): raise ValueError()
+            if km_role is not None and (km_role not in {'User','Admin'} or type(km_version) not in (int,str)
+                                       or not str(km_version).isdigit() or int(km_version)<1): raise ValueError()
+            return cls(issuer, subject, account, department, roles, *map(int, versions), km_role,
+                       int(km_version) if km_version is not None else None)
         except (KeyError, TypeError, ValueError, AttributeError):
             raise AccessDenied("KM_SUBJECT_AUTHORITY_UNAVAILABLE") from None
 
@@ -69,6 +76,8 @@ class AccessContext:
     permissions: object | None = field(default=None, compare=False)
     resolve_zones: Callable | None = field(default=None, compare=False)
 
+    external_dependencies: dict = field(default_factory=dict, compare=False)
+
     def register(self, source_key, revision, reference):
         old = self.references.get((source_key, revision))
         if old is not None and old != reference:
@@ -88,6 +97,8 @@ class AccessContext:
     def revalidate(self):
         if not self.verify_subject(self.principal):
             raise AccessDenied("KM_SUBJECT_REVOKED")
+        from .external_sharing import revalidate
+        revalidate(self.external_dependencies)
         for source_key, revision in tuple(self.dependencies):
             self.require(source_key, revision)
 
@@ -161,7 +172,7 @@ def permits(source_key, revision):
 
 def subject_stamp():
     p = current_access().principal
-    return [p.issuer, p.subject, p.security_version, p.authorization_version]
+    return [p.issuer, p.subject, p.security_version, p.authorization_version, p.km_role, p.km_authorization_version]
 
 
 def revalidate_result(value):
@@ -172,6 +183,10 @@ def revalidate_result(value):
         raise AccessDenied("KM_CACHED_AUTHORITY_STALE")
     if any(not isinstance(value.get(k),list) for k in ('_authority_sources','_authority_references','_authority_generations')):
         raise AccessDenied('KM_CACHED_SOURCE_MANIFEST_REQUIRED')
+    from .external_sharing import revalidate
+    external={(key,fingerprint):version for key,fingerprint,version in value.get('_external_sharing',[])}
+    revalidate(external)
+    current_access().external_dependencies.update(external)
     from .csit_access import ResourceRef
     for key, revision, ref in value.get("_authority_references", []):
         current_access().register(key, revision, ResourceRef(**ref))

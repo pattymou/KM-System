@@ -14,7 +14,7 @@ function catalog(u){
  const total=documents.length,page=Number(u.searchParams.get('page')||1),page_size=3;
  return {zone:{id:u.searchParams.get('zone'),label:'文件與知識分類'},instance_id:instance,total,page,page_size,documents:documents.slice((page-1)*page_size,page*page_size),facets:dimensions.map(([key,label])=>({key,label,values:[[rows[0].classification_values[key][0],7]]})),overview:{sources,zones:zones.map(([id,label])=>({id,label,ok:true,current:7,history:1,week:2,items:[{...doc,revision_id:'fixture-'+id}]}))}};
 }
-let external=false;let guideMode='normal';let feedState='normal',feedDelay=1200;const attached=[];let rcaOutage=false;let instance='da40',grants=['da40','test'],authenticated=true,unavailable=false,revoke=false,snapshotAge=0,delay=200;
+let equipmentState='unavailable';let external=false;let guideMode='normal';let feedState='normal',feedDelay=1200;const attached=[];let rcaOutage=false;let instance='da40',grants=['da40','test'],authenticated=true,unavailable=false,revoke=false,snapshotAge=0,delay=200;
 const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
 (async()=>{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const context=await browser.newContext({viewport:{width:1440,height:1000}});
@@ -25,7 +25,7 @@ const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
   const api=u.pathname.startsWith('/api/')||u.pathname.startsWith('/_control/')||u.pathname.startsWith('/oidc/');
   if(api){
    calls.push({path:u.pathname,query:u.search,body:req.postData()?(req.headers()['content-type']?.includes('application/json')?req.postDataJSON():'multipart'):null});let data={};
-   if(u.pathname==='/api/equipment/status')return route.fulfill({status:503,json:{detail:'KM_EQUIPMENT_AUTHORITY_UNAVAILABLE'}});
+   if(u.pathname==='/api/equipment/status')return equipmentState==='unavailable'?route.fulfill({status:503,json:{detail:'KM_EQUIPMENT_AUTHORITY_UNAVAILABLE'}}):route.fulfill({json:{items:[{equipment_id:'EQ-1',name:'合成設備',model:'MODEL-UI',in_use:equipmentState==='busy',custodian:'合成保管人',checked_at:'2026-12-08T01:00:00Z'}]}});
    if(u.pathname==='/api/knowledge/updates'){
     await new Promise(r=>setTimeout(r,feedDelay));
     if(feedState==='unavailable')return route.fulfill({status:503,json:{detail:'KM_SOURCE_AUTHORITY_UNAVAILABLE'}});
@@ -107,10 +107,13 @@ const assets=[],calls=[],errors=[],failures=[],snapshots=new Map();let browser;
  await page.getByRole('link',{name:'測試報告差異分析',exact:true}).click();await page.getByText('MODEL-LAYOUT',{exact:true}).waitFor();
  await page.locator('#primary-nav [data-km-nav=equipment]').waitFor();assert.equal(await page.locator('#primary-nav [data-km-nav]').count(),7);await capture('06-external-report-comparison');
  await page.locator('#primary-nav [data-km-nav=cert]').click();await page.getByText(/KM_CERTIFICATION_AUTHORITY_UNAVAILABLE/).waitFor();await capture('03-certification-authority-gap');
- await page.locator('#primary-nav [data-km-nav=equipment]').click();await page.getByRole('heading',{name:'設備使用狀態查詢'}).waitFor();await page.getByText(/KM_EQUIPMENT_AUTHORITY_UNAVAILABLE/).waitFor();
+ await page.locator('#primary-nav [data-km-nav=equipment]').click();await page.getByRole('heading',{name:'設備使用狀態查詢'}).waitFor();await page.getByText(/請輸入設備 ID/).waitFor();
  assert.equal(await page.locator('#agent-question,.workspace-tab,.kb-document-table').count(),0);
  await page.locator('#equipment-query input').fill('MODEL-UI');await page.getByRole('button',{name:'查詢',exact:true}).click();await page.getByText(/KM_EQUIPMENT_AUTHORITY_UNAVAILABLE/).waitFor();await capture('04-external-equipment-unknown');
  assert(calls.some(c=>c.path==='/api/equipment/status'&&c.query.includes('MODEL-UI')));
+ equipmentState='busy';await page.locator('#equipment-query input').fill('EQ-1');await page.getByRole('button',{name:'查詢',exact:true}).click();await page.locator('#equipment-result').getByText('使用中',{exact:true}).waitFor();await page.getByText('保管人：合成保管人',{exact:true}).waitFor();await capture('07-equipment-live-busy');
+ equipmentState='free';await page.getByRole('button',{name:'查詢',exact:true}).click();await page.locator('#equipment-result').getByText('未使用',{exact:true}).waitFor();
+ assert(!calls.filter(c=>c.path==='/api/equipment/status').some(c=>c.query.includes('subject')));
  await page.goto('https://km-ux.example.test/zones/lab/#/ai');await page.getByText(/KM_ZONE_ACCESS_DENIED/).waitFor();assert.equal(await page.locator('#agent-question').count(),0);await capture('05-hidden-zone-denied');
  await page.goto('https://km-ux.example.test/hub/#documents');await page.getByText(/KM_ZONE_ACCESS_DENIED/).waitFor();assert.equal(await page.locator('.kb-document-table').count(),0);
  assert(!calls.slice(externalStart).some(c=>c.path.startsWith('/api/zones/lab/')),JSON.stringify(calls.slice(externalStart).filter(c=>c.path.startsWith('/api/zones/lab/'))));

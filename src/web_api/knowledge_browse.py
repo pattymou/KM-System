@@ -162,11 +162,22 @@ def _csit_documents(names):
     return list(unique.values())
 
 
+def _external_zone(metadata):
+    # Existing adapters are WiFi sources unless their source metadata explicitly
+    # supplies another supported zone. Classification can only narrow an ACL.
+    from ..csit_integration_v1.zones import zone_id_for_name
+    value=metadata.get('topic_zone')
+    return zone_id_for_name(value) if value else 'wifi'
+
+
 def _external_documents(key,history):
     context=_context.get()
-    if context is not None and context.permissions is not None and context.permissions.external:
-        return [], {'status':'denied','label':'外部技術匯入來源尚缺核准共享權威資料（KM_EXTERNAL_SHARING_UNCONFIRMED）'}
-    if key not in {'all','wifi'}:return [],{'status':'not_configured','label':'此專區尚無核准外部來源'}
+    external_rd = context is not None and context.permissions is not None and context.permissions.external
+    if external_rd:
+        import os
+        if not os.getenv('KM_EXTERNAL_SHARING_POLICY_FILE'):
+            return [], {'status':'denied','label':'外部技術來源尚缺逐筆共享核准與 lineage（KM_EXTERNAL_SHARING_UNCONFIRMED）'}
+    if key not in {'all','wifi','mobile','broadband'}:return [],{'status':'not_configured','label':'此專區尚無核准外部來源'}
     documents=[];state={'status':'ok','label':SOURCE_LABELS['external']}
     try:
         importer=wifi._importer()
@@ -179,7 +190,7 @@ def _external_documents(key,history):
             documents.append({**doc,'source_group':'external','source_kind':'wifi_package','source_label':'外部技術文件（既有匯入）',
                 'summary':doc.get('summary') or '', 'classification_values':project(doc,domain=ZONE_BY_ID['wifi'],source_group='external',document_type=doc.get('document_role') or '技術文件'),
                 'detail_url':url,'chunks_url':url+'/chunks?count=8','origin_url':_safe_url(doc.get('source_url') or doc.get('url')),
-                'source_note':'沿用目前資料區既有 WiFi 套件及讀取規則。','_zone_id':'wifi'})
+                'source_note':'沿用目前資料區既有技術來源及讀取規則。','_zone_id':_external_zone(doc)})
     except (HTTPException,RuntimeError,OSError,ValueError):
         state={'status':'partial','label':'外部文件尚未匯入或暫時無法讀取'}
     try:
@@ -194,9 +205,18 @@ def _external_documents(key,history):
                 'version_label':'','analysis_eligible':True,'summary':str(item.get('excerpt') or item.get('summary') or '')[:4000],
                 'source_group':'external','source_kind':'daily_digest','source_label':'每日擷取外部技術資訊','origin_url':url,
                 'classification_values':project(item,domain=ZONE_BY_ID['wifi'],source_group='external',document_type='外部動態'),
-                'source_note':wifi.digest_feed.EXTERNAL_NOTE,'_zone_id':'wifi','_analysis_text':item['title']+'\n'+str(item.get('excerpt') or '')})
+                'source_note':wifi.digest_feed.EXTERNAL_NOTE,'_zone_id':_external_zone(item),'_analysis_text':item['title']+'\n'+str(item.get('excerpt') or '')})
         state['last_updated']=digest.get('generated_at')
     except (OSError,ValueError,TypeError):state={'status':'partial','label':'外部動態暫時無法讀取'}
+    documents=[d for d in documents if d['_zone_id'] in {'wifi','mobile','broadband'} and (key=='all' or d['_zone_id']==key)]
+    if external_rd:
+        from ..external_sharing import authorize
+        approved=[]
+        for doc in documents:
+            try: approved.append(authorize(doc))
+            except AccessDenied: continue
+        documents=approved
+        if not approved: state={'status':'denied','label':'外部技術來源尚缺逐筆共享核准與 lineage（KM_EXTERNAL_SHARING_UNCONFIRMED）'}
     # The same feed article may appear through more than one configured source.
     return list({(d['source_kind'],d['revision_id']):d for d in documents}.values()),state
 

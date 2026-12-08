@@ -163,13 +163,77 @@ class AuthorityClient:
         except AccessDenied: raise
         except Exception: raise AccessDenied("KM_SUBJECT_AUTHORITY_UNAVAILABLE") from None
 
+    def km_access(self, subject):
+        try:
+            UUID(subject)
+            value = self.get(f"identities/{subject}/km-access-status")
+            if (value['subject'] != subject or value['kmAccessStatus'] not in {'Active','Disabled','Pending','NotConfigured'}
+                or type(value['isActive']) is not bool or type(value['csitAccessActive']) is not bool
+                or value['identityCategory'] not in {'CsitStaff','RdApplicant'}
+                or not isinstance(value['account'],str) or not value['account'].strip()
+                or not isinstance(value['department'],str) or not value['department'].strip()
+                or type(value['securityVersion']) is not int or value['securityVersion'] < 1): raise ValueError()
+            for field in ('kmAuthorizationVersion','csitAuthorizationVersion'):
+                if value[field] is not None and (type(value[field]) is not int or value[field]<1): raise ValueError()
+            checked = datetime.fromisoformat(value['checkedAtUtc'].replace('Z','+00:00'))
+            if not -5 <= (datetime.now(timezone.utc)-checked).total_seconds() <= 60: raise ValueError()
+            return value
+        except AccessDenied: raise
+        except Exception: raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
+
     def verify(self, principal):
-        value = self.identity(principal.subject)
-        return (value["account"].strip().casefold() == principal.account.casefold()
-                and value["department"].strip().casefold() == principal.department.casefold()
-                and value["securityVersion"] == principal.security_version
-                and value["authorizationVersion"] == principal.authorization_version
-                and (value["accessScope"] in principal.roles))
+        import os
+        value = self.km_access(principal.subject)
+        common = (value['account'].strip().casefold() == principal.account.casefold()
+            and value['department'].strip().casefold() == principal.department.casefold()
+            and value['securityVersion'] == principal.security_version
+            and value['identityCategory'] in principal.roles)
+        if not common: return False
+        status = value['kmAccessStatus']
+        if status == 'NotConfigured':
+            compatible = (os.getenv('KM_CENTRAL_ACCESS_LEGACY_FALLBACK','false').lower() == 'true'
+                and value['csitAccessActive'] is True and principal.km_role is None
+                and principal.km_authorization_version is None and value['kmRole'] is None
+                and value['kmAuthorizationVersion'] is None
+                and value['csitAuthorizationVersion'] == principal.authorization_version)
+            if not compatible: return False
+            # In the locked upstream contract isActive denotes explicit KM
+            # eligibility, so NotConfigured is false even for active accounts.
+            # Only the original uncached identity authority can establish the
+            # account/CSIT eligibility required for this migration exception.
+            legacy = self.identity(principal.subject)
+            return (legacy['account'].strip().casefold()==principal.account.casefold()
+                and legacy['department'].strip().casefold()==principal.department.casefold()
+                and legacy['securityVersion']==principal.security_version
+                and legacy['authorizationVersion']==principal.authorization_version
+                and legacy['accessScope'] in principal.roles)
+        # Disabled/Pending never fall back to a previously valid Control grant.
+        return (status == 'Active' and value['isActive'] is True and value['kmRole'] in {'User','Admin'}
+            and value['kmRole'] == principal.km_role
+            and value['kmAuthorizationVersion'] is not None
+            and value['kmAuthorizationVersion'] == principal.km_authorization_version
+            and principal.authorization_version == (value['csitAuthorizationVersion']
+                if value['csitAccessActive'] else value['kmAuthorizationVersion']))
+
+    def equipment_status(self, principal, equipment_id):
+        from urllib.parse import quote
+        if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        # Exact ID only. No full-asset DTO or client-supplied subject fallback.
+        if not isinstance(equipment_id,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',equipment_id):
+            raise AccessDenied('KM_EQUIPMENT_ID_REQUIRED')
+        value = self.get('equipment/'+quote(equipment_id,safe='')+'/live-status', {'subject':principal.subject})
+        fields={'equipmentId','equipmentName','model','isInUse','custodian','checkedAtUtc'}
+        try:
+            if (not isinstance(value,dict) or set(value)!=fields or value['equipmentId']!=equipment_id
+                or type(value['isInUse']) is not bool
+                or any(not isinstance(value[k],str) or not value[k].strip() for k in ('equipmentName','custodian'))
+                or (value['model'] is not None and not isinstance(value['model'],str))): raise ValueError()
+            checked=datetime.fromisoformat(value['checkedAtUtc'].replace('Z','+00:00'))
+            if not -5 <= (datetime.now(timezone.utc)-checked).total_seconds() <= 60: raise ValueError()
+        except (KeyError,ValueError,TypeError,AttributeError):
+            raise AccessDenied('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE') from None
+        if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        return value
 
     def grant(self, principal, ref, source_key, revision):
         policy = self.policy(ref)
@@ -206,3 +270,12 @@ def authority_client():
     from .csit_integration_v1.report_publication import ReportPublication
     connect = lambda: psycopg.connect(settings.db_url)
     return AuthorityClient(settings.csit_base_url, ClientCredentialsProvider(settings), PolicyFence(connect), publication=ReportPublication(connect))
+
+
+@lru_cache(maxsize=1)
+def central_client():
+    """Control uses the same approved M2M client without a source-policy DB."""
+    from .csit_integration_v1.config import Settings
+    from .csit_integration_v1.auth import ClientCredentialsProvider
+    settings=Settings.from_env()
+    return AuthorityClient(settings.csit_base_url, ClientCredentialsProvider(settings), None)

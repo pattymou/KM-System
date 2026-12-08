@@ -98,9 +98,26 @@ def _identity(request: Request) -> dict:
         user = ControlRegistry.from_environment().get_user(str(claims["sub"]))
         if not user or user.status != "active" or user.session_epoch != int(claims.get("epoch", 0)):
             raise ControlAuthenticationError("session revoked")
-        return {**claims, "admin": user.is_admin}
+        principal = _central_identity(user.user_id)
+        return {**claims, "admin": user.is_admin and (principal is None or principal.km_role == 'Admin'
+                or principal.km_role is None)}
     except (ControlError, ControlAuthenticationError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=401, detail="KM Control login required") from exc
+
+
+def _central_identity(user_id):
+    from .knowledge_access import Principal, AccessDenied
+    from .csit_access import central_client
+    issuer = os.getenv('KM_OIDC_ISSUER', '')
+    if not issuer: return None  # Non-OIDC installations retain local Control.
+    try:
+        binding = ControlRegistry.from_environment().bound_identity_for_user(user_id, issuer)
+        if not binding: raise AccessDenied('KM_SOURCE_IDENTITY_BINDING_REQUIRED')
+        principal = Principal.from_verified_claims(issuer, binding['subject'], json.loads(binding['profile_json']))
+        if not central_client().verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        return principal
+    except (AccessDenied, KeyError, ValueError, TypeError):
+        raise HTTPException(403, 'KM_CENTRAL_ACCESS_DENIED') from None
 
 
 def _admin(request: Request) -> dict:
@@ -192,6 +209,7 @@ async def oidc_client_jwks():
 
 @oidc_router.get("/oidc/callback", include_in_schema=False)
 async def oidc_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+    from .knowledge_access import Principal, AccessDenied
     if error or not code or not state:
         raise HTTPException(status_code=401, detail="OIDC authorization was denied")
     settings = _oidc_settings()
@@ -213,6 +231,9 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
         logger.info("oidc_e2e trace=%s step=id_token_validation result=PASS signature=PASS issuer=PASS audience=PASS nonce=PASS expiry=PASS jwks=PASS", trace)
         stage = "identity_mapping"
         profile = settings.profile(claims)
+        from .csit_access import central_client
+        principal = Principal.from_verified_claims(settings.issuer, str(claims['sub']), profile)
+        if not central_client().verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
         # Only field presence is logged; neither tokens nor claim values enter logs.
         logger.info("oidc_e2e trace=%s step=profile_claims present=%s", trace,
                     ",".join(sorted(field for field, value in profile.items() if value is not None)))
@@ -221,7 +242,7 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
         logger.info("oidc_e2e trace=%s step=claim_names names=%s", trace, ",".join(sorted(claim_names)))
         identity = registry.upsert_external_identity(settings.issuer, str(claims["sub"]), profile)
         logger.info("oidc_e2e trace=%s step=identity_mapping result=PASS key=iss_sub binding_status=%s binding_reference=%s", trace, identity["binding_status"], identity["identity_id"])
-    except (OIDCError, ControlError, ControlAuthenticationError):
+    except (OIDCError, ControlError, ControlAuthenticationError, AccessDenied):
         logger.warning("oidc_e2e trace=%s step=%s result=FAIL", trace, stage)
         raise HTTPException(status_code=401, detail="OIDC authentication failed") from None
     if identity["binding_status"] == "bound" and identity["user_id"]:
