@@ -41,19 +41,23 @@ class CentralOnlyTests(unittest.TestCase):
             KM_CONTROL_SESSION_SIGNING_KEY=secrets.token_urlsafe(40),KM_ENTRY_SESSION_SIGNING_KEY=secrets.token_urlsafe(40),
             KM_ENABLED_INSTANCE_IDS='da40,test',KM_INSTANCE_ID='da40',KM_CONTROL_PUBLIC_ORIGIN='https://km.example.test',
             KM_DEV_PUBLIC_ORIGIN='https://km.example.test',KM_DA40_PUBLIC_ORIGIN='https://km.example.test',
-            KM_TEST_PUBLIC_ORIGIN='https://km.example.test',KM_CENTRAL_INSTANCE_POLICY_FILE=str(self.path/'scope.json'),
+            KM_TEST_PUBLIC_ORIGIN='https://km.example.test',KM_DEPLOYMENT_POLICY_FILE=str(self.path/'scope.json'),KM_DEPLOYMENT_ID='synthetic-dev',
+            KM_DEPLOYMENT_KIND='dev',KM_DEVELOPER_ACCESS_POLICY_FILE=str(self.path/'developers.json'),
             KM_CENTRAL_ACCESS_LEGACY_FALLBACK='true')
         self.env=patch.dict(os.environ,env);self.env.start();self.addCleanup(self.env.stop)
         for name in ['central_client','authority_client']:
             patcher=patch('src.csit_access.'+name,return_value=self.client);patcher.start();self.addCleanup(patcher.stop)
         self.policy=dict(schema_version=1,policy_version=1,approved_by='SyntheticOwner',approval_evidence='Synthetic-only',
             expires_at=(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
-            bindings=[dict(issuer=self.who.issuer,subject=self.who.subject,instances=['da40'])])
+            deployment_id='synthetic-dev',environment='dev',issuer=self.who.issuer,instance_id='da40')
+        self.developers={**self.policy,'developers':[dict(issuer=self.who.issuer,subject=self.who.subject)]}
+        for field in ['environment','issuer','instance_id']:self.developers.pop(field)
         self.write_policy()
         self.registry=control.ControlRegistry.from_environment()
 
     def write_policy(self):
         path=self.path/'scope.json';path.write_text(json.dumps(self.policy));path.chmod(0o600)
+        path=self.path/'developers.json';path.write_text(json.dumps(self.developers));path.chmod(0o600)
 
     def login(self):
         snapshot=central.snapshot(self.who.issuer,self.who.subject,self.profile)
@@ -89,16 +93,13 @@ class CentralOnlyTests(unittest.TestCase):
         with self.assertRaises(control.ControlError):self.registry.authenticate(old.username,'anything')
         with self.assertRaises(control.ControlError):self.registry.validate_entry_claims(old.user_id,'test','admin',old.session_epoch)
 
-    def test_missing_scope_never_infers_da40_or_test_from_active_or_role(self):
-        with patch.dict(os.environ,{'KM_CENTRAL_INSTANCE_POLICY_FILE':''}):
-            user,claims=self.login()
-            self.assertEqual(central.authorize(claims)[1],())
-            self.assertEqual(self.registry.grants_for(user.user_id),[])
-            for instance in ['da40','test']:
-                with self.assertRaises(control.ControlError):self.registry.create_central_login_code(user,instance,claims)
-        self.policy['bindings']=[];self.write_policy()
-        self.assertEqual(self.login()[1]['role'],'user')
-        self.assertEqual(self.registry.grants_for(user.user_id),[])
+    def test_missing_deployment_or_developer_policy_never_infers_access(self):
+        for key in ['KM_DEPLOYMENT_POLICY_FILE','KM_DEVELOPER_ACCESS_POLICY_FILE']:
+            with patch.dict(os.environ,{key:''}):
+                with self.assertRaises(AccessDenied):self.login()
+        self.developers['developers']=[];self.write_policy()
+        with self.assertRaisesRegex(AccessDenied,'KM_DEV_ACCESS_DENIED'):self.login()
+        self.assertEqual(self.registry.list_users(),[])
 
     def test_notconfigured_pending_disabled_and_outage_never_use_legacy_fallback(self):
         self.registry.bootstrap_admin('legacy',secrets.token_urlsafe(20))
@@ -164,11 +165,11 @@ class CentralOnlyTests(unittest.TestCase):
         context.revalidate();self.value['kmAccessStatus']='Disabled'
         with self.assertRaises(AccessDenied):context.revalidate()
         self.value=copy.deepcopy(self.state)
-        self.policy['policy_version']=2;self.policy['bindings'][0]['instances']=['test'];self.write_policy()
+        self.policy['policy_version']=2;self.write_policy()
         with self.assertRaises(AccessDenied):central.authorize(claims,'da40')
         user,new=self.login()
-        self.assertEqual(self.registry.grants_for(user.user_id),[dict(instance_id='test',role='user')])
-        self.assertEqual({g['instance_id'] for g in self.registry.grants_for(user.user_id)},{'test'})
+        self.assertEqual(self.registry.grants_for(user.user_id),[dict(instance_id='da40',role='user')])
+        self.assertEqual({g['instance_id'] for g in self.registry.grants_for(user.user_id)},{'da40'})
 
     def test_invalid_expired_and_writable_scope_policy_fail_closed(self):
         for patcher in [dict(expires_at='2000-01-01T00:00:00Z'),dict(approved_by=''),dict(policy_version=0)]:
@@ -177,6 +178,62 @@ class CentralOnlyTests(unittest.TestCase):
             self.policy=original
         self.write_policy();(self.path/'scope.json').chmod(0o666)
         with self.assertRaises(AccessDenied):self.login()
+
+    def test_production_uses_deployment_scope_without_per_user_grants(self):
+        self.policy['environment']='production';self.write_policy()
+        with patch.dict(os.environ,{'KM_DEPLOYMENT_KIND':'production','KM_DEVELOPER_ACCESS_POLICY_FILE':''}):
+            user,claims=self.login()
+            self.assertEqual(central.authorize(claims)[1],('da40',))
+            self.assertEqual(self.registry.list_external_identities(),[])
+            with self.assertRaises(AccessDenied):central.authorize(claims,'test')
+            self.policy['instance_id']='test';self.write_policy()
+            with patch.dict(os.environ,{'KM_INSTANCE_ID':'test'}),self.assertRaises(AccessDenied):self.login()
+
+    def test_dev_membership_is_independent_of_km_admin_and_csit_staff(self):
+        self.value.update(identityCategory='CsitStaff',kmRole='Admin')
+        self.profile.update(csit_roles='CsitStaff Admin',km_role='Admin')
+        self.developers['developers']=[];self.write_policy()
+        with self.assertRaisesRegex(AccessDenied,'KM_DEV_ACCESS_DENIED'):self.login()
+
+    def test_developer_revocation_invalidates_existing_code_session_and_context(self):
+        user,claims=self.login();claims.update(epoch=user.session_epoch,instance_id='da40')
+        code=self.registry.create_central_login_code(user,'da40',claims)
+        context=source_context(claims)
+        self.developers['developers']=[];self.write_policy()
+        with self.assertRaises(AccessDenied):context.revalidate()
+        with self.assertRaises(control.ControlError):self.registry.consume_central_login_code(code,'da40')
+        with self.assertRaises(control.ControlError):self.registry.validate_entry_claims(user.user_id,'da40','user',user.session_epoch,claims)
+
+    def test_deployment_identity_issuer_and_runtime_plane_must_match(self):
+        _,claims=self.login()
+        for key,value in [('KM_DEPLOYMENT_ID','other-dev'),('KM_DEPLOYMENT_KIND','production'),('KM_INSTANCE_ID','test')]:
+            with self.subTest(key=key),patch.dict(os.environ,{key:value}),self.assertRaises(AccessDenied):
+                central.authorize(claims)
+        self.policy['issuer']='https://other.example.test';self.write_policy()
+        with self.assertRaises(AccessDenied):self.login()
+
+    def test_malformed_and_expired_developer_policies_are_denied(self):
+        original=copy.deepcopy(self.developers)
+        for changed in [dict(deployment_id='other'),dict(expires_at='2000-01-01T00:00:00Z'),
+                        dict(developers=[{'issuer':self.who.issuer,'subject':'invalid'}]),
+                        dict(developers=original['developers']*2),dict(approved_by=''),
+                        dict(developers=[{**original['developers'][0],'role':'Admin'}])]:
+            self.developers={**original,**changed};self.write_policy()
+            with self.subTest(changed=changed),self.assertRaises(AccessDenied):self.login()
+        self.developers=original;self.write_policy();(self.path/'developers.json').chmod(0o666)
+        with self.assertRaises(AccessDenied):self.login()
+
+    def test_legacy_instance_policy_cannot_authorize_without_deployment_policy(self):
+        with patch.dict(os.environ,{'KM_DEPLOYMENT_POLICY_FILE':'','KM_CENTRAL_INSTANCE_POLICY_FILE':str(self.path/'scope.json')}):
+            with self.assertRaises(AccessDenied):self.login()
+
+    def test_policy_owner_symlink_and_nonregular_files_fail_closed(self):
+        (self.path/'linked.json').symlink_to(self.path/'scope.json')
+        os.mkfifo(self.path/'fifo')
+        for file in ['linked.json','fifo']:
+            with patch.dict(os.environ,{'KM_DEPLOYMENT_POLICY_FILE':str(self.path/file)}),self.assertRaises(AccessDenied):self.login()
+        with patch.dict(os.environ,{'KM_POLICY_OWNER_UID':'invalid'}),self.assertRaises(AccessDenied):self.login()
+        with patch.dict(os.environ,{'KM_POLICY_OWNER_UID':str(os.geteuid())}):self.assertEqual(self.login()[1]['role'],'user')
 
     def test_control_routes_retire_local_management_and_complete_central_callback(self):
         from src import control_auth_routes as routes
@@ -196,6 +253,8 @@ class CentralOnlyTests(unittest.TestCase):
             self.assertEqual(response.status_code,303)
             response=client.get('/api/auth/me');self.assertEqual(response.status_code,200)
             self.assertFalse(response.json()['is_admin']);self.assertEqual(response.json()['instances'],[dict(instance_id='da40',role='user')])
+            self.assertEqual(response.json()['entry_instance'],'da40')
+            self.assertEqual(client.post('/api/auth/select-instance',json=dict(instance_id='test')).status_code,403)
             selected=client.post('/api/auth/select-instance',json=dict(instance_id='da40'))
             self.assertEqual(selected.status_code,200)
             code=parse_qs(urlsplit(selected.json()['redirect_url']).query)['code'][0]
@@ -212,6 +271,25 @@ class CentralOnlyTests(unittest.TestCase):
                 response=client.get('/api/auth/me')
             self.assertEqual(response.status_code,503)
             self.assertEqual(response.json(),{'detail':'KM_CENTRAL_AUTHORITY_UNCONFIRMED'})
+
+    def test_oidc_callback_explains_missing_or_denied_dev_admission_without_projection(self):
+        from src import control_auth_routes as routes
+        app=FastAPI();app.include_router(routes.oidc_router)
+        settings=Mock(issuer=self.who.issuer,client_auth_method='client_secret_basic')
+        settings.exchange_code.return_value={'id_token':'synthetic-only'}
+        settings.validate_id_token.return_value={**self.profile,'sub':self.who.subject}
+        settings.profile.return_value=self.profile
+        for members,expected in [(None,503),([],403)]:
+            self.developers['developers']=members;self.write_policy()
+            state,_,_=self.registry.create_oidc_transaction()
+            with TestClient(app,base_url='https://km.example.test') as client:
+                client.cookies.set(routes.TRANSACTION_COOKIE,hashlib.sha256(state.encode()).hexdigest(),path='/oidc/')
+                with patch.object(routes,'_oidc_settings',return_value=settings):
+                    response=client.get('/oidc/callback',params=dict(code='synthetic-only',state=state),follow_redirects=False)
+                self.assertEqual(response.status_code,expected)
+                self.assertIn('開發',response.text)
+                self.assertNotIn(routes.CONTROL_COOKIE,client.cookies)
+            self.assertEqual(self.registry.list_users(),[])
 
     def test_web_callback_uses_immutable_central_snapshot(self):
         from src.web_api.instance_auth_routes import router as web_routes, InstanceAuthMiddleware

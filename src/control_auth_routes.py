@@ -219,7 +219,18 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
                        and all(char.isalnum() or char in "_:/.-" for char in key)]
         logger.info("oidc_e2e trace=%s step=claim_names names=%s", trace, ",".join(sorted(claim_names)))
         logger.info("oidc_e2e trace=%s step=central_projection result=PASS",trace)
-    except (OIDCError,ControlError,ControlAuthenticationError,AccessDenied):
+    except AccessDenied as exc:
+        logger.warning("oidc_e2e trace=%s step=%s result=FAIL",trace,stage)
+        if str(exc).startswith(('KM_DEV_ACCESS_','KM_DEPLOYMENT_POLICY_')):
+            denied=str(exc)=='KM_DEV_ACCESS_DENIED'
+            message=('此開發網站僅供已核准開發人員使用。中央 KM 使用資格不包含開發網站准入權。' if denied
+                     else '此網站的部署或開發人員准入政策尚未確認，暫時無法進入。請聯絡部署管理方；不需另建 KM 帳號或設定個別資料區授權。')
+            response=HTMLResponse("<!doctype html><html lang='zh-Hant'><meta charset='utf-8'><title>KM 網站准入</title><h1>目前無法進入 KM</h1><p>"+message+"</p><a href='/login.html'>返回登入</a></html>",
+                                  status_code=403 if denied else 503,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
+            _clear_km_cookies(response)
+            return response
+        raise HTTPException(401,'KM_CENTRAL_ACCESS_DENIED') from None
+    except (OIDCError,ControlError,ControlAuthenticationError):
         logger.warning("oidc_e2e trace=%s step=%s result=FAIL",trace,stage)
         raise HTTPException(401,'KM_CENTRAL_ACCESS_DENIED') from None
     response=RedirectResponse(url='/login.html',status_code=303,headers={'Referrer-Policy':'no-referrer','Cache-Control':'no-store'})
@@ -324,8 +335,8 @@ async def me(request: Request):
     allowed=set(instances)&_enabled_instance_ids()
     return dict(user_id=claims['sub'],is_admin=claims['role']=='admin',
         instances=[dict(instance_id=i,role=claims['role']) for i in sorted(allowed)],
-        enabled_instances=sorted(_enabled_instance_ids()),
-        authorization_status='confirmed' if allowed else 'KM_INSTANCE_SCOPE_UNCONFIRMED')
+        entry_instance=next(iter(allowed)) if len(allowed)==1 else None,
+        authorization_status='confirmed' if len(allowed)==1 else 'KM_DEPLOYMENT_POLICY_UNAVAILABLE')
 
 
 class SourceCredentialInput(BaseModel):

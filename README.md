@@ -8,7 +8,7 @@
 
 ## 首頁流程與專區導覽
 
-KM 入口自動沿原 Shared Identity 驗證工作階段，優先選擇上次仍有權限的資料區，否則使用第一個已授權資料區；不再停在第二個登入／資料區選擇頁。主畫面不提供資料區選擇 UI，底層仍保留原資料區授權、上下文及跨區隔離；無授權或服務異常時明確失敗，不自動放權。原帳號與資料區管理連結不再出現在入口。
+KM 入口沿 Shared Identity 與中央 KM Active 驗證工作階段，使用伺服器部署政策決定的單一資料區，不讀瀏覽器上次選區或要求個別 Control Grant。DEV 另需已核准開發人員 Subject Allowlist，中央 User／Admin 不自動取得 DEV／TEST。主畫面不提供資料區選擇 UI，來源與部門 ACL 維持；缺政策、撤權或服務異常明確拒絕。詳見[使用資格與專區隔離](docs/KM_ACCESS_CAPABILITIES.md)及[Production 最小部署方案](docs/KM_PRODUCTION_DEPLOYMENT_PLAN.md)。
 
 知識中樞、專區、文件及既有功能頁使用同一個深青藍 Layout 元件，品牌固定為 KM／CSIT 知識管理系統／Knowledge Management。頁首只顯示目前頁名、精簡更新時間與重新讀取；完整左側主導覽保留節點及捲動位置。九專區預設進入原知識助理，水平 Tabs 依助理、文件、總覽、專屬功能排列；明確功能路由及書籤仍優先，測試報告差異分析等既有入口保留。
 

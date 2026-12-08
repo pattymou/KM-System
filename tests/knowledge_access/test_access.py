@@ -325,7 +325,7 @@ class BoundaryTests(unittest.TestCase):
         with TestClient(KnowledgeBoundary(self.app)) as client:
             response = client.get("/api/zones/fixture/overview")
             self.assertEqual(response.status_code, 403)
-            self.assertEqual(response.json()["detail"], "KM_SOURCE_IDENTITY_BINDING_REQUIRED")
+            self.assertEqual(response.json()["detail"], "KM_CENTRAL_SESSION_REQUIRED")
             self.assertEqual(client.get("/health").status_code, 200)
 
     def test_legacy_websocket_cannot_bypass_http_authorization(self):

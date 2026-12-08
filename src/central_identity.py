@@ -1,4 +1,4 @@
-"""Thin Shared Identity session and approved instance-policy adapter.
+"""Shared Identity sessions with deployment-owned data scope and DEV admission.
 
 Legacy users/bindings/grants are history, never an identity or eligibility source.
 """
@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import uuid
 
@@ -22,32 +23,64 @@ def user_id(principal):
         [AUTH_SOURCE, principal.issuer, str(uuid.UUID(principal.subject))], separators=(',',':'))))
 
 
-def instance_policy(principal):
-    """No scope is inferred from central Active, user class or old grants."""
-    configured = os.getenv('KM_CENTRAL_INSTANCE_POLICY_FILE','')
-    if not configured:
-        return (), 'unconfigured'
+def _policy_file(setting, error):
+    """Only administrator-controlled regular files are policy inputs."""
     try:
-        path=Path(configured)
-        if not path.is_file() or path.stat().st_mode & 0o022: raise ValueError()
-        raw=path.read_bytes()
+        path=Path(os.environ[setting])
+        if not path.is_absolute(): raise ValueError()
+        descriptor=os.open(path,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+        with os.fdopen(descriptor,'rb') as stream:
+            metadata=os.fstat(stream.fileno())
+            owner=int(os.getenv('KM_POLICY_OWNER_UID',str(os.geteuid())))
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o022
+                or owner<0 or metadata.st_uid not in {0,owner}): raise ValueError()
+            raw=stream.read(1024*1024+1)
         if len(raw)>1024*1024: raise ValueError()
         value=json.loads(raw)
-        if value['schema_version']!=1 or type(value['policy_version']) is not int or value['policy_version']<1:
+        if (type(value['schema_version']) is not int or value['schema_version']!=1
+            or type(value['policy_version']) is not int or value['policy_version']<1):
             raise ValueError()
-        if not value['approved_by'] or not value['approval_evidence']: raise ValueError()
+        if any(not isinstance(value[k],str) or not value[k].strip()
+               for k in ['approved_by','approval_evidence']): raise ValueError()
         expires=datetime.fromisoformat(value['expires_at'].replace('Z','+00:00'))
         if expires<=datetime.now(timezone.utc): raise ValueError()
-        rows=value['bindings']
-        if not isinstance(rows,list): raise ValueError()
-        matches=[row for row in rows if row['issuer']==principal.issuer and row['subject']==principal.subject]
-        if len(matches)>1: raise ValueError()
-        instances=matches[0]['instances'] if matches else []
-        if (not isinstance(instances,list) or any(type(x) is not str for x in instances)
-            or len(set(instances))!=len(instances) or not set(instances)<=VALID_INSTANCE_IDS): raise ValueError()
-        return tuple(sorted(instances)), hashlib.sha256(raw).hexdigest()
+        return value,hashlib.sha256(raw).hexdigest()
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
-        raise AccessDenied('KM_INSTANCE_POLICY_UNAVAILABLE') from None
+        raise AccessDenied(error) from None
+
+
+def instance_policy(principal):
+    """A deployment has one data plane; central Active never grants DEV access."""
+    value,receipt=_policy_file('KM_DEPLOYMENT_POLICY_FILE','KM_DEPLOYMENT_POLICY_UNAVAILABLE')
+    try:
+        deployment=os.environ['KM_DEPLOYMENT_ID']
+        kind=os.environ['KM_DEPLOYMENT_KIND']
+        instance=value['instance_id']
+        if (not deployment or kind not in {'dev','production'}
+            or value['deployment_id']!=deployment or value['environment']!=kind
+            or type(instance) is not str or instance not in VALID_INSTANCE_IDS
+            or (kind=='production' and instance=='test')
+            or value['issuer']!=principal.issuer
+            or value['issuer']!=os.environ['KM_OIDC_ISSUER']
+            or ('KM_INSTANCE_ID' in os.environ and os.environ['KM_INSTANCE_ID']!=instance)):
+            raise ValueError()
+    except (KeyError,TypeError,ValueError):
+        raise AccessDenied('KM_DEPLOYMENT_POLICY_MISMATCH') from None
+    if kind=='dev':
+        admission,admission_receipt=_policy_file('KM_DEVELOPER_ACCESS_POLICY_FILE','KM_DEV_ACCESS_POLICY_REQUIRED')
+        try:
+            rows=admission['developers']
+            if (admission['deployment_id']!=deployment or not isinstance(rows,list)
+                or any(set(row)!={'issuer','subject'} or row['issuer']!=value['issuer']
+                       or str(uuid.UUID(row['subject']))!=row['subject'] for row in rows)
+                or len({row['subject'] for row in rows})!=len(rows)):
+                raise ValueError()
+        except (KeyError,TypeError,ValueError,AttributeError):
+            raise AccessDenied('KM_DEV_ACCESS_POLICY_REQUIRED') from None
+        if not any(row['issuer']==principal.issuer and row['subject']==principal.subject for row in rows):
+            raise AccessDenied('KM_DEV_ACCESS_DENIED')
+        receipt+=':'+admission_receipt
+    return (instance,),receipt
 
 
 def snapshot(issuer, subject, profile):

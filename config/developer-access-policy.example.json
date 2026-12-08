@@ -4,5 +4,6 @@
   "approved_by": "",
   "approval_evidence": "",
   "expires_at": "",
-  "bindings": []
+  "deployment_id": "example-dev",
+  "developers": []
 }

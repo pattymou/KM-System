@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "policy_version": 1,
+  "approved_by": "",
+  "approval_evidence": "",
+  "expires_at": "",
+  "deployment_id": "example-dev",
+  "environment": "dev",
+  "issuer": "https://identity.example.test",
+  "instance_id": "da40"
+}

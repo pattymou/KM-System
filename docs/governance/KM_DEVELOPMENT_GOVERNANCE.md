@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-08 Owner 部署範圍與使用資格分離（優先適用）
+
+中央 KM Active 與 User／Admin 為唯一使用資格及角色來源；資料區改由受控伺服器部署政策決定，每一部署固定一個資料區，不再要求逐人 DA40／TEST 或 Control Grant。底層 Registry／Grant 僅自動技術投影；不讀舊 Grant 授權、不由前端、URL 或瀏覽器儲存值選區。DEV 必須另有可信任開發人員准入政策，中央正式資格、內部分類或 Admin 不自動取得 DEV／TEST；缺政策維持拒絕並集中回報。TEST 保留開發用途，Production 禁止使用 TEST 資料區。部署政策、准入或中央版本變更拒絕舊 Session／背景結果，來源與部門 ACL、外部七入口及內部十一入口維持。允許本輪相關開發、針對性檢查、公開 Gate 後 Commit／普通 Push、原 DEV 有修改元件部署與主機唯讀資源盤點。Production 僅規劃，未經 Owner 核准不得建立正式網站、容器、資料庫、Client 或改上游。
+
 ## 2026-12-08 Owner 統一帳號來源最終決議（優先適用）
 
 原本地帳號全部不遷移，取消帳號核身及舊管理者中央核准準備。Shared Identity 是唯一使用者帳號來源，中央 KM Access 是唯一系統資格及 User／Admin 角色來源；Disabled、Pending、NotConfigured 與權威故障拒絕，CSIT eligibility fallback 永久停用。底層 Registry／Grant 只作權威身分與核准 instance 政策的技術投影，不由舊本地帳號、角色或 Grant 授權；不要求第二次創帳號或手動身分綁定，不建立新管理頁。缺少資料區權威契約／核准政策則拒絕資料區，不擅授 DA40／TEST。停止本地密碼登入、註冊及重複帳號管理入口，舊 Session 失效；保留歷史帳號、稽核、文件 owner 與關聯，不刪表／資料、不影響服務 M2M。允許本輪必要程式／安全檢查、公開發布 Gate 後 Commit／普通 Push、原 3030 DEV 有修改的 Web／Control 同步部署；不重建環境、全回歸或修改上游與 Production。真實登入與範圍缺口須如實回報，不再安排舊帳號遷移。

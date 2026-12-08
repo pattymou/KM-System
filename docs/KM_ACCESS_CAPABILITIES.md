@@ -21,13 +21,13 @@ HTTP、WebSocket、靜態頁面入口與 API 都需要檢查。舊未適配來�
 
 OIDC callback 以精確 `(issuer, sub)` 產生獨立技術 user ID，不按帳名／Email 連結舊帳號。投影不可登入的密碼欄位、中央角色與核准資料區；不改舊 external binding。Control／entry Session 保存登入時的身分、兩套版本及政策收據；重新登入不能替舊 Cookie 或工作升權。一次性登入碼沿原表，60 秒、雜湊、單次消耗及 instance audience；版本快照經用途分離的驗證式加密，避免明文身分進 URL。每次後續受保護操作仍重驗中央狀態、scope 及來源 ACL。
 
-### 資料區權威最小缺口
+### 部署固定範圍與開發人員准入
 
-目前鎖定契約只有中央 KM 資格／角色／版本，沒有 DA40／TEST 的授權範圍。Active 不表示所有 instance 均可用。中央需補充或確認可信政策：精確 subject 的允許 instance 集合、政策版本／撤銷語義、可信確認時間，以及與 KM authorization version 的一致性。這是資料區政策，不是再次建立 KM 使用資格。
+中央契約維持資格、角色及版本，不要求增加逐人資料區欄位。`KM_DEPLOYMENT_POLICY_FILE` 指定每一部署唯一的 `instance_id`，並核對 `KM_DEPLOYMENT_ID`、`KM_DEPLOYMENT_KIND`、精確 issuer 與資料端 `KM_INSTANCE_ID`；缺值、不符或過期拒絕。Production 不允許 `test`。範本見 [部署政策](../config/deployment-policy.example.json)。底層 Grant 自動投影，不能獨立授權，不需人工建立、綁定或逐人選區。
 
-程式保留 `KM_CENTRAL_INSTANCE_POLICY_FILE` 受控部署政策投影入口，供已核准範圍接線。格式見 `config/central-instance-policy.example.json`：核准證據、版本、到期、精確 issuer／subject 與 instances；沒有角色欄位，不從舊 Grant 匯入。讀取不快取，政策變更使舊 Session 拒絕並需新登入。檔案須受控且唯讀掛載至 Control 與 Web；空白範本沒有任何可用授權。
+DEV 另須 `KM_DEVELOPER_ACCESS_POLICY_FILE` 的有效准入政策，依精確 issuer／subject 核對已核准開發人員。這是開發網站准入名單，沒有角色或資料區欄位；所有獲准開發人員使用同一部署固定範圍，管理者不重授 Control Grant。中央 KM Admin 或 CSIT 內部身分不能代替准入。範本見 [開發准入政策](../config/developer-access-policy.example.json)。缺少合法政策拒絕並回報 `KM_DEV_ACCESS_POLICY_REQUIRED`，非成員拒絕 `KM_DEV_ACCESS_DENIED`；不得將舊帳號或 binding 自動當作開發人員。
 
-本輪沒有核准範圍可填入，Runtime 不設定此政策。中央 Active 可完成身分登入，但 `instances=[]` 且回報 `KM_INSTANCE_SCOPE_UNCONFIRMED`，資料區選擇與讀取拒絕；不要求管理者改到 KM 建帳號或綁定。待中央補足契約或正式核准共同部署政策後，沿此投影銜接，不新增帳號管理介面。
+兩種政策均須有版本、核准者、核准依據與到期時間，使用受控唯讀掛載。程式只接受絕對路徑、root 或受控 `KM_POLICY_OWNER_UID` 所擁有且群組／其他人不可寫的普通檔案，拒絕 symlink；未設定 UID 時使用執行身分，容器須核對主機檔案 UID。每次重新讀取，政策或准入名單改變後舊 Session、一次性碼及背景 context 失效。`KM_CENTRAL_INSTANCE_POLICY_FILE` 的逐人資料區舊模式不再使用，沒有 fallback。登入頁只使用後端回傳的單一 `entry_instance`，不讀取舊 localStorage 選區；竄改 select-instance 仍須通過相同政策及資料端 audience 檢查。部署政策只縮限資料平面，不取代來源 ACL。
 
 ## 設備與外部技術資訊
 
@@ -39,7 +39,7 @@ CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技�
 
 ## 正式上線前仍未解除的條件
 
-- 補足中央資料區授權契約／核准部署政策，驗證中央資格可用且不跨 DA40／TEST；不再執行舊帳號遷移。
+- 完成 DEV 開發人員可信准入政策；獨立 Production 的部署政策與身分介接另經核准。驗證中央資格可用且不跨部署／TEST，不要求中央逐人資料區 Grant 或舊帳號遷移。
 - 用合法真實 Session 完成內部、RD-A、RD-B、KM-only、無資格／撤權的登入、部門隔離、停用、故障、設備及 RAG／引用／快取檢查。合成測試不代表正式安全通過。
 - 提供需要共享的 KM 外部來源核准證據；缺 lineage／核准維持拒絕。
 - 設備名稱／型號搜尋仍缺權威識別來源。
