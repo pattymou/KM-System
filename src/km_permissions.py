@@ -72,7 +72,7 @@ class Permissions:
             asset=bool(re.search(r'\.(?:js|css|svg|png|jpe?g|ico|woff2?|ttf)$',path))
             if path not in pages and not asset:raise PermissionDenied('KM_FUNCTION_ACCESS_DENIED')
         if self.external and parsed.fragment=='documents':raise PermissionDenied('KM_GLOBAL_ACCESS_DENIED')
-        if path in {'/upload','/admin','/admin/chunks','/admin/report-reviews','/skills','/wifi8-import.html','/control-admin.html'} and self.km_role!='admin':
+        if path in {'/upload','/admin','/admin/chunks','/admin/report-reviews','/skills','/control-admin.html'} and self.km_role!='admin':
             raise PermissionDenied('KM_MAINTENANCE_ACCESS_DENIED')
 
     def http(self, path, query='', method='GET', websocket=False):
@@ -85,7 +85,10 @@ class Permissions:
             self.zone(match[1] or 'wifi');return
         management=path.startswith(('/admin', '/upload', '/api/upload', '/api/ui/upload', '/skills', '/api/skills', '/_control/api/admin', '/api/admin/','/api/agent/v1/reports','/api/wifi8/import','/api/dev-upload/','/da40/api/dev-upload/','/test/api/dev-upload/'))
         management=management or (path in {'/api/wifi8/packages','/api/wifi8/auto-check','/api/wifi8/quality-schedule'} and method not in {'GET','HEAD'})
-        if management and (self.external or self.km_role!='admin'):raise PermissionDenied('KM_MAINTENANCE_ACCESS_DENIED')
+        delegated=path.startswith(('/api/dev-upload/','/da40/api/dev-upload/','/test/api/dev-upload/')) or path in {'/api/wifi8/packages','/api/wifi8/auto-check','/api/wifi8/quality-schedule'}
+        # Installed sidecars/importers retain their own explicit capability or
+        # importer checks; general zone membership does not grant them access.
+        if management and (self.external or (self.km_role!='admin' and not delegated)):raise PermissionDenied('KM_MAINTENANCE_ACCESS_DENIED')
         # These legacy endpoints do not carry source manifests. A verified
         # session is not permission to proxy raw history, graphs or CSIT data.
         if path.startswith(('/api/legacy/', '/api/csit/', '/api/csit-assistants', '/api/openclaw/', '/api/export/')) or path in {'/ws','/api/files','/files','/api/document','/api/category-files','/api/category-stats','/stats','/hybrid-status'}:

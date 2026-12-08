@@ -39,6 +39,12 @@ class CapabilityTests(unittest.TestCase):
         p.http('/api/knowledge/catalog','zone=wifi')
         with self.assertRaises(AccessDenied):p.http('/api/knowledge/catalog','zone=wifi&zone=lab')
 
+    def test_existing_import_and_sidecar_capabilities_are_not_replaced(self):
+        internal=Permissions(False,'user');rd=Permissions(True,'user')
+        for path in ['/api/dev-upload/config','/api/wifi8/packages']:
+            internal.http(path,method='POST')  # Native capability/importer guard still applies.
+            with self.assertRaises(AccessDenied):rd.http(path,method='POST')
+
     def test_department_reports_and_cases_no_grant_bypass(self):
         for kind in ['TestReport','VerificationApplicationAttachment']:
             for department,allowed in [('RD-A',True),('RD-B',False)]:
