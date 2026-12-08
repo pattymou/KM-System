@@ -316,7 +316,11 @@ async def reject_oidc_binding(identity_id: str, payload: BindingRejection, reque
 async def me(request: Request):
     claims=_identity(request)
     from .central_identity import authorize
-    _,instances=authorize(claims)
+    from .knowledge_access import AccessDenied
+    try:
+        _,instances=authorize(claims)
+    except AccessDenied:
+        raise HTTPException(503,'KM_CENTRAL_AUTHORITY_UNCONFIRMED') from None
     allowed=set(instances)&_enabled_instance_ids()
     return dict(user_id=claims['sub'],is_admin=claims['role']=='admin',
         instances=[dict(instance_id=i,role=claims['role']) for i in sorted(allowed)],

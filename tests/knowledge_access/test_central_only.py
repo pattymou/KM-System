@@ -203,6 +203,16 @@ class CentralOnlyTests(unittest.TestCase):
             self.value['kmAccessStatus']='Disabled'
             self.assertEqual(client.get('/api/auth/me').status_code,401)
 
+    def test_control_me_authority_failure_during_response_fails_closed(self):
+        from src import control_auth_routes as routes
+        user,claims=self.login();app=FastAPI();app.include_router(routes.router)
+        with TestClient(app,base_url='https://km.example.test') as client:
+            client.cookies.set(routes.CONTROL_COOKIE,control.issue_control_session(user,claims))
+            with patch.object(self.client,'verify',side_effect=[True,AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')]):
+                response=client.get('/api/auth/me')
+            self.assertEqual(response.status_code,503)
+            self.assertEqual(response.json(),{'detail':'KM_CENTRAL_AUTHORITY_UNCONFIRMED'})
+
     def test_web_callback_uses_immutable_central_snapshot(self):
         from src.web_api.instance_auth_routes import router as web_routes, InstanceAuthMiddleware
         user,claims=self.login();code=self.registry.create_central_login_code(user,'da40',claims)
