@@ -200,7 +200,7 @@ async def equipment_search(request: Request, q: str, page: int = 1, pageSize: in
         context.revalidate()
         return value
     except AccessDenied as exc:
-        if str(exc)=='KM_SUBJECT_REVOKED': raise HTTPException(403,str(exc)) from None
+        if str(exc) in {'KM_SUBJECT_REVOKED','KM_EQUIPMENT_ACCESS_DENIED'}: raise HTTPException(403,str(exc)) from None
         if str(exc)=='KM_EQUIPMENT_QUERY_REQUIRED': raise HTTPException(422,str(exc)) from None
         raise HTTPException(503,'目前無法確認（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）') from None
 
@@ -219,7 +219,7 @@ async def equipment_status(request: Request, query: str = ''):
         return {'items':[dict(equipment_id=value['equipmentId'], name=value['equipmentName'],
             model=value['model'] or '', in_use=value['isInUse'], custodian=value['custodian'], checked_at=value['checkedAtUtc'])]}
     except AccessDenied as exc:
-        if str(exc)=='KM_SUBJECT_REVOKED': raise HTTPException(403,str(exc)) from None
+        if str(exc) in {'KM_SUBJECT_REVOKED','KM_EQUIPMENT_ACCESS_DENIED'}: raise HTTPException(403,str(exc)) from None
         if str(exc)=='KM_EQUIPMENT_ID_REQUIRED': raise HTTPException(422,str(exc)) from None
         raise HTTPException(503, '目前無法確認（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）') from None
 

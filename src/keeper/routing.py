@@ -86,16 +86,11 @@ def _object_kind(question, operation, model):
 
 
 def _time(question, model, now=None):
-    local = (now or datetime.now(ZoneInfo('Asia/Taipei'))).astimezone(ZoneInfo('Asia/Taipei'))
-    relative = next(((word, days) for word, days in [('後天', 2), ('明天', 1), ('今天', 0), ('tomorrow', 1), ('today', 0)] if word in question.lower()), None)
-    date = (local.date() + timedelta(days=relative[1])).isoformat() if relative else None
-    explicit = re.search(r'\b\d{4}-\d{2}-\d{2}\b', question)
-    if explicit:
-        try: date = datetime.strptime(explicit[0], '%Y-%m-%d').date().isoformat()
-        except ValueError: pass
-    period = next((p for p in ('上午', '下午', '晚上', '早上', '中午') if p in question), None)
-    raw = _literal(model.get('time_text'), question) or ''.join([relative[0] if relative else '', period or '']) or next((t for t in ('目前','現在','now','currently') if t in question.lower()), '')
-    return {'text': raw, 'date': date, 'period': period, 'timezone': 'Asia/Taipei'}
+    from ..zone_pages.time_context import time_context
+    value=time_context(question,now=now)
+    return {'text': _literal(model.get('time_text'),question) or value['relative_text']+(value['period'] or ''),
+            'date':value['date_start'],'period':value['period'],'timezone':value['timezone'],
+            'context':value}
 
 
 def _card(zone, reason):

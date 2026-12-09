@@ -75,16 +75,30 @@ def split_followups(reply: str) -> tuple[str, list[str]]:
 
 def grounding(answer: str, cited_text: str, n_sources: int, n_current: int) -> dict[str, Any]:
     body = REF.sub("", answer)
-    claims = [ln for ln in re.split(r"\n+|(?<=[。！？])(?!\[S)", answer) if len(ln.strip()) >= 8 and not ln.strip().startswith(("|", "#"))]  # a reference after the full stop belongs to its sentence
+    claims = [ln for ln in re.split(r"\n+|(?<=[。！？])(?!\[S)", answer) if len(ln.strip()) >= 8 and not ln.strip().startswith("#") and not re.fullmatch(r"[| :\-]+",ln.strip())]  # a reference after the full stop belongs to its sentence
     cited = [ln for ln in claims if REF.search(ln)]
     values = [n for n in NUMBER.findall(body) if len(n.replace(",", "").replace(".", "")) >= 2]
     haystack = cited_text.replace(",", "")
     plain = lambda v: (v.rstrip("0").rstrip(".") if "." in v else v).replace(",", "")        # "454.0" is the data's "454"
     missing = [v for v in dict.fromkeys(values) if v.replace(",", "") not in haystack and plain(v) not in haystack]
-    return {"summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
+    unsupported=[ln for ln in claims if not REF.search(ln)]
+    return {"status":"insufficient" if unsupported or missing else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
                         "values_verified": sum(1 for v in values if v not in missing), "values_not_found": sum(1 for v in values if v in missing),
                         "similarity_enabled": False, "sources": {"wfa": n_sources, "current": n_current, "total": n_sources}},
-            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]}
+            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]}
+
+
+def evidence_state(kind, answer=''):
+    from copy import deepcopy
+    value=deepcopy(NO_CLAIMS);value['status']=kind;value['evidence_types']={kind:1}
+    if kind=='model_general_knowledge':
+        value['summary']['claims']=len([x for x in re.split(r'\n+|[。！？]',answer) if len(x.strip())>=8])
+        value['summary']['claims_general_knowledge']=value['summary']['claims']
+        if value['summary']['claims']:
+            value['flagged']=[{'kind':'model_general_knowledge','text':'模型一般知識，未經KM文件驗證','reasons':['model_general_knowledge']}]
+    if kind in {'system_time','live_api'}:
+        value['summary']['claims']=value['summary']['claims_tool_data']=1
+    return value
 
 
 FOLLOWUP = re.compile(r'^(?:那|它|他|這|該|剛|前|再|還有|比較一下|what about|and |then )',re.I)
@@ -93,18 +107,9 @@ METADATA = re.compile(r'文件版本|目前版本|處理狀態|入庫狀態|處�
 DIRECT = re.compile(r'原文|逐字|直接引用|不要分析',re.I)
 
 
-def query_strategy(question, *, numeric_available=False):
-    """Fixed routing; a model cannot add tools, SQL, hops or unbounded retries."""
-    parts=[x.strip() for x in re.split(r'[？?；;]|同時|另外|並且',question) if x.strip()]
-    queries=list(dict.fromkeys([question,*parts]))[:3] if len(parts)>1 else [question]
-    graph=bool(GRAPH_WORDS.search(question) or re.search(r'原因|解決方法|多跳|multi.hop',question,re.I))
-    numeric=bool(numeric_available and (NUMERIC.search(question) or re.search(r'案子|專案|案件|測試案例|任務|project|task',question,re.I)))
-    metadata=bool(METADATA.search(question))
-    return {'queries':queries,'mode':'hybrid','graph':graph,'numeric':numeric,'metadata':metadata,
-            'direct':bool(DIRECT.search(question) or (metadata and not numeric and not graph and len(queries)==1)),
-            'strategy':'bounded_multi_source' if len(queries)>1 or graph or numeric else 'direct_retrieval',
-            'tools':['qdrant']+(['neo4j'] if graph else [])+(['timescale'] if numeric else [])+(['metadata'] if metadata else []),
-            'max_searches':3,'max_tool_steps':8,'max_graph_hops':3,'max_model_attempts':2,'retry_rounds':0,'time_budget_seconds':90}
+def query_strategy(question, *, numeric_available=False, **kwargs):
+    from .planning import query_plan
+    return query_plan(question,numeric_available=numeric_available,**kwargs)
 
 
 def fuse_hits(rankings, limit=PASSAGES):
@@ -148,21 +153,78 @@ class TaskStore:
             return None
         value=json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
         if owner is not None and value.get('owner') != owner:return None
+        grounding_value=value.get('grounding') or {}
+        summary=grounding_value.get('summary') or {}
+        if summary.get('claims',0)>(summary.get('claims_cited',0)+summary.get('claims_tool_data',0)) and not grounding_value.get('flagged'):
+            value['grounding']={**grounding_value,'status':'insufficient','flagged':[{'kind':'no_source','text':'此舊回答存在未附依據的句子','reasons':['no_source']}]}
+        from .planning import general_enabled
+        if value.get('evidence_summary',{}).get('answer_kind')=='general_knowledge' and not general_enabled():
+            raise AccessDenied('KM_GENERAL_KNOWLEDGE_DISABLED')
+        if value.get('evidence_summary',{}).get('answer_kind')=='live_api':
+            from datetime import datetime,timezone
+            for item in value.get('live_result',{}).get('items',[]):
+                checked=datetime.fromisoformat(item['checkedAtUtc'].replace('Z','+00:00'))
+                if not -5<=(datetime.now(timezone.utc)-checked).total_seconds()<=60:raise AccessDenied('KM_LIVE_RESULT_EXPIRED')
         return revalidate_result(value)
 
 
 class ZoneAgent:
-    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None):
+    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None):
         self.catalog, self.complete, self.clock, self.stats = catalog, complete, clock, stats   # stats: zone_pages.stats.ReportStats, for the zones that hold test reports
         self.graph_search = graph_search
         self.metadata_search = metadata_search
+        self.planner_complete = planner_complete
+        from datetime import datetime, timezone
+        self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict]) -> list[dict]:
+    def _simple(self,task_id,owner,question,plan,executor,text,kind,status,started,emit):
+        current_access().revalidate()
+        state='system_time' if kind=='system_time' else 'live_api' if kind=='live_api' else 'not_applicable'
+        result={'task_id':task_id,'owner':owner,'status':'completed','question':question,'answer_main':text,'citations':[],
+                'stop_reason':status,'generation_status':'not_requested','query_plan':plan,'time_context':plan['time_context'],
+                'tool_results':executor.events,'trace':executor.events,'grounding':evidence_state(state),
+                'evidence_summary':{'answer_kind':kind,'live_api_results':int(kind=='live_api'),'system_time':int(kind=='system_time')},
+                '_authority_sources':[],'_authority_passages':[],
+                'extension':{'related':'','followups':[]},'elapsed_ms':int((self.clock()-started)*1000)}
+        emit({'type':'delta','text':text});return result
+
+    def _general(self,task_id,owner,question,plan,executor,started,emit):
+        prompt="""你回答公開的一般技術知識。只能回答下列已通過伺服器檢查的公開技術問題。
+不得回答公司文件、部門報告、公司測試數值、設備狀態、預約或案件進度；不得聲稱查過 KM 文件。
+不使用文件引用、頁碼、來源名稱、網址或 [S] 編號。不猜當前日期；需要時採提供的系統時間。
+以繁體中文直接解釋原理和通用方法，明確區分可能隨版本不同的細節。
+精確條文、規格版本、認證要求及數值限制若未經權威來源核對，不能聲稱已驗證；說明需核對權威來源。
+沒有把握就明說，不假造。請勿輸出查詢規劃或 JSON。"""
+        messages=[{'role':'system','content':prompt+'\n系統時間：'+json.dumps(plan['time_context'],ensure_ascii=False)},
+                  {'role':'user','content':plan['public_question']}]
+        reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
+        main,_=split_followups(reply)
+        if not main.strip():
+            result=self._simple(task_id,owner,question,plan,executor,'模型未提供可用的一般技術回答，請稍後再試。','status','model_unavailable',started,emit)
+            result['generation_status']='unavailable';return result
+        main=REF.sub('',main)
+        main=re.sub(r'\[([^]\n]+)\]\(https?://[^)]+\)',r'\1',main)
+        text='模型一般知識，未經KM文件驗證。\n\n'+main
+        if plan['mixed']:text+='\n\n企業資料部分僅能依當前來源授權與證據查詢，未以模型知識推論。'
+        text+='\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
+        result=self._simple(task_id,owner,question,plan,executor,text,'general_knowledge','general_knowledge_unverified',started,emit)
+        result['generation_status']='completed';result['grounding']=evidence_state('model_general_knowledge',main)
+        result['evidence_summary']['general_knowledge']=True
+        return result
+
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False) -> list[dict]:
         context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}，{p.get('evidence_kind','document_fact')}）\n{p['content'][:p.get('limit', MAX_PASSAGE_CHARS)]}" + ('\n入庫原文要點：'+p['compiled_summary'][:300] if p.get('compiled_summary') else '') for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
         turns = []
-        return [{"role": "system", "content": SYSTEM.format(zone=zone_label)}, *turns, {"role": "user", "content": f"資料：\n{context}\n\n問題：{question}"}]
+        system=SYSTEM.format(zone=zone_label)
+        if allow_general:
+            system=system.replace('只能根據下列「資料」回答，不可使用資料以外的知識或推測。','優先根據下列資料回答；一般公開技術問題可依下方模式規則回答。')
+            system=system.replace('不要補上一般常識或建議。','依下方模式規則處理。')
+            system+='\n本題已通過公開技術檢查。若資料不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用文件引用、頁碼或聲稱已核實規範；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。資料足夠時第一行「MODE:SOURCES」，並依資料引用。'
+        system+='\n可信任系統時間（不是文件證據，不可要求使用者補已解析日期）：'+json.dumps(time_context or {},ensure_ascii=False)
+        return [{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}\n\n問題：{question}'}]
+
 
     def _ask(self, task_id: str, question: str, owner: dict, ask: dict, started: float, emit: Callable[[dict], None]) -> dict[str, Any]:
         """A question back (technology, kind of report, or project): each option is a follow-up that repeats the question with the choice added, so the next turn is complete."""
@@ -182,6 +244,9 @@ class ZoneAgent:
         with rag_budget(budget):
             result=self._answer(**kwargs,budget=budget)
             budget.check();result['budget']=budget.public()
+            result['_authority_zone']=kwargs.get('zone_label')
+            from .time_context import finish_context
+            if result.get('time_context'):result['time_context']=finish_context(result['time_context'],self.wall_clock())
             return result
 
     def _answer(self, *, task_id: str, zone_label: str, zone_names: list[str], question: str, history: list[dict], owner: dict, file_records: dict[str, dict],
@@ -191,23 +256,59 @@ class ZoneAgent:
         previous=trusted_previous if trusted_previous and (FOLLOWUP.search(question) or (str(trusted_previous.get('stop_reason','')).startswith('clarification') and len(question)<=80)) else None
         if previous:revalidate_result(previous)
         asked=(previous['question'][:500]+'\n接續問題：'+question) if previous else question
-        plan=query_strategy(asked,numeric_available=with_stats)
-        if with_graph:plan['graph']=True
+        plan=query_strategy(asked,numeric_available=with_stats,complete=self.planner_complete,now=self.wall_clock(),attachments=bool(file_records))
+        from .time_context import time_context
+        plan['time_context']=time_context(question,now=self.wall_clock(),previous=previous.get('time_context') if previous else None)
+        from .tools import ToolExecutor
+        executor=ToolExecutor(plan,budget)
+        if with_graph and plan['strategy'] not in {'live_business','system_time'}:
+            plan['graph']=True
+            if 'neo4j' not in plan['tools']:plan['tools'].append('neo4j')
         emit({'type':'tool','label':'規劃查詢：'+'、'.join(plan['tools'])})
         budget.check()
+        if plan['denied'] and not plan['mixed']:
+            return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
+        if plan['denied'] and plan['mixed'] and plan['general_allowed'] and self.complete is not None:
+            return self._general(task_id,owner,question,plan,executor,started,emit)
+        if plan['strategy']=='system_time':
+            value=executor.call('system_time',{},lambda:plan['time_context'])
+            resolved=value['date_start'] or value['now'][:10]
+            text='依伺服器 Asia/Taipei 時間，'+(value['relative_text']+'是 ' if value['relative_text'] else '目前日期時間為 ')+ (resolved if value['date_start'] else value['now'])+'。'
+            return self._simple(task_id,owner,question,plan,executor,text,'system_time','ok',started,emit)
+        if plan['strategy']=='live_business':
+            if plan['operation']!='equipment_live_status':
+                text=plan['capability_limitation'] or '此即時業務能力尚未接入 KM，無法確認。'
+                if plan['time_context']['date_start']:text+='\n已解析日期：'+plan['time_context']['date_start']+'（Asia/Taipei）。'
+                return self._simple(task_id,owner,question,plan,executor,text,'status','capability_unavailable',started,emit)
+            from .tools import equipment_lookup
+            value=equipment_lookup(plan,executor)
+            result=self._simple(task_id,owner,question,plan,executor,value['answer'],'live_api' if value['status']=='ok' else 'status',value['status'],started,emit)
+            result['live_result']={'status':value['status'],'items':value['items']}
+            return result
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
-        consult = self.stats.consult(asked, []) if plan['numeric'] and self.stats is not None and self.complete is not None else None
+        consult = executor.call('timescale',{'query':asked},lambda:self.stats.consult(asked, [])) if plan['numeric'] and self.stats is not None and self.complete is not None else None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             result=self._ask(task_id,question,owner,consult['ask'],started,emit)
-            result.update(_authority_zone=zone_label,query_plan=plan,_authority_passages=[])
+            result.update(_authority_zone=zone_label,query_plan=plan,time_context=plan['time_context'],tool_results=executor.events,_authority_passages=[])
+            result['grounding']=evidence_state('not_applicable')
+            result['generation_status']='not_requested'
             return result
-        trace = [{"tool": "search_documents"}]
-        emit({"type": "tool", "label": "搜尋專區文件"})
-        rankings=[]
-        for query in plan['queries']:
-            budget.check()
-            rankings.append(self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode']))
+        trace = []
+        rankings=[];retrieval=[]
+        if 'qdrant' in plan['tools']:
+            emit({'type':'tool','label':'搜尋專區文件'})
+            for query in plan['queries']:
+                budget.check()
+                try:
+                    found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode']))
+                except RuntimeError as exc:
+                    if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
+                    retrieval.append({'status':'source_unavailable'});break
+                rankings.append(found)
+                diagnostic=self.catalog.search_diagnostics() if callable(getattr(self.catalog,'search_diagnostics',None)) else {'status':'matched' if found else 'no_visible_match'}
+                retrieval.append(diagnostic)
+            trace.append({'tool':'search_documents','status':retrieval[-1]['status'] if retrieval else 'not_run'})
         hits=fuse_hits(rankings)
         for hit in hits:access.require(hit['doc']['_source_key'],hit['doc']['revision_id'])
         budget.check()
@@ -228,7 +329,7 @@ class ZoneAgent:
             passages+=previous.get('_authority_passages',[])[:3]
         if plan['metadata'] and self.metadata_search is not None:
             budget.check()
-            passages=self.metadata_search([h['doc'] for h in hits])+passages
+            passages=executor.call('metadata',{},lambda:self.metadata_search([h['doc'] for h in hits]))+passages
         graph=[]
         if self.graph_search is not None and plan['graph']:
             emit({"type":"tool", "label":"查詢來源授權的知識圖譜"})
@@ -237,7 +338,7 @@ class ZoneAgent:
                 doc = hit['doc']; key = doc['_source_key']
                 if key not in graph_docs: graph_docs[key] = {**doc, '_evidence_text':''}
                 graph_docs[key]['_evidence_text'] += '\n' + hit['chunk']['content']
-            graph = self.graph_search(asked, list(graph_docs.values()))
+            graph = executor.call('neo4j',{'query':asked},lambda:self.graph_search(asked, list(graph_docs.values())))
             for passage in graph:
                 access.require(passage['_source_key'], passage['revision_id'])
             trace.append({'tool':'query_graph', 'sources':len(graph)})
@@ -264,9 +365,18 @@ class ZoneAgent:
                 trace.append({"tool": "query_test_data"})
                 passages = [{**p,'evidence_kind':'database_calculation'} for p in numbers] + passages
                 scope = numbers[0].get("scope")
-        main, followups, cited = NOTHING, [], []
+        if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
+            result=self._general(task_id,owner,question,plan,executor,started,emit)
+            result['retrieval']=retrieval
+            return result
+        main, followups, cited = '目前獲授權範圍未取得足夠相關證據，無法據此回答。', [], []
+        if not passages and any(v['status']=='source_unavailable' for v in retrieval):
+            main='文件檢索來源暫時無法確認；不能判定為知識庫沒有資料。'
+        elif not passages and any(v['status']=='below_relevance' for v in retrieval):
+            main='目前獲授權範圍未取得足夠相關證據，未使用低相關文件產生答案。'
+        generated=False;general_generated=False
         invalid_refs=[]
-        direct_answer=plan['direct'] or self.complete is None
+        direct_answer=plan['direct'] or self.complete is None or budget.calls>=2
         if direct_answer and passages:
             main='\n\n'.join('[S'+str(i)+'] '+p['content'][:p.get('limit',MAX_PASSAGE_CHARS)] for i,p in enumerate(passages[:4],1))
             cited=[{'ref':'S'+str(i),'source':p['source'],'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':p.get('evidence_kind','document_fact'),'source_reference':p.get('source_reference')} for i,p in enumerate(passages[:4],1)]
@@ -277,8 +387,16 @@ class ZoneAgent:
             emit({"type": "tool", "label": "讀取引用段落"})
             trace.append({"tool": "read_chunks"})
             budget.check()
-            reply = self.complete(self._messages(zone_label, asked, [], passages))
+            public_fallback=bool(plan['general_allowed'] and not plan['mixed'])
+            reply = self.complete(self._messages(zone_label, asked, [], passages,plan['time_context'],allow_general=public_fallback))
+            if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):
+                general_generated=True
+                reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
+                if not reply.startswith('模型一般知識，未經KM文件驗證'):reply='模型一般知識，未經KM文件驗證。\n'+reply
+                retrieval.append({'status':'insufficient_for_answer_general_mode'})
+            else:reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
             budget.check()
+            generated=True
             main, followups = split_followups(reply)
             invalid_refs=list(dict.fromkeys(n for n in REF.findall(main) if not 1<=int(n)<=len(passages)))
             for n in invalid_refs:main=main.replace('[S'+n+']','〔引用無法驗證〕')
@@ -301,15 +419,16 @@ class ZoneAgent:
         access.revalidate()
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
-                  '_authority_passages':passages[:PASSAGES], 'query_plan':plan,
-                  'evidence_summary':{'document_facts':sum(p.get('evidence_kind')=='document_fact' for p in passages),'database_calculations':sum(p.get('evidence_kind')=='database_calculation' for p in passages),'graph_associations':sum(p.get('evidence_kind')=='graph_association' for p in passages),'metadata_records':sum(p.get('evidence_kind')=='metadata_record' for p in passages),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
+                  '_authority_passages':passages[:PASSAGES], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
+                  'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
                   "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
                   "citation_warnings":["無法驗證引用 S"+n for n in invalid_refs],
-                  "generation_status":"unavailable" if self.complete is None else "not_requested" if direct_answer else "completed",
-                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"])),
+                  "generation_status":"completed" if generated else "unavailable" if self.complete is None else "not_requested",
+                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"])) if passages else evidence_state("not_applicable"),
                   "extension": {"related": ("相關文件：" + "、".join(dict.fromkeys(c["source"] for c in docs[:3]))) if docs else "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
+        result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record')}
         if consult and consult.get("charts") and any(c["ref"] == "S1" for c in cited):     # the picture of the numbers the answer rests on, drawn by the page
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):

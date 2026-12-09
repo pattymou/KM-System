@@ -282,7 +282,7 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
                 previous=store.get(turn.task_id,owner=owner)
                 if previous and (previous.get('_authority_zone')!=zone_label or previous.get('status')!='completed'):previous=None
                 break
-        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages)
+        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
                               owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous)
         if profile is not None:
@@ -546,7 +546,7 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
         task_id=str(uuid.uuid4())
         def answer():
             complete=custom if custom is not None else _complete()
-            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages).answer(
+            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
                 task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification')
         value=await run_in_threadpool(answer)
         current_access().revalidate()

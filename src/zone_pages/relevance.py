@@ -1,0 +1,30 @@
+"""Lexical anchors and semantic scores over already-authorized candidate chunks."""
+import re
+
+STOP_EN={'the','and','or','vs','of','in','to','is','are','what','which','how','for','with','on','a','an','test','report','please','explain','compare','mode','modes','operation','operations','basic','principle','principles'}
+DOMAINS={'wifi','wi-fi','wlan','5g','4g','6g','nr','lte','pon','docsis','802.11'}
+STOP_ZH={'什麼','哪些','如何','是否','有沒有','請問','說明','比較','查詢','原理','基本','差異','運作','模式','相關','資料','文件','結果','目前'}
+
+
+def tokens(text):
+    latin=[x for x in re.findall(r'[a-z][a-z0-9._/-]*',str(text).casefold()) if x not in STOP_EN]
+    han=re.findall(r'[一-鿿]{2,}',str(text))
+    chinese=set()
+    for seq in han:
+        for stop in STOP_ZH:seq=seq.replace(stop,' ')
+        for word in seq.split():
+            chinese.update(word[i:i+2] for i in range(max(0,len(word)-1)))
+    return list(dict.fromkeys(latin)),chinese
+
+
+def relevance(query, content, title='', semantic_score=None):
+    latin,han=tokens(query);text=(str(title)+' '+str(content)).casefold();words=re.findall(r'[a-z]+',text)
+    acronyms={''.join(words[i:i+n][j][0] for j in range(n)) for n in (2,3,4,5) for i in range(max(0,len(words)-n+1))}
+    matched=lambda t:bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',text)) or t in acronyms
+    anchors=[t for t in latin if t not in DOMAINS and not re.fullmatch(r'(?:wi-?fi|wlan|lte|nr|pon|docsis)[0-9.]*',t)]
+    anchors_hit=sum(matched(t) for t in anchors)
+    lexical=sum(matched(t) for t in latin)+sum(t in text for t in han)
+    semantic=float(semantic_score or 0)
+    # A rare explicit entity/acronym cannot be satisfied by a generic domain word.
+    accepted=bool(anchors_hit) if anchors else bool(lexical or semantic>=0.68)
+    return {'accepted':accepted,'anchor_matches':anchors_hit,'lexical_matches':lexical,'semantic_score':semantic,'reason':'relevant' if accepted else 'below_relevance'}

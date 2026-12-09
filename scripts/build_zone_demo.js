@@ -30,6 +30,27 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Incremental AI evidence update; preserve all other live code and historical hashed assets.
+if(process.argv.includes('--ai-core')) {
+  const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};
+  const browser=save(root,'knowledge-browser',read(path.join(src,'knowledge-browser.js')));
+  const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  const liveEntry=save(out,'live-zone-entry',read(path.join(src,'live-zone-entry.js')));
+  const assets=new Set([browser,liveEntry]);
+  for(const page of pages){
+    let html=read(page);const found=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[a-f0-9]{12}\.js)"/);if(!found)continue;
+    let code=read(path.join(root,found[1]));const pattern=/  function groundingPanel\(grounding\) \{[\s\S]*?\n  \}\n/;
+    if(!pattern.test(code))throw Error('Grounding entry changed: '+page);
+    code=code.replace(pattern,'  function groundingPanel(grounding) {\n    return window.KMKnowledgeBrowser?.groundingPanel(grounding) || "<p>依據檢核未完成。</p>";\n  }\n');
+    code=code.replace(/我會使用[^<`\n]+文件與版本關係回答，並保留引用。/g,'我會先判斷查詢類型；文件與業務資料依授權查詢，一般技術知識會另外標示。').replaceAll('回答以目前匯入資料為準','依據類型與能力限制會隨回答標示');
+    const dir=found[1].startsWith('/wifi8/')?wifi:out;const ref=save(dir,dir===wifi?'wifi8':'zone',code);assets.add(ref);
+    if(['admin','cpe','smallcell'].includes(path.basename(path.dirname(page))))html=html.replace(/  <script src="\/zones\/zones-data\.[a-f0-9]{12}\.js" defer><\/script>\n/, '').replace(/  <script src="\/zones\/zones-mock\.[a-f0-9]{12}\.js" defer><\/script>/, `  <script src="${liveEntry}" defer></script>`).replace(/src="\/zones\/live-zone-entry\.[a-f0-9]{12}\.js"/,`src="${liveEntry}"`);
+    html=html.replace(found[1],ref).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`);fs.writeFileSync(page,html);
+  }
+  const hub=path.join(root,'hub/index.html');fs.writeFileSync(hub,read(hub).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`));
+  console.log(JSON.stringify({mode:'ai-core',assets:[...assets],pages:pages.length,priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Incremental build of the existing live pages; keep every previous hashed asset.
 // The legacy demo generator below is deliberately not used for this mode.
 if (process.argv.includes('--knowledge-browser')) {

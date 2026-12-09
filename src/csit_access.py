@@ -118,7 +118,7 @@ class AuthorityClient:
         self.publication = publication
         self.http = httpx.Client(verify=True, follow_redirects=False, timeout=8, transport=transport)
 
-    def get(self, path, params=None, *, policy_lookup=False):
+    def get(self, path, params=None, *, policy_lookup=False, equipment_lookup=False):
         try:
             headers = {**self.auth.headers(("csit.document.read",)), "Cache-Control": "no-store", "Pragma": "no-cache"}
             response = self.http.get(self.base+"/api/integrations/km/v2/"+path, params=params, headers=headers)
@@ -134,6 +134,7 @@ class AuthorityClient:
                         and problem.get('title') == 'Not Found'
                         and problem.get('type') == 'https://tools.ietf.org/html/rfc9110#section-15.5.5'):
                     raise AccessDenied('KM_SOURCE_ACCESS_DENIED')
+            if equipment_lookup and response.status_code == 403: raise AccessDenied('KM_EQUIPMENT_ACCESS_DENIED')
             if response.status_code != 200: raise ValueError()
             return response.json()
         except AccessDenied:
@@ -204,7 +205,7 @@ class AuthorityClient:
             raise AccessDenied('KM_EQUIPMENT_QUERY_REQUIRED')
         if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
         value=self.get('equipment/search',{'subject':principal.subject,'q':query.strip(),
-                                         'page':page,'pageSize':page_size})
+                                         'page':page,'pageSize':page_size},equipment_lookup=True)
         try:
             if (not isinstance(value,dict) or set(value)!={'items','page','pageSize','hasMore'}
                 or type(value['page']) is not int or value['page']!=page
@@ -233,7 +234,7 @@ class AuthorityClient:
         # Exact ID only. No full-asset DTO or client-supplied subject fallback.
         if not isinstance(equipment_id,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',equipment_id):
             raise AccessDenied('KM_EQUIPMENT_ID_REQUIRED')
-        value = self.get('equipment/'+quote(equipment_id,safe='')+'/live-status', {'subject':principal.subject})
+        value = self.get('equipment/'+quote(equipment_id,safe='')+'/live-status', {'subject':principal.subject},equipment_lookup=True)
         fields={'equipmentId','equipmentName','model','isInUse','custodian','checkedAtUtc'}
         try:
             if (not isinstance(value,dict) or set(value)!=fields or value['equipmentId']!=equipment_id

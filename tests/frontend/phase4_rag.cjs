@@ -21,7 +21,7 @@ let browser;
  });
  await page.goto('https://component.example.test/');await page.evaluate(v=>window.result=v,value);
  await page.getByRole('button',{name:'顯示分析依據'}).click();
- await page.getByRole('region',{name:'查詢策略與證據'}).waitFor();
+ await page.locator('details[aria-label="查詢策略與證據"]').waitFor();assert.equal(await page.locator('details[aria-label="查詢策略與證據"]').getAttribute('open'),null);await page.locator('details[aria-label="查詢策略與證據"] > summary').click();
  const text=await page.locator('main').innerText();assert(text.includes('資料庫計算 1'));assert(text.includes('來源圖譜'));assert(text.includes('v2'));assert(text.includes('頁碼未知'));assert(text.includes('模型呼叫 2 / 2'));
  await page.screenshot({path:path.join(out,'query-evidence.png'),fullPage:true});
  await page.getByRole('button',{name:'開啟原文'}).click();await page.getByText('ORIGINAL AUTHORIZED SOURCE',{exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'取得原始文件'}).count(),1);await page.getByRole('button',{name:'關閉文件詳情'}).click();

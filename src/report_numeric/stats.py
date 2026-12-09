@@ -129,7 +129,8 @@ def measurement_stats(conn, report_type: str, products: list[str] | None = None,
     if "test_case_id" in series:
         cols.append("m.test_case_name")
     # cases whose frequency could not be read (template leftovers) come last, so a result cut at MAX_ROWS loses them rather than the real ones
-    order = cols[:7] + (["(m.center_freq_mhz IS NULL)"] if "center_freq_mhz" in series else []) + cols[7:]
+    identity_end = cols.index("m.value_basis") + 1
+    order = cols[:identity_end] + (["(m.center_freq_mhz IS NULL)"] if "center_freq_mhz" in series else []) + cols[identity_end:]
     where = [f"(m.{d} = %({d})s)" for d in CONDITIONS if d in f and f[d] is not None and d != "statistic"]
     if f.get("statistic") is not None:
         where.append("(m.statistic = %(statistic)s OR (%(statistic)s::text = 'value' AND m.statistic IS NULL))")

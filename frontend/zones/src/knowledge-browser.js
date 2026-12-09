@@ -239,11 +239,22 @@
     box.kmRefresh=()=>load(1,true);
     await load(1,force);
   }
+  function groundingPanel(value) {
+    if(!value)return '<p class="grounding-note">依據檢核未提供。</p>';
+    const s=value.summary || {},flags=value.flagged || [],claims=Number(s.claims || 0),supported=Number(s.claims_cited || 0)+Number(s.claims_tool_data || 0);
+    const state=value.error?'insufficient':value.status || (claims && supported<claims?'insufficient':claims?'source_referenced':'not_applicable');
+    const labels={system_time:'系統時間，無須文件引用',live_api:'權威即時 API 結果',model_general_knowledge:'模型一般知識，未經KM文件驗證',not_applicable:'狀態提示，不適用事實依據檢核',source_referenced:'已附來源引用；仍需核對原文',insufficient:'證據不足，未通過依據檢核'};
+    const text=labels[state] || '依據狀態尚未確認';
+    const count=state==='model_general_knowledge'?`一般知識 ${Number(s.claims_general_knowledge || claims)} 句；KM文件驗證 0 句`:claims?`有來源或工具依據 ${supported}/${claims} 句`:'';
+    return `<section class="grounding" aria-label="依據檢核"><strong>依據檢核</strong><p class="grounding-note">${esc(text)}</p><p>${esc(count)}</p>${flags.length?`<details><summary>需核對項目（${flags.length}）</summary><ul>${flags.map(f=>`<li>${esc(f.text || f.value || f.kind)}</li>`).join('')}</ul></details>`:''}</section>`;
+  }
   function answerEvidence(value) {
     if (!value.query_plan) return '';
-    const p=value.query_plan,e=value.evidence_summary || {},b=value.budget || {};
-    const tools={qdrant:'文件檢索',neo4j:'來源圖譜',timescale:'測試數值',metadata:'版本與處理狀態'};
-    return `<section class="grounding" aria-label="查詢策略與證據"><strong>查詢策略與證據</strong><button type="button" data-km-engineering>工程分析</button>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<p>${esc(p.strategy === 'bounded_multi_source' ? '受限多來源分析' : '直接檢索')} · ${(p.tools || []).map(x=>esc(tools[x] || x)).join('、')}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p><p>重用入庫知識 ${Number(e.compiled_chunks_reused || 0)} 段${e.previous_result_reused ? ' · 已重新驗證前次來源' : ''} · 模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)}</p><p>${value.generation_status === 'unavailable' ? '生成模型尚不可用；本次僅列已授權原文。' : ''}${e.answer_kind === 'source_quotes' ? '原文／資料庫記錄直接引用' : e.answer_kind === 'insufficient_evidence' ? '沒有足夠證據' : 'AI 綜合分析；推論須與原文事實分開判讀'}。頁碼未提供時保持未知。</p><ul>${(value.graph_evidence || []).length ? `<details><summary>圖譜原文關聯（關聯不代表因果）</summary>${value.graph_evidence.map(g=>`<h4>${esc(g.source)} · ${esc(g.revision_id)}</h4><p>${esc(g.location_label)}${g.partial ? '（部分片段）' : ''}</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(g.content)}</pre>`).join('')}</details>` : ''}${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></section>`;
+    const p=value.query_plan,e=value.evidence_summary || {},b=value.budget || {},time=value.time_context || {};
+    const tools={qdrant:'文件檢索',neo4j:'來源圖譜',timescale:'測試數值',metadata:'版本與處理狀態',equipment_search:'權威設備搜尋',equipment_status:'權威即時狀態',system_time:'系統時間',general_knowledge:'一般技術知識（未經文件驗證）'};
+    const kinds={public_technical:'公開技術知識',enterprise_knowledge:'企業知識',graph:'來源關聯分析',numeric:'工程數據分析',live_business:'即時業務',multi_source:'多來源分析',system_time:'系統時間'};
+    const mode=e.answer_kind==='general_knowledge'?'模型一般知識，未經KM文件驗證':kinds[p.strategy] || '受限查詢';
+    return `<details class="grounding" aria-label="查詢策略與證據"><summary>查詢策略與證據：${esc(mode)}</summary><button type="button" data-km-engineering>工程分析</button><p>可用工具：${(p.tools || []).map(x=>esc(tools[x] || x)).join('、') || '此能力尚未接入'}</p><p>實際執行：${(value.tool_results || []).map(x=>esc(tools[x.tool] || x.tool)+'（'+esc(x.status)+'）').join('、') || '無資料工具執行'}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p><p>模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)} · 生成狀態 ${esc(value.generation_status || 'unknown')}</p><p>${esc(time.timezone || '')} · 查詢開始 ${esc(time.query_started_at || '')} · 完成 ${esc(time.query_finished_at || '')}${time.date_start?' · 已解析日期 '+esc(time.date_start):''}${time.period?' · 時段 '+esc(time.period)+(time.period_resolved?'':'（尚未定義業務範圍）'):''}</p><p>檢索狀態：${(value.retrieval || []).map(x=>esc(x.status)).join('、') || '不適用文件檢索'}</p><p>引用與數值檢核屬輔助資訊，不代表已核實所有語意或規範要求。</p>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<ul>${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></details>`;
   }
   async function restoreConversation(turns, getTask) {
     const recent=turns.slice(-6);
@@ -273,5 +284,5 @@
     const button=e.target.closest('[data-engineering-doc]');
     if(button){try{details(JSON.parse(button.dataset.engineeringDoc));}catch(_){/* invalid local record */}}
   });
-  window.KMKnowledgeBrowser = {openDocument:details,mount,answerEvidence,restoreConversation};
+  window.KMKnowledgeBrowser = {openDocument:details,mount,answerEvidence,groundingPanel,restoreConversation};
 })();

@@ -83,7 +83,9 @@ class KeeperIntent(TestCase):
 
     def test_relative_time_is_explicit_local_and_never_invents_slot_bounds(self):
         out=routing.route('環境明天下午是否被預約',None,now=datetime(2026,12,31,23,tzinfo=ZoneInfo('Asia/Taipei')))
-        self.assertEqual(out['understanding']['time'],{'text':'明天下午','date':'2027-01-01','period':'下午','timezone':'Asia/Taipei'})
+        self.assertEqual({k:v for k,v in out['understanding']['time'].items() if k!='context'},{'text':'明天下午','date':'2027-01-01','period':'下午','timezone':'Asia/Taipei'})
+        self.assertIsNone(out['understanding']['time']['context']['query_start_utc'])
+        self.assertFalse(out['understanding']['time']['context']['period_resolved'])
         self.assertNotIn('start',out['understanding']['time'])
 
     def test_model_failure_and_invalid_payload_have_observable_fallback(self):

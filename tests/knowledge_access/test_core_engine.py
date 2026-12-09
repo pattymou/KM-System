@@ -1,0 +1,213 @@
+"""共用引擎時間、規劃、資料與一般知識邊界；全部使用合成來源。"""
+import json
+import os
+import unittest
+from dataclasses import replace
+from datetime import datetime,timezone
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
+from src.knowledge_access import AccessDenied,knowledge_scope
+from src.km_permissions import Permissions
+from src.zone_pages.agent import ZoneAgent,grounding,TaskStore
+from src.zone_pages.planning import query_plan
+from src.zone_pages.time_context import time_context
+from src.zone_pages.tools import ToolExecutor,equipment_lookup
+from src.zone_pages.relevance import relevance
+from src.web_api.openai_compatible_client import RagBudget,rag_budget,OpenAICompatibleClient
+from test_authority import fixture_context,subject
+
+NOW=datetime(2026,12,9,3,tzinfo=timezone.utc)
+
+class CoreEngineTests(unittest.TestCase):
+    def setUp(self):
+        c,client=fixture_context(subject(),{});self.addCleanup(client.close)
+        self.context=replace(c,permissions=Permissions(False,'user'))
+        cm=knowledge_scope(self.context);cm.__enter__();self.addCleanup(cm.__exit__,None,None,None)
+        cm=patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'1'});cm.start();self.addCleanup(cm.stop)
+        self.catalog=SimpleNamespace(search=Mock(return_value=[]))
+        self.model=Mock(return_value='一般的公開技術概念說明，不宣稱文件驗證。')
+
+    def answer(self,q,**extra):
+        agent=ZoneAgent(self.catalog,self.model,wall_clock=lambda:NOW,**extra)
+        return agent.answer(task_id='fixture',zone_label='WiFi',zone_names=['WiFi'],question=q,history=[],owner={},file_records={},emit=lambda e:None)
+
+    def test_unavailable_live_capabilities_never_search_or_call_model(self):
+        for q in ['LOS環境明天下午是否有被預約？','機房B後天下午是否被預約','查詢機種的驗證進度']:
+            out=self.answer(q)
+            self.assertEqual(out['stop_reason'],'capability_unavailable');self.assertEqual(out['query_plan']['tools'],[])
+            self.assertEqual(out['grounding']['status'],'not_applicable');self.assertEqual(out['budget']['model_attempts'],0)
+        self.assertIn('2026-12-10',self.answer('LOS環境明天下午是否有被預約')['answer_main'])
+        self.catalog.search.assert_not_called();self.model.assert_not_called()
+
+    def test_time_questions_are_server_owned_and_no_model_or_documents(self):
+        out=self.answer('明天是幾月幾號')
+        self.assertIn('2026-12-10',out['answer_main']);self.assertEqual(out['grounding']['status'],'system_time')
+        self.assertEqual(out['query_plan']['tools'],['system_time']);self.assertTrue(out['time_context']['query_finished_at'])
+        self.catalog.search.assert_not_called();self.model.assert_not_called()
+
+    def test_all_requested_calendar_phrases_and_period_policy(self):
+        cases={'今天':'2026-12-09','明天':'2026-12-10','昨天':'2026-12-08','後天':'2026-12-11','本週':'2026-12-07','下週':'2026-12-14','上週':'2026-11-30','下個月':'2027-01-01'}
+        for text,day in cases.items():self.assertEqual(time_context(text,now=NOW)['date_start'],day)
+        t=time_context('明天下午',now=NOW,periods={'下午':['13:00','18:00']})
+        self.assertEqual(t['query_start_utc'],'2026-12-10T05:00:00+00:00');self.assertEqual(t['query_end_utc'],'2026-12-10T10:00:00+00:00')
+        t=time_context('明天下午',now=NOW,periods={});self.assertFalse(t['period_resolved']);self.assertEqual(t['date_start'],'2026-12-10')
+        self.assertEqual(time_context('2026/12/09',now=NOW)['date_start'],'2026-12-09')
+
+    def test_multi_turn_reuses_resolved_date_across_midnight(self):
+        previous=time_context('明天下午',now=NOW)
+        value=time_context('那個時段呢',now=datetime(2026,12,10,3,tzinfo=timezone.utc),previous=previous)
+        self.assertEqual(value['date_start'],'2026-12-10');self.assertTrue(value['inherited_from_previous'])
+
+    def test_public_topics_use_existing_model_without_fake_citations(self):
+        self.model.return_value='這是通用概念說明。[S999]\n追問：延伸問題'
+        for q in ['WiFi 7的MLO有哪些運作模式','5G Handover的基本原理','PON與DOCSIS有什麼差異']:
+            out=self.answer(q);self.assertIn('模型一般知識，未經KM文件驗證',out['answer_main'])
+            self.assertEqual(out['citations'],[]);self.assertNotIn('[S999]',out['answer_main'])
+            self.assertEqual(out['grounding']['status'],'model_general_knowledge');self.assertEqual(out['grounding']['summary']['claims_cited'],0)
+        self.assertNotIn('SENTINEL',str(self.model.call_args))
+
+    def test_general_mode_can_be_disabled_and_never_bypasses_enterprise_queries(self):
+        with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'0'}):
+            out=self.answer('WiFi 7 MLO運作模式');self.assertNotIn('general_knowledge',out['query_plan']['tools']);self.assertEqual(out['generation_status'],'not_requested')
+        for q in ['其他部門WiFi測試報告的數值','公司WiFi平均吞吐量','內部PON文件內容','WiFi設備目前使用狀態','預約明天下午']:
+            plan=query_plan(q);self.assertFalse(plan['general_allowed'],q)
+        self.model.assert_not_called()
+
+    def test_mixed_request_general_prompt_contains_only_public_part(self):
+        out=self.answer('5G Handover的基本原理？另外提供其他部門測試報告')
+        self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+        self.assertNotIn('其他部門測試報告',str(self.model.call_args));self.assertIn('企業資料部分',out['answer_main'])
+
+    def test_model_classification_uses_only_allowlisted_tools_and_bounded_rewrites(self):
+        planner=Mock(return_value=json.dumps({'category':'graph','operation':'unknown','entity':'X','query_rewrites':['展開術語','DROP TABLE secrets','https://evil.test']}))
+        out=self.answer('工程關係分析',planner_complete=planner)
+        self.assertIn('neo4j',out['query_plan']['tools']);self.assertLessEqual(len(out['query_plan']['queries']),3)
+        self.assertNotIn('DROP TABLE',str(out['query_plan']['queries']));self.assertNotIn('evil.test',str(out['query_plan']['queries']))
+        self.assertEqual(out['query_plan']['semantic_planner']['state'],'completed')
+
+    def test_model_outage_falls_back_without_replacing_live_tools_with_documents(self):
+        planner=Mock(side_effect=RuntimeError('synthetic model outage'))
+        out=self.answer('WiFi基本原理',planner_complete=planner)
+        self.assertEqual(out['query_plan']['semantic_planner']['state'],'fallback')
+        out=self.answer('環境明天是否被預約',planner_complete=planner)
+        self.assertEqual(out['query_plan']['tools'],[])
+
+    def test_service_failure_is_not_no_data_and_not_enterprise_general_fallback(self):
+        self.catalog.search.side_effect=RuntimeError('KM_VECTOR_READ_FAILED')
+        out=self.answer('內部測試報告')
+        self.assertIn('不能判定為知識庫沒有資料',out['answer_main']);self.model.assert_not_called()
+        out=self.answer('WiFi基本原理');self.assertEqual(out['retrieval'][0]['status'],'source_unavailable')
+        self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+
+    def test_authorization_failure_never_becomes_general_knowledge(self):
+        self.catalog.search.side_effect=AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')
+        with self.assertRaises(AccessDenied):self.answer('WiFi基本原理')
+        self.model.assert_not_called()
+
+    def test_tool_registry_rejects_injected_name_parameters_and_unbounded_calls(self):
+        plan=query_plan('WiFi技術原理');budget=RagBudget();run=ToolExecutor(plan,budget);action=Mock()
+        for tool,params in [('shell',{'query':'pwd'}),('qdrant',{'url':'https://evil.test'}),('qdrant',{'query':5})]:
+            with self.assertRaises(AccessDenied):run.call(tool,params,action)
+        action.assert_not_called()
+        for _ in range(3):run.call('qdrant',{'query':'safe'},lambda:[])
+        with self.assertRaises(AccessDenied):run.call('qdrant',{'query':'safe'},action)
+
+    def test_equipment_tool_uses_exact_authority_and_never_documents(self):
+        client=Mock();client.equipment_search.return_value={'items':[{'equipmentId':'EQ-1','equipmentName':'Chariot','model':'M1','checkedAtUtc':NOW.isoformat()}],'hasMore':False}
+        client.equipment_status.return_value={'equipmentId':'EQ-1','equipmentName':'Chariot','model':'M1','isInUse':True,'custodian':'合成保管人','checkedAtUtc':NOW.isoformat()}
+        with patch('src.csit_access.authority_client',return_value=client):out=self.answer('Chariot目前是否有人使用')
+        self.catalog.search.assert_not_called();self.model.assert_not_called()
+        self.assertEqual(out['grounding']['status'],'live_api');self.assertEqual([x['tool'] for x in out['tool_results']],['equipment_search','equipment_status'])
+        self.assertEqual(client.equipment_search.call_args.args[0],self.context.principal)
+
+    def test_equipment_empty_denied_fault_and_ambiguity_are_distinct(self):
+        plan=query_plan('設備X目前有人使用嗎');client=Mock()
+        for code,status in [('KM_EQUIPMENT_ACCESS_DENIED','denied'),('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE','source_unavailable')]:
+            client.equipment_search.side_effect=AccessDenied(code)
+            self.assertEqual(equipment_lookup(plan,ToolExecutor(plan,RagBudget()),client)['status'],status)
+        client.equipment_search.side_effect=None;client.equipment_search.return_value={'items':[],'hasMore':False}
+        self.assertEqual(equipment_lookup(plan,ToolExecutor(plan,RagBudget()),client)['status'],'empty')
+        client.equipment_search.return_value={'items':[{'equipmentId':'E1','equipmentName':'X1','model':'M'},{'equipmentId':'E2','equipmentName':'X2','model':'M'}],'hasMore':False}
+        self.assertEqual(equipment_lookup(plan,ToolExecutor(plan,RagBudget()),client)['status'],'clarification');client.equipment_status.assert_not_called()
+
+    def test_grounding_uncited_claim_is_flagged_not_success(self):
+        value=grounding('沒有附上引用的技術斷言。','',0,0)
+        self.assertEqual(value['status'],'insufficient');self.assertEqual(value['summary']['claims_cited'],0);self.assertTrue(value['flagged'])
+
+    def test_real_transport_reports_physical_model_attempts(self):
+        response=Mock();response.json.return_value={'choices':[{'message':{'content':'response'}}]}
+        budget=RagBudget()
+        with patch.dict(os.environ,{'CORE_TEST_KEY':'synthetic'}),patch('requests.post',return_value=response) as post,rag_budget(budget):
+            OpenAICompatibleClient('approved','https://model.example.test/v1',api_key_env='CORE_TEST_KEY').chat([])
+        self.assertEqual(budget.public()['model_attempts'],post.call_count);self.assertEqual(post.call_count,1)
+
+from tests.knowledge_access import test_access as access_fixtures
+
+class RetrievalRelevanceTests(unittest.TestCase):
+    setUp=access_fixtures.AccessTests.setUp
+    context=access_fixtures.AccessTests.context
+    revision=staticmethod(access_fixtures.AccessTests.revision)
+
+    def test_hybrid_keeps_technical_anchor_and_rejects_generic_domain_noise(self):
+        for point in self.points:
+            name=point.payload['doc_name']
+            point.payload['content']='WiFi 7 Warroom Speedtest generic network discussion'
+            if name=='shared':point.payload['content']='Wi-Fi 7 Multi-Link Operation (MLO) coordinates links.'
+            if name=='rd-b':point.payload['content']='MLO FOREIGN_SENTINEL_RD_B'
+        self.client.upsert(self.collection,self.points)
+        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+            hits=self.catalog.search('WiFi 7 MLO有哪些運作模式',['Wi-Fi'],mode='hybrid')
+            self.assertEqual([h['doc']['title'] for h in hits],['shared'])
+            self.assertEqual(self.catalog.search_diagnostics()['status'],'matched')
+            self.assertNotIn('FOREIGN_SENTINEL',str(hits))
+
+    def test_no_anchor_match_is_insufficient_relevance_not_empty_database(self):
+        for point in self.points:point.payload['content']='WiFi 7 Warroom Speedtest network'
+        self.client.upsert(self.collection,self.points)
+        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+            self.assertEqual(self.catalog.search('WiFi 7 MLO運作模式',['Wi-Fi'],mode='hybrid'),[])
+            self.assertEqual(self.catalog.search_diagnostics()['status'],'below_relevance')
+
+    def test_acronym_expansion_and_other_domains_share_same_rule(self):
+        self.assertTrue(relevance('XYZ 原理','Xylophone Yellow Zebra')['accepted'])
+        self.assertFalse(relevance('XYZ 原理','WiFi Speedtest')['accepted'])
+        self.assertTrue(relevance('Handover 基本原理','5G Handover mobility')['accepted'])
+
+    def test_source_denial_does_not_reveal_restricted_document_presence(self):
+        for key,g in list(self.grants.items()):self.grants[key]=replace(g,source_allows=False)
+        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+            self.assertEqual(self.catalog.search('SENTINEL',['Wi-Fi'],mode='hybrid'),[])
+            self.assertEqual(self.catalog.search_diagnostics()['status'],'no_visible_documents')
+            self.assertNotIn('denied_count',self.catalog.search_diagnostics())
+
+import test_phase4_rag as rag_fixtures
+
+class GeneralSourceFallbackTests(unittest.TestCase):
+    setUp=rag_fixtures.RagTests.setUp
+
+    def test_related_but_incomplete_sources_can_use_general_mode_in_same_model_call(self):
+        self.hit['chunk']['content']='WiFi 7 MLO is mentioned, without a description of modes.'
+        self.model.return_value='MODE:GENERAL\n模型一般知識，未經KM文件驗證。\n這是公開概念。[S1]'
+        with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'1'}):
+            out=ZoneAgent(self.catalog,self.model).answer(task_id='t',zone_label='WiFi',zone_names=[],question='WiFi 7 MLO有哪些運作模式',history=[],owner={},file_records={},emit=lambda e:None)
+        self.model.assert_called_once();self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+        self.assertEqual(out['citations'],[]);self.assertEqual(out['evidence_summary']['document_facts'],0)
+        self.assertEqual(out['grounding']['status'],'model_general_knowledge');self.assertNotIn('[S1]',out['answer_main'])
+        self.assertTrue(out['_authority_sources'])
+
+    def test_mode_switch_off_rejects_cached_general_answer(self):
+        value={'task_id':'t','owner':{},'status':'completed','answer_main':'unverified','evidence_summary':{'answer_kind':'general_knowledge'}}
+        store=TaskStore(rag_fixtures.Redis());store.save('t',value)
+        with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'0'}),self.assertRaisesRegex(AccessDenied,'GENERAL_KNOWLEDGE_DISABLED'):store.get('t')
+
+    def test_old_live_result_cannot_be_reused_as_current_state(self):
+        value={'task_id':'t','owner':{},'status':'completed','answer_main':'old state','evidence_summary':{'answer_kind':'live_api'},'live_result':{'items':[{'checkedAtUtc':'2000-01-01T00:00:00Z'}]}}
+        store=TaskStore(rag_fixtures.Redis());store.save('t',value)
+        with self.assertRaisesRegex(AccessDenied,'LIVE_RESULT_EXPIRED'):store.get('t')
+
+class CachedGroundingTests(unittest.TestCase):
+    setUp=rag_fixtures.RagTests.setUp
+    def test_legacy_zero_of_one_empty_flags_is_corrected_for_older_clients(self):
+        value={'task_id':'t','owner':{},'status':'completed','answer_main':'old ungrounded','grounding':{'summary':{'claims':1,'claims_cited':0,'claims_tool_data':0},'flagged':[]}}
+        store=TaskStore(rag_fixtures.Redis());store.save('t',value)
+        out=store.get('t');self.assertEqual(out['grounding']['status'],'insufficient');self.assertTrue(out['grounding']['flagged'])

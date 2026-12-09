@@ -6,6 +6,10 @@ A zone page shows documents, versions and passages. KM keeps them as points (one
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
+from .relevance import tokens, relevance
+
+_search_diagnostics = ContextVar("km_search_diagnostics", default=None)
 import threading
 import time
 from typing import Any, Callable
@@ -219,12 +223,17 @@ class ZoneCatalog:
         rows.sort(key=lambda r: r["chunk_index"])
         return rows[:count], max(len(rows),doc.get('chunks',0)) if bounded else len(rows)
 
+    def search_diagnostics(self):
+        return dict(_search_diagnostics.get() or {})
+
     # ---------- search ----------
     def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None, *, mode: str = 'semantic', documents: list[dict] | None = None) -> list[dict]:
+        _search_diagnostics.set({'status':'started','candidate_chunks':0,'relevant_chunks':0})
         if mode not in {'keyword','semantic','hybrid'}:raise ValueError('invalid search mode')
         docs = {d["_source_key"]: d for d in (self.documents(zone_names) if documents is None else documents)}
         for d in docs.values():current_access().require(d['_source_key'],d['revision_id'])
         if not docs:
+            _search_diagnostics.set({'status':'no_visible_documents','candidate_chunks':0,'relevant_chunks':0})
             return []
         vector = list(map(float, self.encode([query])[0])) if mode != 'keyword' else None
         hits = []
@@ -251,7 +260,7 @@ class ZoneCatalog:
                     raise RuntimeError("KM_VECTOR_READ_FAILED") from None
                 rankings.append(('vector',points))
             if mode != 'semantic':
-                terms=re.findall(r'[a-z0-9][a-z0-9._-]*|[一-鿿]',query.casefold())
+                latin,han=tokens(query);terms=latin+list(han)
                 lexical=[]
                 for n,point in enumerate(self._points(collection,flt)):
                     if n>=2000:raise RuntimeError('KM_KEYWORD_SCOPE_LIMIT')
@@ -262,7 +271,7 @@ class ZoneCatalog:
                     current_access().register_payload(source_key,revision,payload,doc['source_type'])
                     current_access().require(source_key,revision)
                     text=str(payload.get(text_key) or '').casefold()
-                    score=sum(text.count(term) for term in terms)
+                    score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
                     if score:lexical.append((score,point))
                 lexical.sort(key=lambda v:(-v[0],str(v[1].id)))
                 rankings.append(('fulltext',[p for _,p in lexical[:CANDIDATES]]))
@@ -276,11 +285,18 @@ class ZoneCatalog:
                     current_access().require(source_key,revision)
                     key=str(point.id)
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
-                        'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence')}})
+                        'semantic_score':0.0,'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence')}})
+                    if method=='vector':hit['semantic_score']=max(hit['semantic_score'],float(getattr(point,'score',0) or 0))
                     hit['matched_by'].append(method)
                     hit['score']+=1.0/(60+rank) if mode=='hybrid' else (float(getattr(point,'score',0) or 0) if method=='vector' else 1.0/rank)
             hits.extend(fused.values())
-        hits.sort(key=lambda h: h["score"], reverse=True)
+        candidate_count=len(hits)
+        for hit in hits:
+            hit['relevance']=relevance(query,hit['chunk']['content'],hit['doc']['title'],hit.get('semantic_score'))
+        hits=[h for h in hits if h['relevance']['accepted']]
+        hits.sort(key=lambda h:(h['relevance']['anchor_matches'],h['relevance']['lexical_matches'],h['score']),reverse=True)
+        _search_diagnostics.set({'status':'matched' if hits else 'below_relevance' if candidate_count else 'no_match',
+                                 'candidate_chunks':candidate_count,'relevant_chunks':len(hits)})
         return spread(hits, query, top_k)
 
 

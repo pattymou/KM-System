@@ -121,3 +121,12 @@ class EquipmentRouteTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class EquipmentDenialTests(unittest.TestCase):
+    setUp=EquipmentSearchTests.setUp
+
+    def test_explicit_business_forbidden_is_distinct_from_outage(self):
+        self.search_code=403
+        with self.assertRaisesRegex(AccessDenied,'KM_EQUIPMENT_ACCESS_DENIED'):self.client.equipment_search(self.who,'model')
+        self.search_code=503
+        with self.assertRaisesRegex(AccessDenied,'KM_SOURCE_AUTHORITY_UNAVAILABLE'):self.client.equipment_search(self.who,'model')

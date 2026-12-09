@@ -7,7 +7,6 @@ same grounding check. The model never writes SQL, and any failure here leaves th
 """
 from __future__ import annotations
 from ..knowledge_access import AccessDenied
-from ..web_api.openai_compatible_client import RagBudgetExceeded
 
 import json
 import logging
@@ -610,6 +609,7 @@ class ReportStats:
         self.complete, self.source = complete, source
 
     def consult(self, question: str, history: list[dict] | None = None) -> dict:
+        from ..web_api.openai_compatible_client import RagBudgetExceeded
         nothing = {"passages": [], "ask": None}
         info: list[dict] = []
         before = [str(t["content"])[:300] for t in (history or []) if t.get("role") == "user"][-3:]   # an answer typed in a later turn belongs to the questions before it

@@ -54,7 +54,7 @@ class AccessTests(unittest.TestCase):
                 "source_entity_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "document_id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "document_version": 1,
                 "source_type": "TestReport" if report else "VendorFile", "doc_name": name,
                 "topic_zone": "Wi-Fi", "index_state": state, "chunk_index": index,
-                "content": f"SENTINEL_{name}", "department": "Admin", "accessControl": {"mode": "Public"}}))
+                "content": f"fixture SENTINEL_{name}", "department": "Admin", "accessControl": {"mode": "Public"}}))
         self.client.upsert(self.collection, self.points)
         self.catalog = ZoneCatalog(self.client, lambda _: [[1., 0., 0.]], sources=((self.collection, None, "content", ()),))
 
