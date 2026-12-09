@@ -30,7 +30,7 @@ let browser,page;
     data={task_id:task.id,status:'submitted',stream:true};
    }else if(/\/agent\/[0-9a-f-]{36}$/.test(u.pathname)){
     const task=[...tasks.values()].find(t=>u.pathname.endsWith(t.id));if(!task||task.account!==account)return status(404,'task not found');
-    data=complete?{task_id:task.id,status:'completed',question:task.body.question,conversation_id:task.body.conversation_id,answer_main:'PRIVATE_ANSWER_'+task.account+'：合成 TCP 60 秒、10 條串流。 [S1]',citations:[],grounding:{status:'source_referenced',summary:{claims:1,claims_cited:1},flagged:[]}}:{task_id:task.id,status:'pending',phase:'分析'};
+    data=complete?{task_id:task.id,status:'completed',question:task.body.question,conversation_id:task.body.conversation_id,answer_main:'PRIVATE_ANSWER_'+task.account+' ANSWER_FOR_'+task.body.question+'：合成 TCP 60 秒、10 條串流。 [S1]',citations:[],grounding:{status:'source_referenced',summary:{claims:1,claims_cited:1},flagged:[]}}:{task_id:task.id,status:'pending',phase:'分析'};
    }else throw Error('Unexpected API '+req.method()+' '+u.pathname);
    return route.fulfill({json:data});
   }
@@ -50,6 +50,8 @@ let browser,page;
  auth=401;const renewed=page.waitForResponse(r=>r.url().includes('/auth/select-instance'));await page.evaluate(async()=>{for(const fn of window.__background)await fn();}).catch(()=>{});await renewed;await page.waitForURL(/\/zones\/equipment\/#\/ai/);await page.locator('#agent-question').waitFor();assert.equal(tasks.size,1);
  complete=true;await page.getByText('PRIVATE_ANSWER_A',{exact:false}).waitFor();assert(!(await storage()).includes('PRIVATE_ANSWER'));await page.screenshot({path:path.join(out,'01-recovered.png'),fullPage:true});
  await go('mobile');assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER_A'));await go('equipment');await page.getByText('PRIVATE_ANSWER_A',{exact:false}).waitFor();assert.equal(tasks.size,1);
+ for(let i=0;i<9;i++){await ask('合成追加問題'+i);await page.getByText('ANSWER_FOR_合成追加問題'+i,{exact:false}).last().waitFor();}
+ await page.evaluate(()=>window.dispatchEvent(new HashChangeEvent('hashchange')));await page.locator('#agent-question').waitFor();assert(!(await page.locator('#conversation .message.assistant').allTextContents()).join(' ').includes('ANSWER_FOR_合成慢查詢一'));
  await page.locator('#agent-new').click();complete=false;await ask('合成稍後完成舊任務');await page.locator('#agent-wait').waitFor();await page.locator('#agent-new').click();complete=true;await page.waitForTimeout(1200);assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER'));assert((await page.locator('#conversation').innerText()).includes('已開始新對話'));
  await ask('合成撤權前問題');await page.getByText('PRIVATE_ANSWER_A',{exact:false}).waitFor();auth=403;feedStatus=401;await page.evaluate(async()=>{for(const fn of window.__background)await fn();});assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER'));assert(!(await storage()).includes('合成撤權前問題'));
  auth=200;feedStatus=200;account='B';await page.reload();await page.locator('#agent-question').waitFor();assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER_A'));assert(!(await storage()).includes('合成慢查詢一'));

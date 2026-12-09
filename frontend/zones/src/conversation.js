@@ -33,6 +33,7 @@
     function turns(){return record.turns.flatMap(t=>[{role:'user',content:t.question},...(t.value?[{role:'assistant',task_id:t.task_id,content:t.value.answer_main||t.value.answer||t.value.error||'',evidence:t.value}]:t.error?[{role:'assistant',content:t.error}]:[])]);}
     async function restore(){
       await ready;const token=epoch;
+      for(const turn of record.turns)delete turn.value;
       const recent=record.turns.slice(-8);let cursor=0;
       const worker=async()=>{while(cursor<recent.length){
         const turn=recent[cursor++];if(!turn.task_id||turn.status!=='completed')continue;
