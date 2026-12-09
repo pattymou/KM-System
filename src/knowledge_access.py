@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Callable
 from uuid import UUID
+from .query_metrics import measured
 
 
 class AccessDenied(RuntimeError):
@@ -77,6 +78,7 @@ class AccessContext:
     resolve_zones: Callable | None = field(default=None, compare=False)
 
     external_dependencies: dict = field(default_factory=dict, compare=False)
+    deployment_receipt: str | None = None
 
     def register(self, source_key, revision, reference):
         old = self.references.get((source_key, revision))
@@ -94,6 +96,7 @@ class AccessContext:
             version = int(suffix)
         self.register(source_key, revision, ResourceRef(str(did), int(version), kind, payload.get("source_entity_id")))
 
+    @measured('authority_acl')
     def revalidate(self):
         if not self.verify_subject(self.principal):
             raise AccessDenied("KM_SUBJECT_REVOKED")
@@ -102,6 +105,7 @@ class AccessContext:
         for source_key, revision in tuple(self.dependencies):
             self.require(source_key, revision)
 
+    @measured('source_acl')
     def require(self, source_key: str, revision: str) -> ResourceGrant:
         check=_execution_check.get()
         if check is not None:check()
@@ -207,13 +211,15 @@ def revalidate_result(value):
 
 
 def source_context(identity):
-    from .km_control import ControlRegistry
+    from .km_control import ControlRegistry, ControlAuthorityUnavailable
     from .central_identity import principal_from_session
     from .csit_access import authority_client
     principal=principal_from_session(identity)
     registry=ControlRegistry.from_environment()
     try:
         registry.validate_entry_claims(identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
+    except ControlAuthorityUnavailable:
+        raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
     except (KeyError,RuntimeError) as exc:
         raise AccessDenied('KM_SYSTEM_ACCESS_DENIED') from exc
     client=authority_client()
@@ -228,7 +234,12 @@ def source_context(identity):
             ControlRegistry.from_environment().validate_entry_claims(
                 identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
             return who==principal_from_session(identity) and client.verify(who)
-        except (ControlError,AccessDenied): return False
+        except ControlAuthorityUnavailable:
+            raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
+        except AccessDenied as exc:
+            if 'UNAVAILABLE' in str(exc):raise
+            return False
+        except ControlError: return False
     from .km_permissions import Permissions
     permissions=Permissions.verified(principal,identity)
     scope_cache={}
@@ -237,5 +248,5 @@ def source_context(identity):
             from .web_api.zone_routes import _catalog
             scope_cache[key,revision]=_catalog().source_zones(key,reference)
         return scope_cache[key,revision]
-    context=AccessContext(principal,verify,resolve,permissions=permissions,resolve_zones=zones)
+    context=AccessContext(principal,verify,resolve,permissions=permissions,resolve_zones=zones,deployment_receipt=identity.get('policy_receipt'))
     return context

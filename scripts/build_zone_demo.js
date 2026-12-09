@@ -30,6 +30,72 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Patch only shared agent lifecycle functions in the currently referenced live assets.
+if(process.argv.includes('--stability')) {
+  const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};
+  const workspace=save(root,'km-workspace',read(path.join(src,'km-workspace.js')));
+  const conversation=save(root,'km-conversation',read(path.join(src,'conversation.js')));
+  const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  const assets=new Set([workspace,conversation]);
+  const replace=(code,pattern,value,label)=>{if(!pattern.test(code))throw Error('Shared entry changed: '+label);return code.replace(pattern,value);};
+  for(const page of pages){
+    let html=read(page),found=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[a-f0-9]{12}\.js)"/);if(!found)continue;
+    let code=read(path.join(root,found[1]));
+    if(!code.includes('KMConversation.create')) {
+    code=replace(code,/    if \(response.status === 401\) \{[\s\S]*?\n    \}/,'','login');
+    code=code.replace("if (!response.ok) throw new Error(errorText(payload?.detail) || `請求失敗 (${response.status})`);","if (!response.ok) return window.KMWorkspace.failure(response,path,payload || {});");
+    code=replace(code,/  function historyForRequest\(\) \{[^\n]+\n[^\n]+\n  \}/,"  function historyForRequest() { return conversation.history(); }",'history');
+    code=replace(code,/  async function pollAgent\(taskId\) \{[\s\S]*?\n  \}/,'','old polling');
+    code=replace(code,/  const CONVERSATION_KEY = [\s\S]*?\n  function restoredTurns/,
+`  const MAX_TURNS = 60;
+  const conversation = window.KMConversation.create({state,api,output:agentOutput,escapeHtml,feedback:feedbackBar});
+  function saveConversation() { conversation.save(); }
+  function loadConversation() { return []; }
+  function restoredTurns`,'storage');
+    code=replace(code,/  async function streamAgent\(taskId, live\) \{[\s\S]*?\n  \}/,'','old stream polling');
+    code=replace(code,/  async function askAgent\(\) \{[\s\S]*?\n  \}/,
+`  async function askAgent() {
+    const input=$('#agent-question'),question=input.value.trim();if(!question||conversation.active())return;
+    if(state.uploading){attachStatus('檔案還在讀取中，請稍候再送出。','error');return;}
+    $('#conversation').insertAdjacentHTML('beforeend','<div class="message user">'+escapeHtml(question)+'</div>');input.value='';
+    await conversation.submit(question,state.files.map(f=>f.file_id));
+  }`,'submit');
+    code=replace(code,/    if \(!state.conversation.length\) state.conversation = loadConversation\(\);[\s\S]*?    if \(token !== state.renderToken\) return;/,
+`    await conversation.ready;
+    state.files=state.files.filter(f=>conversation.files().includes(f.file_id));
+    state.conversation=await conversation.restore();
+    if (token !== state.renderToken) return;`,'restore');
+    code=code.replace("    $('#agent-submit').addEventListener('click', askAgent);",`    $('#agent-submit').addEventListener('click', askAgent);
+    $('#agent-question').value=conversation.draft();
+    $('#agent-question').addEventListener('input',event=>conversation.draft(event.target.value));
+    if(conversation.active())setTimeout(()=>conversation.resume(),0);`);
+    code=replace(code,/    \$\('#agent-new'\)\.addEventListener\('click', \(\) => \{[\s\S]*?\n    \}\);/,
+`    $('#agent-new').addEventListener('click', async () => {
+      const files=[...state.files];await conversation.reset();
+      state.files=[];files.forEach(f=>removeFile(f.file_id));
+      $('#agent-question').value='';$('#agent-submit').disabled=false;
+      $('#conversation').innerHTML='<div class="message assistant">已開始新對話。</div>';
+    });`,'reset');
+    code=code.replace('    renderAttachments();','    conversation.files(state.files.map(f=>f.file_id));\n    renderAttachments();');
+    code=code.replace("else await renderRoute();","else if(state.route==='ai'&&conversation.active())return;else await renderRoute();");
+    code=code.replace(/const LOADED_SCRIPT = [^\n]+;/,"const LOADED_SCRIPT = (document.currentScript?.src.match(/(?:wifi8|zone)\\.[0-9a-f]{12}\\.js/) || [''])[0];");
+    code=code.replace("fetch('/wifi8/', { cache:","fetch(location.pathname, { cache:");
+    code=code.replace(/\.match\(\/wifi8\\\.\[0-9a-f\]/g,'.match(/(?:wifi8|zone)\\.[0-9a-f]');
+    }
+    code=code.replace("state.files = (await api('/api/wifi8/files')).files || [];","state.files = ((await api('/api/wifi8/files')).files || []).filter(f=>conversation.files().includes(f.file_id)||state.files.some(x=>x.file_id===f.file_id));");
+    code=code.replace("state.files.push(await api('/api/wifi8/files', { method: 'POST', headers: FILE_HEADERS, body: form }));","state.files.push(await api('/api/wifi8/files', { method: 'POST', headers: FILE_HEADERS, body: form }));conversation.files(state.files.map(f=>f.file_id));");
+    code=code.replace("state.files = state.files.filter((f) => f.file_id !== fileId); renderAttachments();","state.files = state.files.filter((f) => f.file_id !== fileId);conversation.files(state.files.map(f=>f.file_id)); renderAttachments();");
+    code=code.replace(/(conversation\.files\(state\.files\.map\(f=>f\.file_id\)\);)(?:\1)+/g,'$1');
+    const dir=found[1].startsWith('/wifi8/')?wifi:out,ref=save(dir,dir===wifi?'wifi8':'zone',code);assets.add(ref);
+    html=html.replace(found[1],ref).replace(/src="\/km-workspace\.[a-f0-9]{12}\.js"/,`src="${workspace}"`);
+    html=html.replace(/  <script src="\/km-conversation\.[a-f0-9]{12}\.js" defer><\/script>\n/g,'');
+    html=html.replace(`  <script src="${ref}"`,`  <script src="${conversation}" defer></script>\n  <script src="${ref}"`);
+    fs.writeFileSync(page,html);
+  }
+  const hub=path.join(root,'hub/index.html');fs.writeFileSync(hub,read(hub).replace(/src="\/km-workspace\.[a-f0-9]{12}\.js"/,`src="${workspace}"`));
+  console.log(JSON.stringify({mode:'stability',assets:[...assets],pages:pages.length,priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Incremental AI evidence update; preserve all other live code and historical hashed assets.
 if(process.argv.includes('--ai-core')) {
   const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};

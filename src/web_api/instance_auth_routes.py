@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import json
+import time
+import re
+import logging
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -12,7 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..instance_isolation import configured_instance_id
-from ..km_control import ControlAuthenticationError, ControlAuthorizationError, ControlError, ControlRegistry, issue_entry_session, verify_entry_session
+from ..km_control import ControlAuthenticationError, ControlAuthorizationError, ControlAuthorityUnavailable, ControlError, ControlRegistry, issue_entry_session, verify_entry_session
 
 SESSION_COOKIE = "km_entry_session"
 DEFAULT_RETURN_PATH = "/hub/"
@@ -41,9 +46,10 @@ def safe_return_path(value: str | None) -> str:
     if not value:
         return DEFAULT_RETURN_PATH
     parsed = urlsplit(value)
-    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment or parsed.path not in ALLOWED_RETURN_PATHS:
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.path not in ALLOWED_RETURN_PATHS:
         return DEFAULT_RETURN_PATH
-    return parsed.path
+    if parsed.fragment and not re.fullmatch(r'/?[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*',parsed.fragment):return DEFAULT_RETURN_PATH
+    return parsed.path+('#'+parsed.fragment if parsed.fragment else '')
 
 
 def _instance_id() -> str:
@@ -71,6 +77,7 @@ class InstanceAuthMiddleware:
         from ..km_permissions import PermissionDenied
         websocket=scope['type']=='websocket'; started=False
         async def reject(status, detail):
+            logging.getLogger('km.auth').info('request_denied status=%s code=%s path=%s',status,detail,re.sub(r'[0-9a-f-]{36}','<task>',scope['path']))
             if websocket:return await send({'type':'websocket.close','code':4401 if status==401 else 4403,'reason':detail})
             if started:return await send({'type':'http.response.body','body':b'','more_body':False})
             return await JSONResponse({'detail':detail},status,headers={'Cache-Control':'no-store'})(scope,receive,send)
@@ -80,6 +87,7 @@ class InstanceAuthMiddleware:
         instance=configured_instance_id()
         if not instance:return await reject(503,'KM_INSTANCE_AUTHORITY_UNAVAILABLE')
         connection=HTTPConnection(scope)
+        auth_started=time.monotonic()
         try:
             claims=verify_entry_session(connection.cookies.get(SESSION_COOKIE,''),instance)
             registry=ControlRegistry.from_environment()
@@ -100,6 +108,7 @@ class InstanceAuthMiddleware:
                     raise PermissionDenied('KM_WEBSOCKET_ORIGIN_DENIED')
             scope.setdefault('state',{})['km_identity']=claims
             scope['state']['km_permissions']=policy
+            scope['state']['km_auth_ms']=round((time.monotonic()-auth_started)*1000,2)
             # Route legacy WiFi answering/retrieval through the source-aware
             # engine. RD cannot reach the unapproved outside-package readers.
             if path.startswith('/api/wifi8/'):
@@ -116,8 +125,11 @@ class InstanceAuthMiddleware:
                         message={**message,'headers':[h for h in message.get('headers',[]) if h[0].lower()!=b'cache-control']+[(b'cache-control',b'private, no-store')]}
                     await send(message)
                 return await self.app(scope,receive,guarded)
-        except ControlError:return await reject(401,'KM_SYSTEM_ACCESS_DENIED')
-        except AccessDenied as exc:return await reject(getattr(exc,'status_code',403),str(exc))
+        except ControlAuthorityUnavailable:return await reject(503,'KM_CENTRAL_AUTHORITY_UNAVAILABLE')
+        except ControlAuthenticationError:return await reject(401,'KM_SESSION_EXPIRED')
+        except ControlAuthorizationError:return await reject(403,'KM_CENTRAL_AUTHORIZATION_DENIED')
+        except ControlError:return await reject(503,'KM_CENTRAL_AUTHORITY_UNAVAILABLE')
+        except AccessDenied as exc:return await reject(503 if any(word in str(exc) for word in ('UNAVAILABLE','UNCONFIRMED')) else getattr(exc,'status_code',403),str(exc))
         except (UnicodeError,ValueError):return await reject(403,'KM_ROUTE_ACCESS_DENIED')
 
 
@@ -150,7 +162,8 @@ async def logout(response: Response):
 @auth_router.get("/me")
 async def me(request: Request):
     identity = _identity(request)
-    return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"], "permissions": request.state.km_permissions.public()}
+    receipt=hashlib.sha256(json.dumps([identity['sub'],identity.get('identity_issuer'),identity.get('identity_profile'),identity.get('policy_receipt'),os.getenv('KM_DEPLOYMENT_ID')],sort_keys=True).encode()).hexdigest()
+    return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"], "conversation_scope":receipt, "permissions": request.state.km_permissions.public()}
 
 
 # Only the approved six-field projection; no full-asset fallback.

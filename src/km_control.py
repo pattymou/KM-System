@@ -41,6 +41,11 @@ class ControlAuthorizationError(ControlError):
     pass
 
 
+class ControlAuthorityUnavailable(ControlAuthorizationError):
+    """Authority unavailable: deny the read without misreporting session expiry."""
+    pass
+
+
 def _b64(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
@@ -504,7 +509,11 @@ class ControlRegistry:
             if (not row or row['password_hash']!=projection_marker(authority)
                 or row['status']!='active' or int(row['session_epoch'])!=int(epoch)):
                 raise AccessDenied('KM_CENTRAL_PROJECTION_STALE')
-        except (AccessDenied,KeyError,TypeError,ValueError):
+        except AccessDenied as exc:
+            if any(word in str(exc) for word in ('UNAVAILABLE','UNCONFIRMED')):
+                raise ControlAuthorityUnavailable('KM_CENTRAL_AUTHORITY_UNAVAILABLE') from None
+            raise ControlAuthorizationError('KM_CENTRAL_AUTHORIZATION_DENIED') from None
+        except (KeyError,TypeError,ValueError):
             raise ControlAuthorizationError('KM_CENTRAL_AUTHORIZATION_DENIED') from None
 
     def create_central_login_code(self, user: ControlUser, instance_id: str, authority: dict) -> str:

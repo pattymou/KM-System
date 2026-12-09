@@ -133,7 +133,7 @@ class RouteAndCompileTests(unittest.TestCase):
         import asyncio
         from src.web_api import zone_routes as routes
         pending={'events':[{'type':'tool','label':'搜尋專區文件'},{'type':'delta','text':'PRIVATE_SOURCE'},{'type':'tool','label':'PRIVATE_SOURCE'},{'type':'done'}],'next':4,'done':True}
-        with patch.object(routes,'_identity',return_value={}),patch.object(routes,'_owner',return_value={'user_id':'u'}),patch.object(routes,'_zone'),patch.object(routes,'_redis'),patch.object(routes,'TaskStore') as store,patch.object(routes.progress,'read',return_value=pending):
+        with patch.object(routes,'_identity',return_value={}),patch.object(routes,'_owner',return_value={'user_id':'u'}),patch.object(routes,'_zone',return_value=('equipment','設備',[])),patch.object(routes,'_redis'),patch('src.zone_pages.conversation.TaskReferences') as references,patch.object(routes,'TaskStore') as store,patch.object(routes.progress,'read',return_value=pending):
             store.return_value.get.return_value=None
             value=asyncio.run(routes.zone_events('equipment','t',SimpleNamespace(),0))
             self.assertEqual(value,{'events':[{'type':'tool','label':'搜尋專區文件'}],'next':4,'done':False})

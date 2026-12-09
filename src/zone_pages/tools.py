@@ -1,5 +1,6 @@
 """Validated invocations of the existing read-only adapters, never model-supplied endpoints."""
 from collections import Counter
+from ..query_metrics import stage
 from ..knowledge_access import current_access, AccessDenied
 from .planning import TOOLS
 
@@ -26,12 +27,13 @@ class ToolExecutor:
         self.counts[tool]+=1
         event={'tool':tool,'status':'started'};self.events.append(event)
         try:
-            value=action();self.budget.check();access.revalidate();event['status']='completed';return value
+            with stage(tool):value=action()
+            self.budget.check();access.revalidate();event['status']='completed';return value
         except Exception:
             event['status']='failed';raise
 
 
-def equipment_lookup(plan, executor, client=None):
+def _equipment_one(plan, executor, client=None):
     """Strict safe projections are validated again by the existing authority client."""
     access=current_access();entity=plan['entity']
     if not 2<=len(entity)<=100:
@@ -57,3 +59,16 @@ def equipment_lookup(plan, executor, client=None):
         if code in {'KM_SOURCE_AUTHORITY_UNAVAILABLE','KM_EQUIPMENT_AUTHORITY_UNAVAILABLE'}:
             return {'status':'source_unavailable','answer':'設備權威來源暫時無法確認；不能判定為查無設備或未使用。','items':[]}
         raise
+
+
+def equipment_lookup(plan, executor, client=None):
+    entities=plan.get('entities') or [plan['entity']]
+    if len(entities)>4:
+        return {'status':'clarification','answer':'每次最多查詢四個設備，請縮小查詢範圍。','items':[],'results':[]}
+    results=[];items=[]
+    for entity in entities:
+        value=_equipment_one({**plan,'entity':entity},executor,client)
+        results.append({'query':entity,**value});items.extend(value['items'] if value['status']=='ok' else [])
+    status='ok' if all(v['status']=='ok' for v in results) else 'partial' if items else results[0]['status'] if len(results)==1 else 'unavailable'
+    return {'status':status,'items':items,'results':results,
+            'answer':'\n\n'.join((v['query']+'：\n' if len(results)>1 else '')+v['answer'] for v in results)}

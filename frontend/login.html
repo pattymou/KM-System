@@ -9,7 +9,8 @@
   const status=document.querySelector('#status'),retry=document.querySelector('#retry');
   const allowed=new Set(['/hub/','/wifi8/','/chat-v2.html','/upload','/admin','/admin/chunks','/admin/report-reviews','/skills','/chat.html','/zones/csit/rca.html','/legacy/','/legacy/index.html','/hub/islands.html','/wifi8-import.html','/source-credentials.html','/control-admin.html',...['csit','mobile','broadband','cert','integrations','equipment','lab','admin','cpe','smallcell'].map(id=>'/zones/'+id+'/')]);
   const requested=new URLSearchParams(location.search).get('next');
-  const returnPath=allowed.has(requested)?requested:'/hub/';
+  function safe(value){try{const u=new URL(value,location.origin);return u.origin===location.origin&&allowed.has(u.pathname)&&!u.search&&(!u.hash||/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(u.hash))?u.pathname+u.hash:'/hub/';}catch(_){return '/hub/';}}
+  const returnPath=safe(requested||'/hub/');
   if(location.hash&&/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(location.hash)){try{sessionStorage.setItem('km.return-route',JSON.stringify({path:returnPath,hash:location.hash}));}catch(_){}}
   async function start() {
     retry.hidden=true;
@@ -25,7 +26,7 @@
       const account=await me.json();
       if(!account.entry_instance||account.instances?.length!==1||account.instances[0].instance_id!==account.entry_instance)throw Error('目前無法確認此網站的部署准入政策，暫時無法進入。請聯絡部署管理方確認；不需另外建立或綁定 KM 帳號。');
       let destination=returnPath;
-      try{const saved=sessionStorage.getItem('km.entry-return');if(!requested&&allowed.has(saved))destination=saved;sessionStorage.removeItem('km.entry-return');}catch(_){}
+      try{const saved=sessionStorage.getItem('km.entry-return');if(!requested&&saved&&safe(saved)===saved)destination=saved;sessionStorage.removeItem('km.entry-return');}catch(_){}
       const response=await fetch('/_control/api/auth/select-instance?return_to='+encodeURIComponent(destination),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({instance_id:account.entry_instance})});
       if(!response.ok)throw Error('資料區授權已變更，請重新連線。');
       const data=await response.json(),url=new URL(data.redirect_url,location.origin);

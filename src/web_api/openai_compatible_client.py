@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 import requests
+from ..query_metrics import measured
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ class OpenAICompatibleClient:
             raise RuntimeError(f"Missing OpenAI-compatible API credential: {api_key_env}")
         self.chat = _ChatFacade(self)
 
+    @measured('llm_complete')
     def _complete(
         self,
         *,

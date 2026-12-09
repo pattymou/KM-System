@@ -5,7 +5,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from ..knowledge_access import AccessDenied, knowledge_scope, source_context
-from ..km_control import ControlRegistry, ControlError, verify_entry_session
+from ..km_control import ControlRegistry, ControlError, ControlAuthenticationError, ControlAuthorizationError, ControlAuthorityUnavailable, verify_entry_session
 from ..instance_isolation import configured_instance_id
 from .instance_auth_routes import PUBLIC_PATHS, SESSION_COOKIE
 
@@ -40,10 +40,16 @@ async def source_authorization(connection: HTTPConnection):
             await run_in_threadpool(context.revalidate)
             yield
             await run_in_threadpool(context.revalidate)
-    except ControlError:
+    except ControlAuthorityUnavailable:
+        raise denied(503, 'KM_CENTRAL_AUTHORITY_UNAVAILABLE') from None
+    except ControlAuthenticationError:
         raise denied(401, 'KM instance authorization required') from None
+    except ControlAuthorizationError:
+        raise denied(403, 'KM_CENTRAL_AUTHORIZATION_DENIED') from None
+    except ControlError:
+        raise denied(503, 'KM_CENTRAL_AUTHORITY_UNAVAILABLE') from None
     except AccessDenied as exc:
-        raise denied(403, str(exc)) from None
+        raise denied(503 if 'UNAVAILABLE' in str(exc) else 403, str(exc)) from None
 
 
 class KnowledgeBoundary:
@@ -78,12 +84,13 @@ class KnowledgeBoundary:
             identity = verify_entry_session(request.cookies.get(SESSION_COOKIE, ""), instance)
             ControlRegistry.from_environment().validate_entry_claims(identity["sub"], instance, identity["role"], identity["epoch"], identity)
             scope.setdefault('state',{})['km_identity']=identity
-        except ControlError:
-            if websocket:return await send({"type":"websocket.close","code":4401})
-            return await JSONResponse({"detail": "KM instance authorization required"}, 401)(scope, receive, send)
+        except ControlError as exc:
+            status=503 if isinstance(exc,ControlAuthorityUnavailable) else 401 if isinstance(exc,ControlAuthenticationError) else 403 if isinstance(exc,ControlAuthorizationError) else 503
+            if websocket:return await send({"type":"websocket.close","code":4401 if status==401 else 4403})
+            return await JSONResponse({"detail": 'KM_CENTRAL_AUTHORITY_UNAVAILABLE' if status==503 else 'KM_SESSION_EXPIRED' if status==401 else 'KM_CENTRAL_AUTHORIZATION_DENIED'},status)(scope, receive, send)
         # Unadapted SQL, graph, CSIT proxy, file/export, WiFi and global history
         # routes cannot bypass the common gate via a different URL.
-        adapted = (re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|graph|equipment/[^/]+/analyses|documents(?:/.*)?|files(?:/.*)?|agent-feedback/options|agent(?:/[^/]+(?:/events|/feedback)?)?)", path)
+        adapted = (re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|graph|equipment/[^/]+/analyses|documents(?:/.*)?|files(?:/.*)?|conversations/[0-9a-f-]{36}|agent-feedback/options|agent(?:/[^/]+(?:/events|/feedback)?)?)", path)
                    or path.startswith('/api/rca/v1/') or path=='/api/llm/profiles')
         if not adapted:
             return await JSONResponse({"detail": "KM_SOURCE_AUTHORIZATION_NOT_ADAPTED"}, 403)(scope, receive, send)
@@ -105,4 +112,4 @@ class KnowledgeBoundary:
             if websocket:return await send({'type':'websocket.close','code':4403})
             if locals().get('started'):
                 return await send({'type':'http.response.body','body':b'','more_body':False})
-            return await JSONResponse({"detail": str(exc)}, 403)(scope, receive, send)
+            return await JSONResponse({"detail": str(exc)},503 if 'UNAVAILABLE' in str(exc) else 403)(scope, receive, send)

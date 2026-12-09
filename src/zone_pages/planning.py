@@ -5,14 +5,15 @@ import os
 import re
 from ..keeper import routing
 from .time_context import time_context
+from ..query_metrics import measured
 
 TOOLS = {
  'qdrant': {'kind':'enterprise_knowledge','read_only':True,'max_calls':3},
  'neo4j': {'kind':'graph_association','read_only':True,'max_calls':1,'max_hops':3},
  'timescale': {'kind':'engineering_analysis','read_only':True,'max_calls':1},
  'metadata': {'kind':'enterprise_metadata','read_only':True,'max_calls':1},
- 'equipment_search': {'kind':'live_business','read_only':True,'max_calls':1},
- 'equipment_status': {'kind':'live_business','read_only':True,'max_calls':1},
+ 'equipment_search': {'kind':'live_business','read_only':True,'max_calls':4},
+ 'equipment_status': {'kind':'live_business','read_only':True,'max_calls':4},
  'system_time': {'kind':'system_time','read_only':True,'max_calls':1},
  'general_knowledge': {'kind':'public_technical','read_only':True,'max_calls':1},
 }
@@ -46,6 +47,7 @@ def public_question(question, zones):
     return question.strip() if domains else ''
 
 
+@measured('intent_planning')
 def query_plan(question, *, numeric_available=False, complete=None, now=None, previous_time=None, attachments=False):
     config=routing._config();operation=routing._operation(question,config['intent_rules'])
     cap=config['capabilities'].get(operation,{})
@@ -62,8 +64,9 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     category='system_time' if system else 'live_business' if live else 'public_technical' if public else 'multi_source' if len(qparts)>1 or (numeric and graph) else 'numeric' if numeric else 'graph' if graph else 'enterprise_knowledge'
     denied=bool(re.search(r'未授權.*(部門|報告|資料|文件)|其他部門.*(報告|數值|結果)',question))
     semantic={'state':'not_needed'};model={}
+    document_detail=bool(re.search(r'(距離|長度|時長).*(多少|幾|是什麼)|操作流程|操作步驟|測試參數|注意事項',question)) and not re.search(r'目前|現在|即時|預約|進度',question)
     # Numeric consult already uses one model call; keep its existing two-call total budget.
-    if complete is not None and not (live or system or numeric or denied or DIRECT.search(question)):
+    if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or DIRECT.search(question)):
         try:
             from ..knowledge_access import current_access
             current_access().revalidate()
@@ -100,9 +103,22 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     assert set(tools)<=set(TOOLS)
     entity=routing._literal(model.get('entity'),question) or routing._fallback_entity(question)
     entity=re.sub(r'^(請|幫我|查詢|查一下|想知道|確認|查|問)+','',entity).strip(' 的：:？?')
+    entities=[]
+    if live and operation=='equipment_live_status':
+        def literal_names(text):
+            text=re.sub(r'^(?:請|幫我|查詢|查一下|確認|查|目前|現在|那)+','',text).strip()
+            text=re.split(r'目前|現在|是否|有沒有|有人|誰在用|誰.*保管|(?:使用|即時)?狀態|保管人|\bcustodian\b|\bin use\b',text,maxsplit=1,flags=re.I)[0].strip(' 的：:？?')
+            if text in {'它','他','這台','那台',''}:return ''
+            return text
+        parts=question.split('接續問題：')
+        candidate=literal_names(parts[-1]) if len(parts)>1 else ''
+        entity=candidate or literal_names(parts[0]) or entity
+        for part in re.split(r'[、,，;；]|\s+and\s+|[與及和]',entity):
+            part=re.sub(r'^(?:請|幫我|查詢|查一下|確認|查)+','',part).strip(' 的：:？? ')
+            if part and part not in entities:entities.append(part)
     return {'queries':queries,'mode':'hybrid','graph':graph,'numeric':numeric,'metadata':'metadata' in tools,
             'direct':bool(DIRECT.search(question) or (METADATA.search(question) and not numeric and not graph and len(queries)==1)),
-            'strategy':category,'goal':cap.get('label') or ('確認系統日期時間' if system else '公開技術概念' if public else '來源限定知識查詢'),'tools':tools,'operation':operation,'entity':entity,
+            'strategy':category,'goal':cap.get('label') or ('確認系統日期時間' if system else '公開技術概念' if public else '來源限定知識查詢'),'tools':tools,'operation':operation,'entity':entity,'entities':entities,
             'object_kind':'technology' if public else 'time' if system else routing._object_kind(question,operation,model),
             'temporal_scope':'live' if live else 'historical' if re.search(r'歷史|舊版|之前|上週|上周|上個月',question) else 'static',
             'data_kind':'system_time' if system else cap.get('data_kind','static_knowledge'),

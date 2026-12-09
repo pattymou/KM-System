@@ -58,6 +58,9 @@ def keyword_scores(question, zones):
 
 
 def _operation(question, rules):
+    # A procedure is static knowledge; bare verbs such as 使用/操作 are not live status.
+    if re.search(r'操作流程|操作步驟|操作方法|測試參數|注意事項|使用教學|使用方法|操作手冊|operating procedure|user manual',question,re.I) and not re.search(r'目前|現在|正在|有人.*使用|誰在用|保管人|custodian|in use|currently|預約|reservation',question,re.I):
+        return 'equipment_reference'
     for rule in rules:
         matches = lambda key: re.search(rule[key], question, re.I) if rule.get(key) else None
         if matches('pattern') and (not rule.get('require') or matches('require')) and not matches('exclude'):
@@ -72,7 +75,7 @@ def _literal(value, question):
 
 def _fallback_entity(question):
     # Keep only literal question text; never invent resource IDs or resolve names.
-    parts = re.split(r'明天|今天|後天|目前|現在|測試方法|測試結果|測試報告|環境如何|的差異|保管人|驗證進度', question, maxsplit=1)
+    parts = re.split(r'明天|今天|後天|目前|現在|是否有人|有人.*使用|測試方法|測試結果|測試報告|環境如何|的差異|保管人|驗證進度', question, maxsplit=1)
     return parts[0].strip(' 的：:？?')[:100] if len(parts) > 1 else ''
 
 

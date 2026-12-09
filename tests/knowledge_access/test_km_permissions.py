@@ -189,7 +189,10 @@ class BoundaryTests(unittest.TestCase):
         with patch('src.web_api.instance_auth_routes.ControlRegistry.from_environment') as r:
             for reason in ['disabled','grant revoked']:
                 r.return_value.validate_entry_claims.side_effect=control.ControlAuthorizationError(reason)
-                self.assertEqual(self.client.get('/api/auth/me').status_code,401)
+                self.assertEqual(self.client.get('/api/auth/me').status_code,403)
+        with patch('src.web_api.instance_auth_routes.ControlRegistry.from_environment') as r:
+            r.return_value.validate_entry_claims.side_effect=control.ControlAuthorityUnavailable('synthetic authority outage')
+            self.assertEqual(self.client.get('/api/auth/me').status_code,503)
         self.context=replace(self.context,verify_subject=lambda _:False)
         self.assertEqual(self.client.get('/api/auth/me').status_code,403)
 

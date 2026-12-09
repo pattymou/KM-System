@@ -87,7 +87,7 @@ class CoreEngineTests(unittest.TestCase):
 
     def test_model_outage_falls_back_without_replacing_live_tools_with_documents(self):
         planner=Mock(side_effect=RuntimeError('synthetic model outage'))
-        out=self.answer('WiFi基本原理',planner_complete=planner)
+        out=self.answer('未定義的工程問題',planner_complete=planner)
         self.assertEqual(out['query_plan']['semantic_planner']['state'],'fallback')
         out=self.answer('環境明天是否被預約',planner_complete=planner)
         self.assertEqual(out['query_plan']['tools'],[])

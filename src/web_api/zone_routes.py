@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+import time
 from contextvars import copy_context
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -26,12 +27,19 @@ from ..zone_pages.agent import TaskStore, ZoneAgent, FOLLOWUP
 from ..zone_pages.catalog import ZoneCatalog
 from ..zone_pages.digest import DigestService
 from ..zone_pages.stats import ReportStats
+from ..query_metrics import snapshot
 from .knowledge_boundary import source_authorization
 
 logger = logging.getLogger("km.zones")
 router = APIRouter(prefix="/api/zones/{zone}", tags=["Knowledge zones"], dependencies=[Depends(source_authorization, scope="function")])
 PAGES = {PAGE_KEY.get(z, z): z for z in ZONE_BY_ID}      # page id -> zone id (the page "csit" is 產品驗證專區)
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="zone-agent")
+_PROGRESS_LABELS=frozenset({'搜尋專區文件','查詢來源授權的知識圖譜','讀取你上傳的檔案','查詢測試數據','讀取引用段落','檢查回答依據','確認要查的內容','辨識問題','查詢資料','分析'})
+
+
+def _safe_progress(events):
+    return [{'type':'tool','label':e['label'] if e['label'] in _PROGRESS_LABELS else '查詢資料'}
+            for e in events if e.get('type')=='tool' and (e.get('label') in _PROGRESS_LABELS or e.get('label','').startswith('規劃查詢：'))]
 
 
 def _zone(zone: str) -> tuple[str, str, list[str]]:
@@ -258,6 +266,8 @@ class Turn(BaseModel):
 
 
 class AgentBody(BaseModel):
+    conversation_id: str | None = Field(default=None,pattern=r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+    request_id: str | None = Field(default=None,pattern=r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
     question: str = Field(min_length=1, max_length=2000)
     history: list[Turn] = Field(default_factory=list, max_length=60)
     file_ids: list[str] = Field(default_factory=list, max_length=5)
@@ -273,9 +283,12 @@ def _previous_answer(store,body,owner,zone_label):
     return None
 
 
-def _run(*args,**kwargs):
+def _run(*args,submitted_at=None,auth_ms=0,**kwargs):
     from .openai_compatible_client import RagBudget,rag_budget
-    with rag_budget(RagBudget()):_run_bounded(*args,**kwargs)
+    from ..query_metrics import measurements
+    queued=max(0,time.monotonic()-(submitted_at or time.monotonic()))
+    with measurements({'queue':{'ms':round(queued*1000,2),'calls':1},'request_auth':{'ms':auth_ms,'calls':1}}), rag_budget(RagBudget(seconds=max(0,90-queued-auth_ms/1000))):
+        _run_bounded(*args,**kwargs)
 
 
 def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBody, owner: dict, records: dict, with_stats: bool = False,
@@ -285,10 +298,15 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
     store = TaskStore(redis)
     try:
         complete = custom if custom is not None else _complete()     # custom: the model the asker chose (already checked against the zone's policy)
-        previous=_previous_answer(store,body,owner,zone_label)
+        from ..zone_pages.conversation import history_context
+        trusted=history_context(store,body,owner,zone_label) if body.conversation_id else []
+        previous=trusted[-1] if trusted and (FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:])) else None
+        if not body.conversation_id:previous=_previous_answer(store,body,owner,zone_label)
         agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
-                              owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous)
+                              owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous,trusted_history=trusted)
+        result['conversation_id']=body.conversation_id
+        result['context_summary']={'turns':len(trusted),'max_chars':6000,'method':'reauthorized_extractive','ttl_seconds':7200}
         if profile is not None:
             result["llm"] = {"profile": profile.id, "label": profile.label}
         store.save(task_id, result)
@@ -296,10 +314,13 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
     except Exception as exc:  # noqa: BLE001 - the page shows the failure instead of waiting for ever
         logger.warning("zone answer failed: %s", type(exc).__name__, exc_info=True)
         from .openai_compatible_client import RagBudgetExceeded
-        message=str(exc) if isinstance(exc,RagBudgetExceeded) else '來源授權失效，請重新查詢' if isinstance(exc,AccessDenied) else None
-        store.save(task_id, {"task_id": task_id, "owner": owner, "status": "failed", "question": body.question,"_authority_sources":[],
-                         "error": message or (f"所選模型「{profile.label}」暫時無法使用，請改選「自動」或其他模型再試" if custom is not None and profile is not None else "回答暫時無法產生，請稍後再試")})
-        emit.done("failed")
+        message=str(exc) if isinstance(exc,RagBudgetExceeded) else '目前無法確認來源權威，請稍後再試。' if isinstance(exc,AccessDenied) and 'UNAVAILABLE' in str(exc) else '來源授權失效，請重新查詢' if isinstance(exc,AccessDenied) else '模型服務暫時無法完成回應，未產生可驗證答案。' if 'LLM request failed' in str(exc) else None
+        try:
+            store.save(task_id, {"task_id": task_id, "owner": owner, "status": "failed", "question": body.question,"_authority_sources":[], 'timings':snapshot(), '_authority_zone':zone_label,'conversation_id':body.conversation_id,
+                             "error": message or (f"所選模型「{profile.label}」暫時無法使用，請改選「自動」或其他模型再試" if custom is not None and profile is not None else "回答暫時無法產生，請稍後再試")})
+        except (AccessDenied,RagBudgetExceeded):
+            pass  # No revoked result is written; the request manifest remains owner/zone fenced.
+        emit.done("failed",reason='budget' if isinstance(exc,RagBudgetExceeded) else 'authority' if isinstance(exc,AccessDenied) else 'service')
 
 
 @router.post("/agent", status_code=202)
@@ -321,27 +342,35 @@ async def zone_ask(zone: str, body: AgentBody, request: Request):
         custom, profile = llm_profiles.get_registry().complete_for(body.llm, zone_id, "zone_answer", owner=str(owner.get("user_id")))
     except llm_profiles.ProfileError as exc:
         raise llm_profiles.http_error(exc) from exc
-    task_id = str(uuid.uuid4())
+    from ..zone_pages.conversation import TaskReferences
+    if bool(body.conversation_id)!=bool(body.request_id):raise HTTPException(422,'conversation_id and request_id required together')
+    references=TaskReferences(_redis(),owner,label)
+    reference,fresh=references.claim(body)
+    task_id=reference['task_id']
+    if not fresh:return {'task_id':task_id,'status':'submitted','stream':False,'reused':True,'feedback':_feedback_enabled()}
     progress.register(_redis(), task_id, owner)
-    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, True, custom, profile)
+    _pool.submit(copy_context().run, _run, task_id, label, names, body, owner, records, True, custom, profile,submitted_at=time.monotonic(),auth_ms=getattr(request.state,'km_auth_ms',0))
     return {"task_id": task_id, "status": "submitted", "stream": True, "feedback": _feedback_enabled()}
 
 
 @router.get("/agent/{task_id}/events")
 async def zone_events(zone: str, task_id: str, request: Request, after: int = 0):
     owner = _owner(_identity(request))
-    _zone(zone)
+    _,label,_=_zone(zone)
+    from ..zone_pages.conversation import TaskReferences
+    reference=TaskReferences(_redis(),owner,label).get(task_id)
+    if _redis().get('zonepages:taskref:'+task_id) and reference is None:raise HTTPException(404,'task not found')
     # No partial answer leaves Redis before all of its dependencies are known
     # and reauthorized; old cached answers without a manifest are rejected.
-    result = TaskStore(_redis()).get(task_id)
+    result = TaskStore(_redis()).get(task_id,owner=owner)
     if result is None:
+        if reference is None:raise HTTPException(404,'task not found')
         pending=progress.read(_redis(),task_id,owner,after)
         if pending is None:raise HTTPException(404,'task not found')
         # Before dependencies are finalized, publish only generic progress labels.
-        labels={'搜尋專區文件','查詢來源授權的知識圖譜','讀取你上傳的檔案','查詢測試數據','讀取引用段落','檢查回答依據','確認要查的內容'}
-        safe=[{'type':'tool','label':e['label']} for e in pending['events'] if e.get('type')=='tool' and (e.get('label') in labels or e.get('label','').startswith('規劃查詢：'))]
+        safe=_safe_progress(pending['events'])
         return {'events':safe,'next':pending['next'],'done':False}
-    if result.get("owner") != owner:
+    if result.get("owner") != owner or result.get('_authority_zone')!=label:
         raise HTTPException(status_code=404, detail="task not found")
     value = progress.read(_redis(), task_id, owner, after)
     if value is None:
@@ -352,16 +381,31 @@ async def zone_events(zone: str, task_id: str, request: Request, after: int = 0)
 @router.get("/agent/{task_id}")
 async def zone_result(zone: str, task_id: str, request: Request):
     owner = _owner(_identity(request))
-    _zone(zone)
+    _,label,_=_zone(zone)
     redis = _redis()
-    if redis.get(progress._owner_key(task_id)) is None and TaskStore(redis).get(task_id) is None:
-        raise HTTPException(status_code=404, detail="task not found")
-    value = TaskStore(redis).get(task_id)
+    from ..zone_pages.conversation import TaskReferences
+    reference=TaskReferences(redis,owner,label).get(task_id)
+    if redis.get('zonepages:taskref:'+task_id) and reference is None:raise HTTPException(404,'task not found')
+    value = TaskStore(redis).get(task_id,owner=owner)
     if value is None:
-        return {"task_id": task_id, "status": "pending"}
-    if value.get("owner") != owner:
+        if reference is None:raise HTTPException(404,'task not found')
+        if time.time()-reference['created_at']>95:return {'task_id':task_id,'status':'failed','error':'查詢已超過90秒預算，請重新送出。'}
+        pending=progress.read(redis,task_id,owner,0)
+        done=next((e for e in reversed((pending or {}).get('events',[])) if e.get('type')=='done' and e.get('status')=='failed'),None)
+        if done:return {'task_id':task_id,'status':'failed','error':'查詢時間或模型預算已用完，請縮小範圍後重試。' if done.get('reason')=='budget' else '來源權限、權威或查詢服務已失效，已停止查詢，請稍後重新確認。'}
+        labels=[e['label'] for e in _safe_progress((pending or {}).get('events',[]))]
+        return {"task_id": task_id, "status": "pending",'phase':labels[-1] if labels else '辨識問題'}
+    if value.get("owner") != owner or value.get('_authority_zone')!=label:
         raise HTTPException(status_code=404, detail="task not found")
-    return {k: v for k, v in value.items() if k != "owner" and not k.startswith(("_authority_","_km_"))}
+    return {k: v for k, v in value.items() if k != "owner" and not k.startswith('_')}
+
+
+@router.delete('/conversations/{conversation_id}')
+async def close_conversation(zone: str,conversation_id: uuid.UUID,request: Request):
+    from ..zone_pages.conversation import TaskReferences
+    _,label,_=_zone(zone)
+    TaskReferences(_redis(),_owner(_identity(request)),label).close(str(conversation_id))
+    return {'closed':True}
 
 
 # ---------- feedback ----------
@@ -548,17 +592,28 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
             await websocket.close(code=4409, reason='附件已到期或不屬於目前工作階段');return
         custom,profile=llm_profiles.get_registry().complete_for(body.llm,zone_id,'zone_answer',owner=str(owner['user_id']))
         task_id=str(uuid.uuid4())
+        if body.conversation_id:
+            from ..zone_pages.conversation import TaskReferences
+            reference,fresh=TaskReferences(_redis(),owner,label).claim(body)
+            task_id=reference['task_id']
+            if not fresh:
+                result=TaskStore(_redis()).get(task_id,owner=owner)
+                await websocket.send_json({k:v for k,v in (result or {'task_id':task_id,'status':'pending'}).items() if k!='owner' and not k.startswith('_')})
+                await websocket.close();return
         def answer():
             store=TaskStore(_redis())
-            previous=_previous_answer(store,body,owner,label)
+            from ..zone_pages.conversation import history_context
+            trusted=history_context(store,body,owner,label) if body.conversation_id else []
+            previous=trusted[-1] if trusted and FOLLOWUP.search(body.question.strip()) else _previous_answer(store,body,owner,label) if not body.conversation_id else None
             complete=custom if custom is not None else _complete()
             result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
-                task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous)
+                task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous,trusted_history=trusted)
+            result['conversation_id']=body.conversation_id
             store.save(task_id,result)
             return result
         value=await run_in_threadpool(answer)
         current_access().revalidate()
-        await websocket.send_json({k:v for k,v in value.items() if k!='owner' and not k.startswith('_authority_')})
+        await websocket.send_json({k:v for k,v in value.items() if k!='owner' and not k.startswith('_')})
         await websocket.close()
     except WebSocketDisconnect:pass
 

@@ -19,11 +19,34 @@
     pending.clear();
     try { for (let i=sessionStorage.length-1;i>=0;i--) {const key=sessionStorage.key(i);if(key.startsWith(prefix))sessionStorage.removeItem(key);} } catch (_) { /* storage may be disabled */ }
   }
-  function login() { purge(); location.replace('/login.html?next='+encodeURIComponent(location.pathname)); }
+  let loginStarted=false;
+  function login() {
+    if(loginStarted)return;loginStarted=true;
+    purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'expired'}}));
+    const hash=/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(location.hash)?location.hash:'';
+    try{sessionStorage.setItem('km.return-route',JSON.stringify({path:location.pathname,hash}));}catch(_){}
+    location.replace('/login.html?next='+encodeURIComponent(location.pathname+hash));
+  }
+  async function failure(response,path,payload={}) {
+    const error=new Error(errorMessage(payload.detail || (response.status===401?'工作階段已過期':response.status===403?'來源授權已變更':'目前無法取得資料，請稍後重新讀取')));
+    error.status=response.status;error.code=typeof payload.detail==='string'?payload.detail:'';
+    const global=/KM_(?:SUBJECT|CENTRAL|SYSTEM_ACCESS|CACHED_AUTHORITY|CACHED_SCOPE|INSTANCE_POLICY)/.test(error.code);
+    if(response.status===401) {
+      let confirmed=response;
+      if(path!=='/api/auth/me')try{confirmed=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});}catch(_){confirmed={status:503};}
+      if(confirmed.status===401)login();
+      else if(confirmed.status===403){purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'revoked'}}));}
+      else if(confirmed.status!==200)window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'unavailable'}}));
+    } else if((response.status===403&&global)||(path==='/api/auth/me'&&response.status===403)) {
+      purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'revoked'}}));
+    }
+    throw error;
+  }
   async function json(path, options={}) {
     const response=await fetch(path,{credentials:'same-origin',cache:'no-store',...options,headers:{Accept:'application/json',...options.headers}});
-    if(!response.ok) {const payload=await response.json().catch(()=>({}));const error=new Error(errorMessage(payload.detail || (response.status===401?'工作階段已過期':response.status===403?'來源授權已變更':'目前無法取得資料，請稍後重新讀取')));error.status=response.status;if(response.status===401)login();throw error; }
-    return response.json();
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok)return failure(response,path,payload);
+    return payload;
   }
   function currentZone() {
     return document.documentElement.dataset.zone || (location.pathname.startsWith('/wifi8/')?'wifi':location.pathname.startsWith('/zones/')?location.pathname.split('/')[2]:'hub');
@@ -220,7 +243,7 @@
   // the previous account's DOM from the browser's back/forward cache.
   window.addEventListener('pagehide',()=>{const app=document.querySelector('#app');if(app)app.hidden=true;});
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-  window.KMWorkspace={zones,ready,catalog,navigation,allowed,requireFeature,equipment,tabs,featureLink,skeleton,purge,layout,header,errorMessage,errorPanel,emptyPanel,updated};
+  window.KMWorkspace={zones,ready,catalog,navigation,allowed,requireFeature,equipment,tabs,featureLink,skeleton,purge,layout,header,errorMessage,errorPanel,emptyPanel,updated,failure};
   layout();
   window.addEventListener('hashchange',()=>{navigation();header();});
 })();

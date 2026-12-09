@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from .catalog import ZoneCatalog
 from ..knowledge_access import current_access, subject_stamp, revalidate_result, AccessDenied
+from ..query_metrics import measured, snapshot
 
 PASSAGES = 8
 FILE_PASSAGES = 3
@@ -73,15 +74,34 @@ def split_followups(reply: str) -> tuple[str, list[str]]:
     return (reply or "").strip(), []
 
 
-def grounding(answer: str, cited_text: str, n_sources: int, n_current: int) -> dict[str, Any]:
+@measured('grounding')
+def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None) -> dict[str, Any]:
     body = REF.sub("", answer)
-    claims = [ln for ln in re.split(r"\n+|(?<=[。！？])(?!\[S)", answer) if len(ln.strip()) >= 8 and not ln.strip().startswith("#") and not re.fullmatch(r"[| :\-]+",ln.strip())]  # a reference after the full stop belongs to its sentence
-    cited = [ln for ln in claims if REF.search(ln)]
+    attached = re.sub(r'([。！？.!?])\s*((?:\[S\d+\][ \t]*)+)',r'\2\1',answer)
+    claims = [ln for ln in re.split(r"\n+|(?<=[。！？])(?!\[S)", attached) if len(REF.sub('',ln).strip()) >= 4 and not ln.strip().startswith("#") and not re.fullmatch(r"[| :\-]+",ln.strip())]
+    valid=lambda ln:[n for n in REF.findall(ln) if (('S'+n in sources) if sources is not None else 1<=int(n)<=n_sources)]
+    cited = [ln for ln in claims if valid(ln)]
     values = [n for n in NUMBER.findall(body) if len(n.replace(",", "").replace(".", "")) >= 2]
     haystack = cited_text.replace(",", "")
     plain = lambda v: (v.rstrip("0").rstrip(".") if "." in v else v).replace(",", "")        # "454.0" is the data's "454"
     missing = [v for v in dict.fromkeys(values) if v.replace(",", "") not in haystack and plain(v) not in haystack]
-    unsupported=[ln for ln in claims if not REF.search(ln)]
+    unsupported=[ln for ln in claims if not valid(ln)]
+    # Check every value, including a single digit, against its own cited passage.
+    numeric=re.compile(r'(?<![A-Za-z0-9_.])\d+(?:,\d{3})*(?:\.\d+)?(?![A-Za-z0-9_])')
+    unit=re.compile(r'(\d+(?:\.\d+)?)\s*(GHz|MHz|Gbps|Mbps|cm|mm|ms|m|s|秒|公尺|米|條|streams?)(?![A-Za-z])',re.I)
+    normalize_unit=lambda text:{'公尺':'m','米':'m','秒':'s','stream':'streams'}.get(text.casefold(),text.casefold())
+    missing=[];values=[]
+    for claim in claims:
+        text=REF.sub('',re.sub(r'^\s*\d+[.)、]\s*','',claim))
+        hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
+        available={plain(n) for n in numeric.findall(hay)}
+        for number in numeric.findall(text):
+            values.append(number)
+            if plain(number) not in available:missing.append(number)
+        pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}
+        for number,suffix in unit.findall(text):
+            if (plain(number),normalize_unit(suffix)) not in pairs:missing.extend([number,number+' '+suffix])
+    missing=list(dict.fromkeys(missing))
     return {"status":"insufficient" if unsupported or missing else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
                         "values_verified": sum(1 for v in values if v not in missing), "values_not_found": sum(1 for v in values if v in missing),
                         "similarity_enabled": False, "sources": {"wfa": n_sources, "current": n_current, "total": n_sources}},
@@ -147,7 +167,7 @@ class TaskStore:
         value['_external_sharing']=[[key,fingerprint,version] for (key,fingerprint),version in current_access().external_dependencies.items()]
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
-    def get(self, task_id: str, *, owner: dict | None = None) -> dict | None:
+    def get(self, task_id: str, *, owner: dict | None = None, context_only=False) -> dict | None:
         raw = self.redis.get(self._key(task_id))
         if raw is None:
             return None
@@ -160,7 +180,11 @@ class TaskStore:
         from .planning import general_enabled
         if value.get('evidence_summary',{}).get('answer_kind')=='general_knowledge' and not general_enabled():
             raise AccessDenied('KM_GENERAL_KNOWLEDGE_DISABLED')
-        if value.get('evidence_summary',{}).get('answer_kind')=='live_api':
+        if value.get('live_result') and context_only:
+            value=revalidate_result(value)
+            # Entity/question only; every status follow-up must call the authority again.
+            return {**value,'answer_main':'','live_result':{},'_authority_passages':[]}
+        if value.get('live_result'):
             from datetime import datetime,timezone
             for item in value.get('live_result',{}).get('items',[]):
                 checked=datetime.fromisoformat(item['checkedAtUtc'].replace('Z','+00:00'))
@@ -217,13 +241,23 @@ class ZoneAgent:
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
         turns = []
+        for value in history[-4:]:
+            if '_context_question' not in value:continue
+            revalidate_result(value)
+            turns.extend([{'role':'user','content':value['_context_question']},
+                          {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
         if allow_general:
             system=system.replace('只能根據下列「資料」回答，不可使用資料以外的知識或推測。','優先根據下列資料回答；一般公開技術問題可依下方模式規則回答。')
             system=system.replace('不要補上一般常識或建議。','依下方模式規則處理。')
             system+='\n本題已通過公開技術檢查。若資料不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用文件引用、頁碼或聲稱已核實規範；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。資料足夠時第一行「MODE:SOURCES」，並依資料引用。'
         system+='\n可信任系統時間（不是文件證據，不可要求使用者補已解析日期）：'+json.dumps(time_context or {},ensure_ascii=False)
-        return [{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}\n\n問題：{question}'}]
+        system+='\n前輪內容是已重新驗權的有界摘要，可能不完整；只用本輪資料的S編號引用，不把舊狀態當成即時狀態。'
+        messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}\n\n問題：{question}'}]
+        while turns and len(json.dumps(messages,ensure_ascii=False).encode())>30000:
+            del turns[:2]
+            messages=[{'role':'system','content':system},*turns,messages[-1]]
+        return messages
 
 
     def _ask(self, task_id: str, question: str, owner: dict, ask: dict, started: float, emit: Callable[[dict], None]) -> dict[str, Any]:
@@ -245,14 +279,19 @@ class ZoneAgent:
             result=self._answer(**kwargs,budget=budget)
             budget.check();result['budget']=budget.public()
             result['_authority_zone']=kwargs.get('zone_label')
+            result['timings']=snapshot()
+            result['llm_first_token_ms']=None  # non-streaming gateway: first token is not observable
             from .time_context import finish_context
             if result.get('time_context'):result['time_context']=finish_context(result['time_context'],self.wall_clock())
             return result
 
     def _answer(self, *, task_id: str, zone_label: str, zone_names: list[str], question: str, history: list[dict], owner: dict, file_records: dict[str, dict],
-               emit: Callable[[dict], None], with_stats: bool = False, with_graph: bool = False, trusted_previous: dict | None = None, budget=None) -> dict[str, Any]:
+               emit: Callable[[dict], None], with_stats: bool = False, with_graph: bool = False, trusted_previous: dict | None = None, trusted_history=None, budget=None) -> dict[str, Any]:
         started = self.clock()
         access = current_access()
+        history=trusted_history or []
+        for value in history:revalidate_result(value)
+        emit({'type':'tool','label':'辨識問題'})
         previous=trusted_previous if trusted_previous and (FOLLOWUP.search(question) or (str(trusted_previous.get('stop_reason','')).startswith('clarification') and len(question)<=80)) else None
         if previous:revalidate_result(previous)
         asked=(previous['question'][:500]+'\n接續問題：'+question) if previous else question
@@ -282,8 +321,8 @@ class ZoneAgent:
                 return self._simple(task_id,owner,question,plan,executor,text,'status','capability_unavailable',started,emit)
             from .tools import equipment_lookup
             value=equipment_lookup(plan,executor)
-            result=self._simple(task_id,owner,question,plan,executor,value['answer'],'live_api' if value['status']=='ok' else 'status',value['status'],started,emit)
-            result['live_result']={'status':value['status'],'items':value['items']}
+            result=self._simple(task_id,owner,question,plan,executor,value['answer'],'live_api' if value['items'] else 'status',value['status'],started,emit)
+            result['live_result']={'status':value['status'],'items':value['items'],'results':value.get('results',[])}
             return result
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
@@ -388,7 +427,8 @@ class ZoneAgent:
             trace.append({"tool": "read_chunks"})
             budget.check()
             public_fallback=bool(plan['general_allowed'] and not plan['mixed'])
-            reply = self.complete(self._messages(zone_label, asked, [], passages,plan['time_context'],allow_general=public_fallback))
+            emit({'type':'tool','label':'分析'})
+            reply = self.complete(self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback))
             if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):
                 general_generated=True
                 reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
@@ -425,7 +465,7 @@ class ZoneAgent:
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
                   "citation_warnings":["無法驗證引用 S"+n for n in invalid_refs],
                   "generation_status":"completed" if generated else "unavailable" if self.complete is None else "not_requested",
-                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"])) if passages else evidence_state("not_applicable"),
+                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:passages[int(c['ref'][1:])-1]['content'] for c in cited}) if passages else evidence_state("not_applicable"),
                   "extension": {"related": ("相關文件：" + "、".join(dict.fromkeys(c["source"] for c in docs[:3]))) if docs else "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record')}

@@ -15,6 +15,7 @@ let browser,page,value,mode='general';const calls=[],errors=[],failed=[],console
    if(u.pathname==='/api/auth/me')data={user_id:'synthetic',instance_id:'da40',role:'user',permissions:{zones:zoneIds,all_documents:true,equipment_mode:'full',maintenance:false,user_class:'csit_internal'}};
    else if(u.pathname==='/api/llm/profiles')data={profiles:[{id:'auto',label:'自動（預設）',available:true}],default:'auto'};
    else if(u.pathname.endsWith('/files/config')||u.pathname.endsWith('/feedback/config')||u.pathname==='/api/export/config')data={enabled:false};
+   else if(req.method()==='DELETE'&&u.pathname.includes('/conversations/'))data={closed:true};
    else if(u.pathname.endsWith('/config'))data={};
    else if(u.pathname.endsWith('/feed'))data={digest:null,updates:{events:[],recent:[]}};
    else if(u.pathname.endsWith('/agent')&&req.method()==='POST'){value=fixture(req.postDataJSON().question,mode);data={task_id:'fixture-task',status:'submitted',stream:false,feedback:false};}
