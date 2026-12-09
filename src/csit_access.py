@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from functools import lru_cache
 from uuid import UUID
 import httpx
@@ -236,12 +236,20 @@ class AuthorityClient:
             raise AccessDenied('KM_EQUIPMENT_ID_REQUIRED')
         value = self.get('equipment/'+quote(equipment_id,safe='')+'/live-status', {'subject':principal.subject},equipment_lookup=True)
         fields={'equipmentId','equipmentName','model','isInUse','custodian','checkedAtUtc'}
+        internal = principal.roles & {'CsitStaff','RdApplicant'} == {'CsitStaff'}
+        external = principal.roles & {'CsitStaff','RdApplicant'} == {'RdApplicant'}
+        if not (internal or external): raise AccessDenied('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE')
+        if internal: fields = fields | {'borrowedUntilUtc'}
         try:
             if (not isinstance(value,dict) or set(value)!=fields or value['equipmentId']!=equipment_id
                 or type(value['isInUse']) is not bool
                 or any(not isinstance(value[k],str) or not value[k].strip() for k in ('equipmentName','custodian'))
                 or (value['model'] is not None and not isinstance(value['model'],str))): raise ValueError()
             checked=datetime.fromisoformat(value['checkedAtUtc'].replace('Z','+00:00'))
+            if checked.utcoffset() != timedelta(0): raise ValueError()
+            if internal and value['borrowedUntilUtc'] is not None:
+                end=datetime.fromisoformat(value['borrowedUntilUtc'].replace('Z','+00:00'))
+                if end.utcoffset() != timedelta(0) or not value['isInUse']: raise ValueError()
             if not -5 <= (datetime.now(timezone.utc)-checked).total_seconds() <= 60: raise ValueError()
         except (KeyError,ValueError,TypeError,AttributeError):
             raise AccessDenied('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE') from None

@@ -30,7 +30,7 @@
     const dialog = document.getElementById('document-dialog');
     const body = document.getElementById('document-dialog-body');
     if (!dialog || !body || !safeApi(doc.detail_url)) return;
-    document.getElementById('document-dialog-title').textContent = doc.title;
+    document.getElementById('document-dialog-title').textContent = doc.original_file_name || doc.title;
     body.innerHTML = '<p role="status">正在讀取來源…</p>'; if (!dialog.open) dialog.showModal();
     try {
       const [detail, chunks] = await Promise.all([api(doc.detail_url), safeApi(doc.chunks_url) ? api(doc.chunks_url) : Promise.resolve({})]);
@@ -248,7 +248,7 @@
     const count=state==='model_general_knowledge'?`一般知識 ${Number(s.claims_general_knowledge || claims)} 句；KM文件驗證 0 句`:claims?`有來源或工具依據 ${supported}/${claims} 句`:'';
     return `<section class="grounding" aria-label="依據檢核"><strong>依據檢核</strong><p class="grounding-note">${esc(text)}</p><p>${esc(count)}</p>${flags.length?`<details><summary>需核對項目（${flags.length}）</summary><ul>${flags.map(f=>`<li>${esc(f.text || f.value || f.kind)}</li>`).join('')}</ul></details>`:''}</section>`;
   }
-  function answerEvidence(value) {
+  function answerEvidence(value, expanded=false) {
     if (!value.query_plan) return '';
     const p=value.query_plan,e=value.evidence_summary || {},b=value.budget || {},time=value.time_context || {};
     const tools={qdrant:'文件檢索',neo4j:'來源圖譜',timescale:'測試數值',metadata:'版本與處理狀態',equipment_search:'權威設備搜尋',equipment_status:'權威即時狀態',system_time:'系統時間',general_knowledge:'一般技術知識（未經文件驗證）'};
@@ -256,7 +256,7 @@
     const labels={queue:'排隊',request_auth:'請求身分驗證',authority_acl:'中央身分與ACL重驗',source_acl:'來源ACL',intent_planning:'意圖規劃',qdrant:'Qdrant檢索',neo4j:'Neo4j',timescale:'TimescaleDB',equipment_search:'CSIT設備搜尋',equipment_status:'CSIT即時狀態',llm_complete:'LLM完整回應',grounding:'依據檢核'};
     const timings=Object.entries(value.timings || {}).map(([key,row])=>`${esc(labels[key]||key)} ${Number(row.ms||0)} ms（${Number(row.calls||0)} 次）`).join(' · ');
     const mode=e.answer_kind==='general_knowledge'?'模型一般知識，未經KM文件驗證':kinds[p.strategy] || '受限查詢';
-    return `<details class="grounding" aria-label="查詢策略與證據"><summary>查詢策略與證據：${esc(mode)}</summary><button type="button" data-km-engineering>工程分析</button><p>可用工具：${(p.tools || []).map(x=>esc(tools[x] || x)).join('、') || '此能力尚未接入'}</p><p>實際執行：${(value.tool_results || []).map(x=>esc(tools[x.tool] || x.tool)+'（'+esc(x.status)+'）').join('、') || '無資料工具執行'}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p>${timings?`<p>階段量測（包覆計時不相加）：${timings}</p><p>LLM首Token：${value.llm_first_token_ms==null?'目前非串流介面，無法量測':Number(value.llm_first_token_ms)+' ms'}</p>`:''}<p>模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)} · 生成狀態 ${esc(value.generation_status || 'unknown')}</p><p>${esc(time.timezone || '')} · 查詢開始 ${esc(time.query_started_at || '')} · 完成 ${esc(time.query_finished_at || '')}${time.date_start?' · 已解析日期 '+esc(time.date_start):''}${time.period?' · 時段 '+esc(time.period)+(time.period_resolved?'':'（尚未定義業務範圍）'):''}</p><p>檢索狀態：${(value.retrieval || []).map(x=>esc(x.status)).join('、') || '不適用文件檢索'}</p><p>引用與數值檢核屬輔助資訊，不代表已核實所有語意或規範要求。</p>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<ul>${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></details>`;
+    return `<${expanded?'section':'details'} class="grounding" aria-label="查詢策略與證據"><${expanded?'h4':'summary'}>查詢策略與證據：${esc(mode)}</${expanded?'h4':'summary'}><button type="button" data-km-engineering>工程分析</button><p>可用工具：${(p.tools || []).map(x=>esc(tools[x] || x)).join('、') || '此能力尚未接入'}</p><p>實際執行：${(value.tool_results || []).map(x=>esc(tools[x.tool] || x.tool)+'（'+esc(x.status)+'）').join('、') || '無資料工具執行'}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p>${timings?`<p>階段量測（包覆計時不相加）：${timings}</p><p>LLM首Token：${value.llm_first_token_ms==null?'目前非串流介面，無法量測':Number(value.llm_first_token_ms)+' ms'}</p>`:''}<p>模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)} · 生成狀態 ${esc(value.generation_status || 'unknown')}</p><p>${esc(time.timezone || '')} · 查詢開始 ${esc(taipeiTime(time.query_started_at))} · 完成 ${esc(taipeiTime(time.query_finished_at))}${time.date_start?' · 已解析日期 '+esc(time.date_start):''}${time.period?' · 時段 '+esc(time.period)+(time.period_resolved?'':'（尚未定義業務範圍）'):''}</p><p>檢索狀態：${(value.retrieval || []).map(x=>esc(x.status)).join('、') || '不適用文件檢索'}</p><p>引用與數值檢核屬輔助資訊，不代表已核實所有語意或規範要求。</p>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<ul>${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></${expanded?'section':'details'}>`;
   }
   async function restoreConversation(turns, getTask) {
     const recent=turns.slice(-6);
@@ -286,5 +286,70 @@
     const button=e.target.closest('[data-engineering-doc]');
     if(button){try{details(JSON.parse(button.dataset.engineeringDoc));}catch(_){/* invalid local record */}}
   });
-  window.KMKnowledgeBrowser = {openDocument:details,mount,answerEvidence,groundingPanel,restoreConversation};
+  const taipeiTime = value => {
+    if(typeof value!=='string'||!/(?:Z|[+-]\d{2}:\d{2})$/.test(value))return '無法確認';
+    const date=new Date(value);if(!Number.isFinite(date.getTime()))return '無法確認';
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(p=>[p.type,p.value]));
+    return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`;
+  };
+  function answerStyle() {
+    if(document.getElementById('km-answer-style'))return;
+    const el=document.createElement('style');el.id='km-answer-style';
+    el.textContent=`.qa-support{margin:0}.qa-references,.qa-extension{margin:6px 0;font-size:13px}.qa-references strong,.qa-extension strong{font-size:13px;color:var(--muted,#aabfc7);font-weight:500}.qa-tags,.qa-extension .followups{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}.qa-tags button,.qa-extension button{font-size:13px;padding:4px 9px;min-height:30px;border:1px solid var(--line,#345);border-radius:7px;background:transparent;color:inherit;max-width:100%;overflow-wrap:anywhere}.qa-citation{display:inline;padding:0 2px!important;border:0!important;background:transparent!important;color:var(--accent,#62c9d0)!important;font-size:.78em!important;vertical-align:baseline;cursor:pointer}.qa-details{margin:8px 0;color:var(--muted,#aabfc7);font-size:12px}.qa-details>summary{cursor:pointer;display:list-item}.qa-details .grounding{font-size:13px;margin:8px 0;padding:8px}.qa-warning{font-size:13px;color:#f0c77d;margin:6px 0}.qa-model{display:block;font-size:11px;color:var(--muted,#aabfc7);margin:4px 0}.feedback.qa-feedback{display:flex;align-items:center;gap:6px;margin:6px 0;padding:0;border:0;flex-wrap:wrap}.qa-feedback .fb-up,.qa-feedback .fb-down{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;min-height:0;padding:4px;background:transparent;border:0;color:var(--muted,#aabfc7)}.qa-feedback svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}.qa-feedback .fb-form{flex-basis:100%}.qa-feedback .fb-state{font-size:12px}.qa-source-locations{white-space:pre-wrap;font-size:14px}`;
+    document.head.append(el);
+  }
+  const citationName=c=>c.original_file_name || c.source || c.title || '來源文件';
+  function citationGroups(value) {
+    const groups=new Map();
+    for(const c of value.citations || value.sources || []){
+      const r=c.source_reference,key=r?JSON.stringify([r.source_type,r.document_id,r.version]):c.revision_id || citationName(c);
+      if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);
+    }
+    return [...groups.values()];
+  }
+  function answerBody(value, render) {
+    answerStyle();
+    const answer=value.answer_main || value.answer || value.result || value.message || '未回傳回答';
+    const template=document.createElement('template');template.innerHTML=render(answer);
+    const refs=new Map((value.citations || value.sources || []).map(c=>[c.ref,c]));
+    const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];
+    while(walker.nextNode())if(!walker.currentNode.parentElement?.closest('code,pre,a,button'))nodes.push(walker.currentNode);
+    for(const node of nodes){
+      const text=node.textContent,pattern=/\[(S\d+)(?:・我的檔案)?\]/g;let match,last=0;const fragment=document.createDocumentFragment();
+      while((match=pattern.exec(text))){fragment.append(text.slice(last,match.index));const c=refs.get(match[1]);
+        if(c){const button=document.createElement('button');button.type='button';button.className='qa-citation';button.textContent='['+match[1]+']';button.dataset.kmCitations=JSON.stringify([c]);button.title='查看 '+citationName(c);fragment.append(button);}else fragment.append(match[0]);last=pattern.lastIndex;
+      }
+      if(last){fragment.append(text.slice(last));node.replaceWith(fragment);}
+    }
+    return `<div class="message assistant markdown" data-km-task="${esc(value.task_id || '')}">${template.innerHTML}</div>`;
+  }
+  function answerPanels(value) {
+    answerStyle();
+    const asks=[...new Set((value.extension?.followups || []).filter(q=>typeof q==='string'&&q.trim()).map(q=>q.trim()))].slice(0,3);
+    const extension=asks.length?`<section class="qa-extension" aria-label="延伸知識"><strong>延伸知識</strong><div class="followups">${asks.map(q=>`<button type="button" class="followup" data-question="${esc(q)}">${esc(q.length>36?q.slice(0,36)+'…':q)}</button>`).join('')}</div></section>`:'';
+    const groups=citationGroups(value);
+    const references=groups.length?`<section class="qa-references" aria-label="參考文件"><strong>參考文件（${groups.length}）</strong><div class="qa-tags">${groups.map(group=>{const name=citationName(group[0]),type=/\.pdf$/i.test(name)?'PDF':/\.docx?$/i.test(name)?'Word':/\.(xlsx?|csv)$/i.test(name)?'Excel':'文件',icon=type==='Excel'?'▦':type==='Word'?'▤':'▧';return `<button type="button" data-km-citations="${esc(JSON.stringify(group))}" title="${esc(type+' · '+name)}"><span aria-label="${esc(type)}">${icon}</span> ${esc(name)}</button>`;}).join('')}</div></section>`:'';
+    const g=value.grounding,s=g?.summary || {},flags=(g?.flagged || []).filter(f=>f.kind!=='model_general_knowledge');
+    const warning=(g?.error||g?.status==='insufficient'||Number(s.claims)>Number(s.claims_cited||0)+Number(s.claims_tool_data||0)&&g?.status!=='model_general_knowledge'||flags.length||(value.citation_warnings || []).length)?'<p class="qa-warning" role="status">部分內容的證據或引用仍需核對，請查看詳細資訊。</p>':!g?'<p class="qa-warning" role="status">依據檢核未提供，請核對原文。</p>':'';
+    const trace=(value.trace || []).map(e=>`<li>${esc(e.label || e.tool || e.type)}${e.status?' · '+esc(e.status):''}</li>`).join('');
+    const model=value.llm?.label?`<small class="qa-model">回答模型：${esc(value.llm.label)}</small>`:'';
+    return '<div class="qa-support">'+extension+references+warning+`<details class="qa-details" aria-label="詳細資訊"><summary>詳細資訊</summary>${answerEvidence(value,true)}${groundingPanel(g)}${trace?`<details><summary>工具 Trace</summary><ul>${trace}</ul></details>`:''}</details>`+model+'</div>';
+  }
+  function feedbackBar(value) {
+    if(!value.task_id || value.status!=='completed')return '';
+    answerStyle();
+    const thumb='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10H3v11h4M7 10l5-8c2 0 3 1 2 5l-1 3h6c2 0 3 1 2 3l-2 7c0 1-1 1-2 1H7V10Z"/></svg>';
+    return `<div class="feedback qa-feedback" data-task="${esc(value.task_id)}"><button type="button" class="fb-up" aria-label="有幫助" title="有幫助">${thumb}</button><button type="button" class="fb-down" aria-label="沒幫助" title="沒幫助">${thumb.replace('<svg ','<svg style="transform:rotate(180deg)" ')}</button><span class="fb-state" role="status"></span></div>`;
+  }
+  document.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-km-citations]');if(!button)return;
+    event.preventDefault();ensureDialog();++dialogSequence;
+    const citations=JSON.parse(button.dataset.kmCitations),first=citations[0];
+    const dialog=document.getElementById('document-dialog'),body=document.getElementById('document-dialog-body');
+    document.getElementById('document-dialog-title').textContent=citationName(first);
+    body.innerHTML=citations.map(c=>`<article class="qa-source-locations"><strong>[${esc(c.ref)}] ${esc(c.location_label || '頁碼／段落未提供')}</strong><p>版本：${esc(c.source_reference?.version || c.revision_id || '無法確認')}</p>${sourceButton(c.source_reference)}${(c.source_dependencies || []).map(sourceButton).join('')}</article>`).join('');
+    if(!dialog.open)dialog.showModal();
+  });
+
+  window.KMKnowledgeBrowser = {openDocument:details,mount,answerEvidence,groundingPanel,restoreConversation,answerBody,answerPanels,feedbackBar,taipeiTime};
 })();

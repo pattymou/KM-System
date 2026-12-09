@@ -166,7 +166,7 @@ async def me(request: Request):
     return {"user_id": identity["sub"], "instance_id": identity["instance_id"], "role": identity["role"], "conversation_scope":receipt, "permissions": request.state.km_permissions.public()}
 
 
-# Only the approved six-field projection; no full-asset fallback.
+# Only the contracted live projection; no full-asset fallback.
 equipment_router = APIRouter(prefix='/api/equipment', tags=['Equipment status'])
 
 from datetime import datetime
@@ -180,6 +180,7 @@ class EquipmentStatusView(BaseModel):
     in_use: bool | None = None
     custodian: str | None = None
     checked_at: datetime | None = None
+    borrowed_until: datetime | None = None
 
 class EquipmentStatusResponse(BaseModel):
     items: list[EquipmentStatusView] = Field(default_factory=list)
@@ -217,7 +218,7 @@ async def equipment_search(request: Request, q: str, page: int = 1, pageSize: in
         if str(exc)=='KM_EQUIPMENT_QUERY_REQUIRED': raise HTTPException(422,str(exc)) from None
         raise HTTPException(503,'目前無法確認（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）') from None
 
-@equipment_router.get('/status', response_model=EquipmentStatusResponse)
+@equipment_router.get('/status', response_model=EquipmentStatusResponse, response_model_exclude_unset=True)
 async def equipment_status(request: Request, query: str = ''):
     _identity(request)
     if set(request.query_params) - {'query'} or len(request.query_params.getlist('query')) > 1:
@@ -230,7 +231,8 @@ async def equipment_status(request: Request, query: str = ''):
         value = await run_in_threadpool(authority_client().equipment_status, context.principal, query.strip())
         context.revalidate()
         return {'items':[dict(equipment_id=value['equipmentId'], name=value['equipmentName'],
-            model=value['model'] or '', in_use=value['isInUse'], custodian=value['custodian'], checked_at=value['checkedAtUtc'])]}
+            model=value['model'] or '', in_use=value['isInUse'], custodian=value['custodian'], checked_at=value['checkedAtUtc'],
+            **({'borrowed_until':value['borrowedUntilUtc']} if not context.permissions.external and 'borrowedUntilUtc' in value else {}))]}
     except AccessDenied as exc:
         if str(exc) in {'KM_SUBJECT_REVOKED','KM_EQUIPMENT_ACCESS_DENIED'}: raise HTTPException(403,str(exc)) from None
         if str(exc)=='KM_EQUIPMENT_ID_REQUIRED': raise HTTPException(422,str(exc)) from None

@@ -163,7 +163,7 @@ class BoundaryTests(unittest.TestCase):
     def test_equipment_projection_has_only_allowed_fields(self):
         from src.web_api.instance_auth_routes import EquipmentStatusView
         view=EquipmentStatusView(equipment_id='fixture',name='fixture instrument',current_user='PRIVATE',reservations=['PRIVATE'],maintenance='PRIVATE')
-        self.assertEqual(set(view.model_dump()),{'equipment_id','name','model','in_use','custodian','checked_at'})
+        self.assertEqual(set(view.model_dump()),{'equipment_id','name','model','in_use','custodian','checked_at','borrowed_until'})
         self.assertIsNone(view.in_use)
 
     def test_equipment_endpoint_returns_no_internal_data_on_authority_gap(self):

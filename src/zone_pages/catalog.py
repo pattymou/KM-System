@@ -159,6 +159,7 @@ class ZoneCatalog:
                     ident = identity(collection,p)
                     d = docs[source_key] = {
                         "revision_id": ident["revision_id"], "family": ident["family"], "version_label": ident["version_label"], "source_type": ident["source_type"],
+                        "original_file_name": p.get("source_name") or p.get("doc_name"),
                         "title": ident["title"], "publisher": SOURCE_ZH.get(ident["source_type"], str(ident["source_type"] or "")),
                         "document_type": p.get("document_type") or ("TestReport" if ident["source_type"] == "TestReport" else None), "summary": p.get("summary"),
                         "keywords": list(p.get("keywords") or []), "indexed_at": p.get("indexed_at"), "superseded_at": p.get("superseded_at"),

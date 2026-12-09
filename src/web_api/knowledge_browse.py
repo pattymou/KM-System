@@ -136,7 +136,7 @@ def _safe_url(value):
 
 
 def _public(doc):
-    keys=('revision_id','title','publisher','document_role','document_date','version_label','analysis_eligible','summary',
+    keys=('original_file_name','revision_id','title','publisher','document_role','document_date','version_label','analysis_eligible','summary',
           'source_group','source_kind','source_label','classification_values','detail_url','chunks_url','download_url','origin_url','source_note')
     return {k:doc[k] for k in keys if k in doc}
 

@@ -33,7 +33,7 @@ DEV 另須 `KM_DEVELOPER_ACCESS_POLICY_FILE` 的有效准入政策，依精確 i
 
 設備搜尋鎖定 CSIT DEV 契約 `d2882d22c4266a1042a2240ecc0febfe5c4e9116`，沿原 M2M 呼叫 `equipment/search`。KM 的 `GET /api/equipment/search` 只接受 `q`、`page`、`pageSize`：去除前後空白後 2–100 字元、頁碼 1–100、每頁 1–50 筆，預設 1／20；拒絕未知／重複參數及前端 subject。subject 僅取當前已驗證 Session，查詢前後重驗中央、DEV 准入及版本。上游 envelope 僅接受 `items`、`page`、`pageSize`、`hasMore`，每筆恰為 `equipmentId`、`equipmentName`、`model`、`checkedAtUtc`；拒絕額外欄位、重複 ID、錯誤分頁或過期時間。
 
-精簡設備頁支援名稱／型號搜尋與上一頁／下一頁。只有成功權威回應 `items=[]` 才顯示查無；503 或無法確認明示錯誤，清除舊即時狀態；非同步舊查詢不得覆蓋新結果。選定設備後沿 `equipment/{equipmentId}/live-status`，上游仍須恰為六欄：`equipmentId`、`equipmentName`、`model`、`isInUse`、`custodian`、`checkedAtUtc`。不借用完整設備 DTO，不提供目前使用者、預約、歷史、維修或校正；設備文件及 RAG 繼續拒絕 RD。
+精簡設備頁支援名稱／型號搜尋與上一頁／下一頁。只有成功權威回應 `items=[]` 才顯示查無；503 或無法確認明示錯誤，清除舊即時狀態；非同步舊查詢不得覆蓋新結果。選定設備後沿 `equipment/{equipmentId}/live-status`，共同六欄為：`equipmentId`、`equipmentName`、`model`、`isInUse`、`custodian`、`checkedAtUtc`。依 CSIT DEV Ready `0baf2735abe6754431234c4ab44ef3ba0955c194`，內部 `CsitStaff` 恰多一欄 `borrowedUntilUtc`（UTC 或 null），外部 `RdApplicant` 仍恰為六欄。未知、缺少或額外欄位均拒絕，不回退完整 DTO；時間只取目前 `Borrowed` 紀錄既有結束時間，不從未來預約推估。內部使用中且時間未知顯示「無法確認」、未使用顯示「—」、已超過結束時間顯示「使用中（逾期未還）」。外部回應與畫面不含借用結束時間；所有可見時間轉 Asia/Taipei、精確到分鐘。多設備回答用共用表格，查核時間與 CSIT 來源集中於表下。不借用完整設備 DTO，不提供目前使用者、預約、歷史、維修或校正；設備文件及 RAG 繼續拒絕 RD。
 
 CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技術資料沿既有來源 metadata，新增受控 `KM_EXTERNAL_SHARING_POLICY_FILE` 作逐筆共享核准投影，無設定或無核准證據預設拒絕 RD。每筆須有既有來源 ID、精確 revision／URL／內容摘要指紋、WiFi／mobile／broadband 專區、`Approved` 狀態、核准者與證據、政策版本、到期與撤銷狀態。檔案不可供一般使用者寫入；不快取授權決定，結果保存並重驗政策指紋，撤銷或版本變更使快取失效。不以外部標籤、分類或整包匯入當共享核准；沒有證據的來源列 Owner 待核准，不重新擷取或入庫。
 
@@ -47,3 +47,8 @@ CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技�
 - 設備名稱／型號搜尋及即時狀態的真實合法 Session 操作尚須依實際驗證補齊；離線與合成 UI 不代替真實使用驗收。
 - CSIT 尚無認證案件／報告來源模型，入口保留、資料拒絕；歷史版本尚無核准版本級政策，繼續拒絕。不得使用驗證附件冒充認證。
 - 憑證暴露事件由憑證管理方確認，程式修正不代表事件結案。
+
+
+## 共用回答呈現
+
+九區沿同一回答與恢復元件呈現正文、最多三個延伸追問及去重的參考文件標籤。來源以文件 ID／版本去重，優先使用索引已有原始檔名；正文引用與檔案標籤皆能查看引用位置、版本並沿既有來源驗權開啟原文及下載。未引用文件不顯示清單。查詢策略、Trace、依據及階段量測集中在預設收合的「詳細資訊」；實質證據或引用問題仍有簡短提醒，一般知識標示保留。純結構標題不計為事實，含斷言的標題及數值、單位仍檢核。沒有合法 Session 的真實資料及跨帳號驗收需標 NOT_RUN。

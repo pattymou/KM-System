@@ -30,6 +30,35 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Incremental shared answer presentation; keep the deployed lifecycle and routing.
+if(process.argv.includes('--compact-answers')) {
+  const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};
+  const browser=save(root,'knowledge-browser',read(path.join(src,'knowledge-browser.js')));
+  const workspace=save(root,'km-workspace',read(path.join(src,'km-workspace.js')));
+  const assets=new Set([browser,workspace]);
+  const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  for(const page of pages){
+    let html=read(page);const found=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[a-f0-9]{12}\.js)"/);if(!found)continue;
+    let code=read(path.join(root,found[1]));
+    for(const [name,body] of [['agentOutput','return window.KMKnowledgeBrowser.answerBody(value,renderMarkdown)+window.KMKnowledgeBrowser.answerPanels(value);'],['feedbackBar','return window.KMKnowledgeBrowser.feedbackBar(value);']]){
+      const pattern=new RegExp('  function '+name+'\\(value\\) \\{[\\s\\S]*?\\n  \\}');
+      if(!pattern.test(code))throw Error('Shared answer entry changed: '+name+' '+page);
+      code=code.replace(pattern,'  function '+name+'(value) {\n    '+body+'\n  }');
+    }
+    code=code.replace("const formatTime = (value) => value ? new Date(value).toLocaleString('zh-TW', { hour12: false }) : '—';", "const formatTime = (value) => value ? window.KMKnowledgeBrowser.taipeiTime(value) : '—';");
+    code=code.replaceAll("toLocaleTimeString('zh-TW', {hour:","toLocaleTimeString('zh-TW', {timeZone:'Asia/Taipei',hour:");
+    code=code.replaceAll("toLocaleDateString('zh-TW', { month:","toLocaleDateString('zh-TW', { timeZone:'Asia/Taipei',month:");
+    code=code.replace("const when = (v) => new Date(v).toLocaleString('zh-TW', { hour12: false });", "const when = (v) => window.KMKnowledgeBrowser.taipeiTime(v);");
+    code=code.replace(/  function restoredTurns\(turns\) \{[\s\S]*?\n  \}/,`  function restoredTurns(turns) {
+    return turns.map(t=>t.role==='user'?'<div class="message user">'+escapeHtml(t.content)+'</div>':t.evidence?agentOutput(t.evidence)+feedbackBar(t.evidence):'<div class="message assistant">'+escapeHtml(t.content)+'</div>').join('');
+  }`);
+    const dir=found[1].startsWith('/wifi8/')?wifi:out,ref=save(dir,dir===wifi?'wifi8':'zone',code);assets.add(ref);
+    html=html.replace(found[1],ref).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`).replace(/src="\/km-workspace\.[a-f0-9]{12}\.js"/,`src="${workspace}"`);fs.writeFileSync(page,html);
+  }
+  const hub=path.join(root,'hub/index.html');fs.writeFileSync(hub,read(hub).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`).replace(/src="\/km-workspace\.[a-f0-9]{12}\.js"/,`src="${workspace}"`));
+  console.log(JSON.stringify({mode:'compact-answers',assets:[...assets],priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Patch only shared agent lifecycle functions in the currently referenced live assets.
 if(process.argv.includes('--stability')) {
   const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};

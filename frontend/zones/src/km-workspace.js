@@ -92,7 +92,7 @@
     const section=document.querySelector('#page-section');if(section)section.hidden=true;
     document.querySelectorAll('.snapshot-time strong').forEach(el=>el.textContent='更新');
   }
-  function updated() {const time=document.querySelector('#page-updated');if(time){time.title=new Date().toISOString();time.textContent=new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',hour12:false});}}
+  function updated() {const time=document.querySelector('#page-updated');if(time){time.title=new Date().toLocaleString('sv-SE',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).replaceAll('-','/');time.textContent=new Date().toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour:'2-digit',minute:'2-digit',hour12:false});}}
   // Version the legacy HTML navigation as well as its assets. An old HTML
   // cache entry must not silently select a previous standalone layout.
   function featureLink(href) {
@@ -203,7 +203,7 @@
         status.replaceChildren();
         for(const item of data.items){
           const card=document.createElement('div');card.className='card';
-          for(const value of [item.name,item.model,item.in_use===true?'使用中':item.in_use===false?'未使用':'目前無法確認','保管人：'+(item.custodian||'目前無法確認'),'資料確認時間：'+(item.checked_at||'—')]){
+          for(const value of [item.name,item.model,item.in_use===true?'使用中':item.in_use===false?'未使用':'目前無法確認','保管人：'+(item.custodian||'目前無法確認'),'資料確認時間：'+(window.KMKnowledgeBrowser?.taipeiTime(item.checked_at)||'無法確認')]){
             const line=document.createElement('p');line.textContent=value;card.append(line);
           }
           status.append(card);

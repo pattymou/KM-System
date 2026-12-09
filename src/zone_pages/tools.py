@@ -1,5 +1,7 @@
 """Validated invocations of the existing read-only adapters, never model-supplied endpoints."""
 from collections import Counter
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from ..query_metrics import stage
 from ..knowledge_access import current_access, AccessDenied
 from .planning import TOOLS
@@ -50,7 +52,7 @@ def _equipment_one(plan, executor, client=None):
         if selected is None:
             return {'status':'clarification','answer':'有多個設備符合條件，請提供精確設備識別碼再確認目前使用狀態。\n'+ '\n'.join(i['equipmentId']+'：'+i['equipmentName']+'／'+str(i['model'] or '') for i in items),'items':items}
         item=executor.call('equipment_status',{'equipment_id':selected['equipmentId']},lambda:client.equipment_status(access.principal,selected['equipmentId']))
-        answer=item['equipmentName']+'（'+str(item['model'] or '')+'）目前'+('使用中' if item['isInUse'] else '未使用')+'；保管人：'+item['custodian']+'。\n權威查核時間：'+item['checkedAtUtc']+'。這是目前狀態，不代表其他時段的預約狀態。'
+        answer=equipment_answer([item])
         return {'status':'ok','answer':answer,'items':[item]}
     except AccessDenied as exc:
         code=str(exc)
@@ -70,5 +72,37 @@ def equipment_lookup(plan, executor, client=None):
         value=_equipment_one({**plan,'entity':entity},executor,client)
         results.append({'query':entity,**value});items.extend(value['items'] if value['status']=='ok' else [])
     status='ok' if all(v['status']=='ok' for v in results) else 'partial' if items else results[0]['status'] if len(results)==1 else 'unavailable'
+    failures='\n\n'.join(v['query']+'：'+v['answer'] for v in results if v['status']!='ok')
     return {'status':status,'items':items,'results':results,
-            'answer':'\n\n'.join((v['query']+'：\n' if len(results)>1 else '')+v['answer'] for v in results)}
+            'answer':'\n\n'.join(filter(None,[equipment_answer(items),failures]))}
+
+
+def taipei_time(value):
+    if not value: return '無法確認'
+    try:
+        parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+        if parsed.tzinfo is None: return '無法確認'
+        return parsed.astimezone(ZoneInfo('Asia/Taipei')).strftime('%Y/%m/%d %H:%M')
+    except (TypeError,ValueError,AttributeError): return '無法確認'
+
+
+def equipment_answer(items):
+    """Only current borrowed records can supply an end time; RD has no end column."""
+    if not items: return ''
+    internal=all('borrowedUntilUtc' in item for item in items)
+    cell=lambda value:str(value or '').replace('|','\\|').replace('\n',' ').replace('\r',' ')
+    def row(item):
+        state='使用中' if item['isInUse'] else '未使用'
+        end=item.get('borrowedUntilUtc')
+        if internal and item['isInUse'] and end:
+            if datetime.fromisoformat(end.replace('Z','+00:00')) < datetime.now(timezone.utc): state='使用中（逾期未還）'
+        until=taipei_time(end) if item['isInUse'] else '—'
+        name=item['equipmentName']+(('（'+item['model']+'）') if item.get('model') else '')
+        return [cell(name),state,*([until] if internal else []),cell(item['custodian'])]
+    if len(items)==1:
+        values=row(items[0]);answer=values[0]+'：'+values[1]+('；借用至：'+values[2] if internal else '')+'；保管人：'+values[-1]+'。'
+    else:
+        columns=['設備名稱','使用狀態',*(['借用至'] if internal else []),'保管人']
+        answer='| '+' | '.join(columns)+' |\n| '+' | '.join(['---']*len(columns))+' |\n'+'\n'.join('| '+' | '.join(row(item))+' |' for item in items)
+    checked='、'.join(dict.fromkeys(taipei_time(item['checkedAtUtc']) for item in items))
+    return answer+'\n\n查核時間：'+checked+'（Asia/Taipei） · 資料來源：CSIT 即時狀態。'
