@@ -31,7 +31,9 @@ DEV 另須 `KM_DEVELOPER_ACCESS_POLICY_FILE` 的有效准入政策，依精確 i
 
 ## 設備與外部技術資訊
 
-精簡設備頁沿原 M2M 精確查詢 `equipment/{equipmentId}/live-status`；subject 只取當前已驗證 Session。上游回應必須恰為六欄：`equipmentId`、`equipmentName`、`model`、`isInUse`、`custodian`、`checkedAtUtc`。過期、未知欄位或無法確認一律不回設備資料，畫面明示「目前無法確認」。不借用完整設備 DTO；設備文件及 RAG 繼續拒絕 RD。名稱／型號搜尋尚缺權威識別 API，畫面使用設備 ID。
+設備搜尋鎖定 CSIT DEV 契約 `d2882d22c4266a1042a2240ecc0febfe5c4e9116`，沿原 M2M 呼叫 `equipment/search`。KM 的 `GET /api/equipment/search` 只接受 `q`、`page`、`pageSize`：去除前後空白後 2–100 字元、頁碼 1–100、每頁 1–50 筆，預設 1／20；拒絕未知／重複參數及前端 subject。subject 僅取當前已驗證 Session，查詢前後重驗中央、DEV 准入及版本。上游 envelope 僅接受 `items`、`page`、`pageSize`、`hasMore`，每筆恰為 `equipmentId`、`equipmentName`、`model`、`checkedAtUtc`；拒絕額外欄位、重複 ID、錯誤分頁或過期時間。
+
+精簡設備頁支援名稱／型號搜尋與上一頁／下一頁。只有成功權威回應 `items=[]` 才顯示查無；503 或無法確認明示錯誤，清除舊即時狀態；非同步舊查詢不得覆蓋新結果。選定設備後沿 `equipment/{equipmentId}/live-status`，上游仍須恰為六欄：`equipmentId`、`equipmentName`、`model`、`isInUse`、`custodian`、`checkedAtUtc`。不借用完整設備 DTO，不提供目前使用者、預約、歷史、維修或校正；設備文件及 RAG 繼續拒絕 RD。
 
 CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技術資料沿既有來源 metadata，新增受控 `KM_EXTERNAL_SHARING_POLICY_FILE` 作逐筆共享核准投影，無設定或無核准證據預設拒絕 RD。每筆須有既有來源 ID、精確 revision／URL／內容摘要指紋、WiFi／mobile／broadband 專區、`Approved` 狀態、核准者與證據、政策版本、到期與撤銷狀態。檔案不可供一般使用者寫入；不快取授權決定，結果保存並重驗政策指紋，撤銷或版本變更使快取失效。不以外部標籤、分類或整包匯入當共享核准；沒有證據的來源列 Owner 待核准，不重新擷取或入庫。
 
@@ -42,6 +44,6 @@ CSIT 文件庫既有核准共享來源繼續沿權威 ACL。KM 自有外部技�
 - 完成 DEV 開發人員可信准入政策；獨立 Production 的部署政策與身分介接另經核准。驗證中央資格可用且不跨部署／TEST，不要求中央逐人資料區 Grant 或舊帳號遷移。
 - 用合法真實 Session 完成內部、RD-A、RD-B、KM-only、無資格／撤權的登入、部門隔離、停用、故障、設備及 RAG／引用／快取檢查。合成測試不代表正式安全通過。
 - 提供需要共享的 KM 外部來源核准證據；缺 lineage／核准維持拒絕。
-- 設備名稱／型號搜尋仍缺權威識別來源。
+- 設備名稱／型號搜尋及即時狀態的真實合法 Session 操作尚須依實際驗證補齊；離線與合成 UI 不代替真實使用驗收。
 - CSIT 尚無認證案件／報告來源模型，入口保留、資料拒絕；歷史版本尚無核准版本級政策，繼續拒絕。不得使用驗證附件冒充認證。
 - 憑證暴露事件由憑證管理方確認，程式修正不代表事件結案。

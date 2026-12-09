@@ -38,7 +38,7 @@
   function errorMessage(value) {
     const text=typeof value==='string'?value:typeof value?.detail==='string'?value.detail:'目前無法完成操作，請稍後重新讀取。';
     const code=text.match(/KM_[A-Z_]+/)?.[0];
-    const messages={KM_ACCESS_UNCONFIRMED:'目前無法確認 KM 使用資格，請聯絡管理人員。',KM_ZONE_ACCESS_DENIED:'您沒有此專區或功能的使用權限。',KM_GLOBAL_ACCESS_DENIED:'您沒有全部文件與跨專區查詢的使用權限。',KM_CERTIFICATION_AUTHORITY_UNAVAILABLE:'認證案件與報告的權威部門資料尚未完成介接，目前無法確認可讀範圍。',KM_EQUIPMENT_AUTHORITY_UNAVAILABLE:'目前無法確認即時設備使用狀態及保管人；權威來源介接尚未可用。',KM_EQUIPMENT_STATUS_ONLY:'此帳號僅可查詢設備是否使用中及保管人。',KM_SOURCE_AUTHORIZATION_NOT_ADAPTED:'此舊版入口尚未支援來源授權，請使用正式專區功能。',KM_SOURCE_AUTHORITY_UNAVAILABLE:'目前無法確認文件來源權限，請稍後重新讀取；若持續發生，請將錯誤代碼提供維護人員。',KM_SUBJECT_AUTHORITY_UNAVAILABLE:'目前無法確認登入身分，請稍後重試。',KM_SUBJECT_REVOKED:'登入身分或授權已變更，請重新登入。',KM_SOURCE_POLICY_INVALID:'文件來源權限資料不相容，已停止讀取，請聯絡維護人員。',KM_SOURCE_ACCESS_DENIED:'目前無法讀取這份來源，可能已移除或不在您的授權範圍。'};
+    const messages={KM_ACCESS_UNCONFIRMED:'目前無法確認 KM 使用資格，請聯絡管理人員。',KM_ZONE_ACCESS_DENIED:'您沒有此專區或功能的使用權限。',KM_GLOBAL_ACCESS_DENIED:'您沒有全部文件與跨專區查詢的使用權限。',KM_CERTIFICATION_AUTHORITY_UNAVAILABLE:'認證案件與報告的權威部門資料尚未完成介接，目前無法確認可讀範圍。',KM_EQUIPMENT_AUTHORITY_UNAVAILABLE:'目前無法確認設備搜尋或即時使用狀態，請稍後重試。',KM_EQUIPMENT_STATUS_ONLY:'此帳號僅可查詢設備是否使用中及保管人。',KM_SOURCE_AUTHORIZATION_NOT_ADAPTED:'此舊版入口尚未支援來源授權，請使用正式專區功能。',KM_SOURCE_AUTHORITY_UNAVAILABLE:'目前無法確認文件來源權限，請稍後重新讀取；若持續發生，請將錯誤代碼提供維護人員。',KM_SUBJECT_AUTHORITY_UNAVAILABLE:'目前無法確認登入身分，請稍後重試。',KM_SUBJECT_REVOKED:'登入身分或授權已變更，請重新登入。',KM_SOURCE_POLICY_INVALID:'文件來源權限資料不相容，已停止讀取，請聯絡維護人員。',KM_SOURCE_ACCESS_DENIED:'目前無法讀取這份來源，可能已移除或不在您的授權範圍。'};
     return code&&messages[code]?messages[code]+'（'+code+'）':text;
   }
   const errorPanel=error=>`<div class="error-card" role="alert"><strong>暫時無法讀取</strong><p>${esc(errorMessage(error?.message||error))}</p></div>`;
@@ -167,11 +167,52 @@
   async function equipment(content) {
     document.documentElement.classList.add('km-equipment-limited');
     const time=document.querySelector('#page-updated');if(time){time.textContent='—';time.title='尚未取得權威即時資料';}
-    content.innerHTML='<section class="card"><h2>設備使用狀態查詢</h2><p>僅提供設備識別、目前是否有人使用及保管人。</p><form id="equipment-query"><label>設備 ID <input name="query" maxlength="100" autocomplete="off"></label> <button class="primary-button" type="submit">查詢</button></form><div id="equipment-result" role="status"></div></section>';
+    content.innerHTML='<section class="card"><h2>設備使用狀態查詢</h2><p>僅提供設備名稱、型號、目前是否有人使用及保管人。</p><form id="equipment-query"><label>設備名稱或型號 <input name="query" maxlength="100" autocomplete="off"></label> <button class="primary-button" type="submit">查詢</button></form><div id="equipment-result" role="status">請輸入至少 2 個字元搜尋設備名稱或型號。</div><div id="equipment-status" role="status"></div></section>';
     document.querySelector('#workspace-tabs')?.replaceChildren();
-    const result=content.querySelector('#equipment-result');
-    const load=async query=>{if(!query.trim()){result.textContent='請輸入設備 ID；名稱或型號搜尋尚待權威來源。';return;}result.innerHTML=skeleton();try{const data=await json('/api/equipment/status?query='+encodeURIComponent(query));result.replaceChildren();for(const item of data.items){const card=document.createElement('div');card.className='card';for(const value of [item.name,item.model,item.in_use===true?'使用中':item.in_use===false?'未使用':'目前無法確認','保管人：'+(item.custodian||'目前無法確認'),'資料確認時間：'+(item.checked_at||'—')]){const line=document.createElement('p');line.textContent=value;card.append(line);}result.append(card);}}catch(error){result.innerHTML=errorPanel(error);}};
-    content.querySelector('form').onsubmit=e=>{e.preventDefault();load(new FormData(e.currentTarget).get('query'));};await load('');
+    const result=content.querySelector('#equipment-result'),status=content.querySelector('#equipment-status');
+    let generation=0;
+    const current=version=>generation===version&&result.isConnected;
+    const live=async id=>{
+      const version=++generation;status.innerHTML=skeleton();
+      try {
+        const data=await json('/api/equipment/status?query='+encodeURIComponent(id));
+        if(!current(version))return;
+        status.replaceChildren();
+        for(const item of data.items){
+          const card=document.createElement('div');card.className='card';
+          for(const value of [item.name,item.model,item.in_use===true?'使用中':item.in_use===false?'未使用':'目前無法確認','保管人：'+(item.custodian||'目前無法確認'),'資料確認時間：'+(item.checked_at||'—')]){
+            const line=document.createElement('p');line.textContent=value;card.append(line);
+          }
+          status.append(card);
+        }
+      } catch(error){if(current(version)){if([401,403].includes(error.status))result.replaceChildren();status.innerHTML=errorPanel(error);}}
+    };
+    const load=async(query,page=1)=>{
+      const version=++generation;status.replaceChildren();result.replaceChildren();query=query.trim();
+      if(query.length<2||query.length>100){result.textContent='請輸入 2～100 個字元的設備名稱或型號。';return;}
+      result.innerHTML=skeleton();
+      try {
+        const data=await json('/api/equipment/search?'+new URLSearchParams({q:query,page:String(page),pageSize:'20'}));
+        if(!current(version))return;
+        result.replaceChildren();
+        if(!data.items.length){result.textContent='查無符合的設備。';}
+        const list=document.createElement('ul');
+        for(const item of data.items){
+          const row=document.createElement('li'),name=document.createElement('p'),button=document.createElement('button');
+          name.textContent=item.equipmentName+' · '+(item.model||'型號未提供');
+          button.type='button';button.className='secondary-button';button.textContent='查看即時狀態';button.onclick=()=>live(item.equipmentId);
+          row.append(name,button);list.append(row);
+        }
+        result.append(list);
+        const pages=document.createElement('div');pages.setAttribute('aria-label','設備搜尋分頁');
+        const previous=document.createElement('button'),next=document.createElement('button'),label=document.createElement('span');
+        previous.type=next.type='button';previous.textContent='上一頁';next.textContent='下一頁';label.textContent='第 '+data.page+' 頁';
+        previous.disabled=data.page<=1;next.disabled=!data.hasMore||data.page>=100;
+        previous.onclick=()=>load(query,data.page-1);next.onclick=()=>load(query,data.page+1);
+        pages.append(previous,label,next);result.append(pages);
+      }catch(error){if(current(version))result.innerHTML=errorPanel(error);}
+    };
+    content.querySelector('form').onsubmit=e=>{e.preventDefault();load(new FormData(e.currentTarget).get('query'));};
   }
   const skeleton=()=>'<div class="workspace-skeleton" role="status" aria-label="正在整理資料"><span></span><span></span><span></span></div>';
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')document.querySelectorAll('dialog[open]').forEach(d=>d.close());});

@@ -171,6 +171,39 @@ class EquipmentStatusView(BaseModel):
 class EquipmentStatusResponse(BaseModel):
     items: list[EquipmentStatusView] = Field(default_factory=list)
 
+class EquipmentSearchItem(BaseModel):
+    model_config = {'extra':'forbid'}
+    equipmentId: str
+    equipmentName: str
+    model: str | None
+    checkedAtUtc: datetime
+
+class EquipmentSearchResponse(BaseModel):
+    model_config = {'extra':'forbid'}
+    items: list[EquipmentSearchItem]
+    page: int
+    pageSize: int
+    hasMore: bool
+
+@equipment_router.get('/search', response_model=EquipmentSearchResponse)
+async def equipment_search(request: Request, q: str, page: int = 1, pageSize: int = 20):
+    _identity(request)
+    if (set(request.query_params)-{'q','page','pageSize'}
+        or any(len(request.query_params.getlist(k))!=1 for k in request.query_params)):
+        raise HTTPException(422,'KM_EQUIPMENT_QUERY_REQUIRED')
+    from ..knowledge_access import current_access, AccessDenied
+    from ..csit_access import authority_client
+    context=current_access()
+    try:
+        context.revalidate()
+        value=await run_in_threadpool(authority_client().equipment_search,context.principal,q,page,pageSize)
+        context.revalidate()
+        return value
+    except AccessDenied as exc:
+        if str(exc)=='KM_SUBJECT_REVOKED': raise HTTPException(403,str(exc)) from None
+        if str(exc)=='KM_EQUIPMENT_QUERY_REQUIRED': raise HTTPException(422,str(exc)) from None
+        raise HTTPException(503,'目前無法確認（KM_EQUIPMENT_AUTHORITY_UNAVAILABLE）') from None
+
 @equipment_router.get('/status', response_model=EquipmentStatusResponse)
 async def equipment_status(request: Request, query: str = ''):
     _identity(request)

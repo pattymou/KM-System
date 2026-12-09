@@ -98,7 +98,7 @@ class Permissions:
         if path.startswith(('/api/legacy/', '/api/csit/', '/api/csit-assistants', '/api/openclaw/', '/api/export/')) or path in {'/ws','/api/files','/files','/api/document','/api/category-files','/api/category-stats','/stats','/hybrid-status'}:
             raise PermissionDenied('KM_SOURCE_AUTHORIZATION_NOT_ADAPTED')
         if not self.external:return
-        if path in {'/api/auth/me','/api/auth/logout','/api/keeper/route','/api/knowledge/updates','/api/equipment/status'}:return
+        if path in {'/api/auth/me','/api/auth/logout','/api/keeper/route','/api/knowledge/updates','/api/equipment/status','/api/equipment/search'}:return
         match=re.match(r'^/api/(?:zones/([^/]+)|wifi8)/(.*)$',path)
         if match:
             zone=match[1] or 'wifi';suffix=match[2];self.zone(zone)

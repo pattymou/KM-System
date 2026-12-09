@@ -197,6 +197,36 @@ class AuthorityClient:
             and principal.authorization_version == (value['csitAuthorizationVersion']
                 if value['csitAccessActive'] else value['kmAuthorizationVersion']))
 
+    def equipment_search(self, principal, query, page=1, page_size=20):
+        if (not isinstance(query,str) or not 2<=len(query.strip())<=100
+            or type(page) is not int or not 1<=page<=100
+            or type(page_size) is not int or not 1<=page_size<=50):
+            raise AccessDenied('KM_EQUIPMENT_QUERY_REQUIRED')
+        if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        value=self.get('equipment/search',{'subject':principal.subject,'q':query.strip(),
+                                         'page':page,'pageSize':page_size})
+        try:
+            if (not isinstance(value,dict) or set(value)!={'items','page','pageSize','hasMore'}
+                or type(value['page']) is not int or value['page']!=page
+                or type(value['pageSize']) is not int or value['pageSize']!=page_size
+                or type(value['hasMore']) is not bool or not isinstance(value['items'],list)
+                or len(value['items'])>page_size): raise ValueError()
+            identifiers=set()
+            for item in value['items']:
+                if (not isinstance(item,dict) or set(item)!={'equipmentId','equipmentName','model','checkedAtUtc'}
+                    or not isinstance(item['equipmentId'],str)
+                    or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',item['equipmentId'])
+                    or item['equipmentId'] in identifiers
+                    or not isinstance(item['equipmentName'],str) or not item['equipmentName'].strip()
+                    or (item['model'] is not None and not isinstance(item['model'],str))): raise ValueError()
+                checked=datetime.fromisoformat(item['checkedAtUtc'].replace('Z','+00:00'))
+                if not -5 <= (datetime.now(timezone.utc)-checked).total_seconds() <= 60: raise ValueError()
+                identifiers.add(item['equipmentId'])
+        except (KeyError,ValueError,TypeError,AttributeError):
+            raise AccessDenied('KM_EQUIPMENT_AUTHORITY_UNAVAILABLE') from None
+        if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+        return value
+
     def equipment_status(self, principal, equipment_id):
         from urllib.parse import quote
         if not self.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')

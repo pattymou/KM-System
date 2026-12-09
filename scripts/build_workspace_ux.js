@@ -8,6 +8,14 @@ const read=f=>fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n');
 const asset=(folder,name,extension,code)=>{const b=Buffer.from(code);const hash=crypto.createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${b.length}\0`),b])).digest('hex').slice(0,12);const file=`${name}.${hash}.${extension}`;fs.writeFileSync(path.join(folder,file),code);return '/'+path.relative(root,path.join(folder,file));};
 const layoutVersion=crypto.createHash('sha256').update(read(path.join(src,'km-workspace.js'))+read(path.join(src,'km-workspace.css'))).digest('hex').slice(0,12);
 const shell=asset(root,'km-workspace','js',read(path.join(src,'km-workspace.js')).replaceAll('__KM_WORKSPACE_ASSET_VERSION__',layoutVersion));
+if(process.argv.includes('--equipment-only')){
+ const page=path.join(root,'zones/equipment/index.html'),html=read(page);
+ const pattern=/src="\/km-workspace\.[a-f0-9]{12}\.js"/g;
+ if((html.match(pattern)||[]).length!==1)throw Error('設備頁共用入口不符');
+ fs.writeFileSync(page,html.replace(pattern,`src="${shell}"`));
+ console.log(JSON.stringify({shell,pages:1,priorAssetsPreserved:true}));
+ process.exit(0);
+}
 const theme=asset(root,'km-workspace','css',read(path.join(src,'km-workspace.css')));
 const browser=asset(root,'knowledge-browser','js',read(path.join(src,'knowledge-browser.js')));
 const hub=asset(path.join(root,'zones'),'hub','js',`(() => {\n'use strict';\n${['hub-1-data.js','hub-2-view.js'].map(f=>read(path.join(src,f))).join('\n')}\n})();\n`);

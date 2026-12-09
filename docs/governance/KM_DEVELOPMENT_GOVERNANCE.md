@@ -2,6 +2,10 @@
 
 版本：1.0；建立日期：2026-11-30（Asia/Taipei）。適用：所有人員、Codex、Gemini CLI、Antigravity 與後續 AI Agent。
 
+## 2026-12-09 Owner 設備搜尋與 DEV 管理者候選（優先適用）
+
+沿指定 CSIT DEV source 契約接入設備名稱／型號搜尋與分頁，只接受四欄搜尋投影，選定設備後沿既有六欄 live-status；subject 取當前合法 Session，不接受前端覆寫。權威故障不得當成查無或未使用。DEV 候選僅依 Owner 私有指定的精確 issuer／subject 核對當前中央 Active／Admin 後才可加入受控 Allowlist，不按姓名、帳號字串比對授權，不帶入 Production；未啟用則維持拒絕並完成其餘接線、測試、公開 Gate、Commit／普通 Push 及原 DEV 有修改元件部署。候選身分及原始回應不入公開 Git，不改中央授權、不啟用本地帳號或 fallback，不另建正式網站、不改上游或進行完整回歸。
+
 ## 2026-12-08 Owner 部署範圍與使用資格分離（優先適用）
 
 中央 KM Active 與 User／Admin 為唯一使用資格及角色來源；資料區改由受控伺服器部署政策決定，每一部署固定一個資料區，不再要求逐人 DA40／TEST 或 Control Grant。底層 Registry／Grant 僅自動技術投影；不讀舊 Grant 授權、不由前端、URL 或瀏覽器儲存值選區。DEV 必須另有可信任開發人員准入政策，中央正式資格、內部分類或 Admin 不自動取得 DEV／TEST；缺政策維持拒絕並集中回報。TEST 保留開發用途，Production 禁止使用 TEST 資料區。部署政策、准入或中央版本變更拒絕舊 Session／背景結果，來源與部門 ACL、外部七入口及內部十一入口維持。允許本輪相關開發、針對性檢查、公開 Gate 後 Commit／普通 Push、原 DEV 有修改元件部署與主機唯讀資源盤點。Production 僅規劃，未經 Owner 核准不得建立正式網站、容器、資料庫、Client 或改上游。
