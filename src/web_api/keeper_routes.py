@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import os
-import re
 import time
 from collections import defaultdict, deque
 from functools import lru_cache
-from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -18,7 +16,7 @@ router = APIRouter(prefix="/api/keeper", tags=["Island keeper"])
 
 RATE_LIMIT, RATE_WINDOW = 20, 60.0          # questions per account per minute (per worker)
 _recent: dict[str, deque] = defaultdict(deque)
-MODEL_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+|[A-Za-z]{2,}\d[A-Za-z0-9]{2,}")
+
 
 
 class RouteBody(BaseModel):
@@ -50,7 +48,7 @@ def _zones() -> list[dict]:
 
 
 def _llm_complete():
-    """One short chat call through the model gateway the other assistants use; None when it is not configured (the keywords then answer)."""
+    """One short chat call through the model gateway the other assistants use; None when it is not configured (operation-aware fallback)."""
     from .openai_compatible_client import OpenAICompatibleClient
     env = os.environ.get
     model, base_url = env("KM_LLM_PRIMARY_MODEL"), env("KM_LLM_PRIMARY_BASE_URL")
@@ -61,18 +59,6 @@ def _llm_complete():
     from .llm_failover import with_backup
     client = with_backup(client)
     return lambda messages: client.chat(messages, temperature=0.1)
-
-
-def _entity_zones(question: str, documents: list[dict]) -> list[dict]:
-    """Count only metadata already authorized by the source adapters."""
-    tokens=[t.casefold() for t in MODEL_TOKEN.findall(question) if len(t)>=5][:3]
-    counts={}
-    for doc in documents:
-        text=(str(doc.get('title') or '')+' '+str(doc.get('classification_values') or {})).casefold()
-        if tokens and any(token in text for token in tokens):
-            zone='csit' if doc['_zone_id']=='verification' else doc['_zone_id']
-            counts[zone]=counts.get(zone,0)+1
-    return [{'id':zone,'count':n} for zone,n in sorted(counts.items(),key=lambda kv:-kv[1])]
 
 
 @router.post("/route")
@@ -94,42 +80,28 @@ async def keeper_route(body: RouteBody, request: Request):
                 complete = _llm_complete()
             except Exception:  # noqa: BLE001 - not configured: keywords only
                 complete = None
-        from .knowledge_browse import _readable, _overview
-        from ..knowledge_access import _context
-        with _readable(identity,'all','',scoped_navigation=True) as (documents,status,_):
-            stats={z['id']:{'week':z['week'],'todo':0} for z in _overview(documents,status)['zones']}
+        from ..knowledge_access import _context, source_context, knowledge_scope, AccessDenied
+        context = _context.get() or source_context(identity)
+        if context.permissions is None:
+            raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
+        with knowledge_scope(context):
+            context.revalidate()
             def bounded(messages):
-                context=_context.get()
-                if context:context.revalidate()
-                value=complete(messages)
-                if context:context.revalidate()
+                context.revalidate()
+                value = complete(messages)
+                context.revalidate()
                 return value
-            context=_context.get()
-            allowed=set(context.permissions.zones) if context and context.permissions else None
-            catalogue=[{**z,'simulated':False} for z in _zones() if allowed is None or z['id'] in allowed]
-            if context and context.permissions and context.permissions.external:
-                catalogue=[{**z,'summary':'僅查詢設備是否使用中及保管人，不提供內部設備文件。'} if z['id']=='equipment' else z for z in catalogue]
-            out = routing.route(body.question, bounded if complete else None, catalogue, stats,
-                                entity_zones=lambda q:_entity_zones(q,documents))
-            # Navigation suggestions are not permission grants. Keep the
-            # original classifier, then constrain links to currently readable
-            # sources; the destination repeats its normal ACL checks.
-            from ..csit_integration_v1.zones import PAGE_KEY
-            readable = {PAGE_KEY.get(d['_zone_id'], d['_zone_id']) for d in documents}
-            if allowed is not None:readable &= allowed
-            if allowed is not None and 'equipment' in allowed:readable.add('equipment')
-            permitted = [z for z in catalogue if z['id'] in readable]
-            before = out.get('zones') or []
-            out['zones'] = [z for z in before if z.get('id') in readable]
-            out['all_zones'] = [z for z in out.get('all_zones', []) if z.get('id') in readable]
-            out['authorized_zones'] = [z['id'] for z in permitted]
-            if len(out['zones']) != len(before):
-                out['clarify'] = '建議中有目前無法確認可讀來源的專區，請選擇可讀專區或確認來源權限。'
-                out['answer'] = out['clarify']
-                if not out['zones']:
-                    out['all_zones'] = [{'id':z['id'], 'name':z['name'], 'url':z['url'], 'reason':z['summary']} for z in permitted]
+            out = routing.route(body.question, bounded if complete else None, _zones(),
+                                allowed_zone_ids=context.permissions.zones,
+                                external=context.permissions.external)
+            context.revalidate()
+            # Only enums and zone IDs are audited, never questions, identities or model text.
+            import logging
+            from uuid import uuid4
+            out['decision_id'] = uuid4().hex
+            logging.getLogger(__name__).info('keeper_decision %s %s', out['decision_id'], out['decision_trace'])
         if isinstance(out, dict):
-            out['source_note']='僅依目前可讀來源導覽；專區用途不代表文件存取權。'
+            out['source_note']='依專區使用權限導覽；目的專區仍會驗證文件與業務資料 ACL。'
             out['answer']=str(out.get('answer') or '')+'\n'+out['source_note']
             out["llm"] = {"profile": profile.id, "label": profile.label}
             if custom is not None and getattr(custom, "state", {}).get("failed"):

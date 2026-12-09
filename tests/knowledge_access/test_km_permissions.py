@@ -93,7 +93,7 @@ class CapabilityTests(unittest.TestCase):
         from tests.knowledge_access.test_keeper_restore import KeeperRestore
         context=AccessContext(subject(),lambda _:True,lambda *a:None,permissions=Permissions(True,'user'))
         with knowledge_scope(context):
-            value=KeeperRestore().route({'intent':'route','zones':[{'id':'lab'}]},('wifi','lab'))
+            value=KeeperRestore().route('測試環境如何建置',('wifi',),True)
         self.assertNotIn('lab',value['authorized_zones']);self.assertEqual(value['zones'],[])
         self.assertNotIn('lab',[z['id'] for z in value['all_zones']])
         self.assertIn('equipment',value['authorized_zones'])

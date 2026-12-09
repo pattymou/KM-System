@@ -32,9 +32,9 @@ async function loadUpdates(force=false) {
 }
 // Adapted from the historical initAsk/zoneCard/plain guide, not a new router.
 const plain = text => String(text || '').replace(/座島/g,'個專區').replace(/的島/g,'的專區').replace(/各島/g,'各專區').replace(/這些島/g,'這些專區').replace(/島上的專家/g,'該專區的專家').replace(/不同的島（專區）/g,'不同的專區').replace(/島主/g,'導覽助理');
-function destination(id, question) {
+function destination(id, question, capability) {
  const zone=window.KMWorkspace.zones.find(z=>z[0]===id&&window.KMWorkspace.allowed(id));
- return zone ? zone[3]+'?q='+encodeURIComponent(question.slice(0,300))+'#/ai' : null;
+ return zone ? zone[3]+'?q='+encodeURIComponent(question.slice(0,300))+(capability?.id?'&keeper_capability='+encodeURIComponent(capability.id):'')+'#/ai' : null;
 }
 async function guide(event) {
  event.preventDefault();if(home.busy)return;
@@ -49,10 +49,10 @@ async function guide(event) {
   const authorized=new Set(Array.isArray(res.authorized_zones)?res.authorized_zones:[]);
   const valid=items=>(Array.isArray(items)?items:[]).filter(z=>authorized.has(z.id)&&destination(z.id,question));
   const suggested=valid(res.zones),choices=suggested.length?suggested:valid(res.all_zones);
-  if(res.intent==='route'&&!res.clarify&&suggested.length===1){location.assign(destination(suggested[0].id,question));return;}
-  const message=document.createElement('p');message.textContent=choices.length?plain(res.answer || '請選擇適合的知識專區。'):'目前沒有可確認的可讀專區，請確認來源權限或稍後重試。';box.replaceChildren(message);
-  if(choices.length){const list=document.createElement('div');list.className='home-guide-choices';for(const z of choices){const choice=document.createElement('button');choice.type='button';choice.className='secondary-button home-guide-choice';const name=document.createElement('strong'),reason=document.createElement('span');name.textContent=z.name;reason.textContent=plain(z.reason);choice.append(name,reason);choice.onclick=()=>location.assign(destination(z.id,question));list.append(choice);}box.append(list);}
-  if(res.mode==='keyword'&&choices.length){const note=document.createElement('small');note.textContent='目前使用原有關鍵字導引，請選擇符合問題的專區。';box.append(note);}
+  if(res.intent==='route'&&!res.clarify&&suggested.length===1){location.assign(destination(suggested[0].id,question,res.capability));return;}
+  const message=document.createElement('p');message.textContent=plain(res.answer || '目前沒有符合意圖且獲准使用的目的專區，請補充查詢目標。');box.replaceChildren(message);
+  if(choices.length){const list=document.createElement('div');list.className='home-guide-choices';for(const z of choices){const choice=document.createElement('button');choice.type='button';choice.className='secondary-button home-guide-choice';const name=document.createElement('strong'),reason=document.createElement('span');name.textContent=z.name;reason.textContent=plain(z.reason);choice.append(name,reason);choice.onclick=()=>location.assign(destination(z.id,question,res.capability));list.append(choice);}box.append(list);}
+  if(res.mode==='fallback'&&choices.length){const note=document.createElement('small');note.textContent='目前使用操作意圖備援導引。';box.append(note);}
  }catch(error){if(sequence===home.guideSequence)box.textContent=error.name==='AbortError'?'導引逾時，請稍後再試。':error.message;}
  finally{clearTimeout(timer);if(sequence===home.guideSequence){home.busy=false;button.disabled=false;home.guideController=null;}}
 }

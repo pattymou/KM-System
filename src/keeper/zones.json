@@ -1,5 +1,5 @@
 {
-  "_comment": "知識島主的專區目錄：島主只用它來「帶路」，不回答專區裡的內容。id 與首頁的專區代號相同；summary / covers 依 CSIT 主題對應表寫成，keywords 只在模型無法使用時作為關鍵字備援。新增專區只改這個檔案。",
+  "_comment": "專區實際能力與導引規則。操作意圖先於名稱關鍵字；准入不代表文件或業務資料授權。",
   "zones": [
     {
       "id": "wifi",
@@ -27,6 +27,11 @@
         "mlo",
         "無線網路",
         "無線區域網路"
+      ],
+      "capabilities": [
+        "technical_knowledge",
+        "technical_standard",
+        "test_method"
       ]
     },
     {
@@ -69,6 +74,11 @@
         "oran",
         "oam",
         "室內涵蓋"
+      ],
+      "capabilities": [
+        "technical_knowledge",
+        "technical_standard",
+        "test_method"
       ]
     },
     {
@@ -95,13 +105,18 @@
         "固網",
         "onu",
         "olt"
+      ],
+      "capabilities": [
+        "technical_knowledge",
+        "technical_standard",
+        "test_method"
       ]
     },
     {
       "id": "csit",
       "name": "產品驗證專區",
       "url": "/zones/csit/",
-      "summary": "各機種的產品驗證資料：測試報告（不論測哪種技術）、產品資訊、申請單檔案，以及各技術的測試計畫。",
+      "summary": "產品驗證的測試報告、結果與來源文件；案件即時進度查詢尚未接入KM。",
       "covers": [
         "各機種的測試報告與產品資訊（檔名以 SIT-TR 開頭的 CSIT 測試報告；檔名裡的 WL、RvR、Throughput 是測試類型，報告仍屬本專區）",
         "測試申請單（存放於檔案者）",
@@ -121,6 +136,10 @@
         "測試案例",
         "sit-tr",
         "rvr"
+      ],
+      "capabilities": [
+        "test_report",
+        "case_progress"
       ]
     },
     {
@@ -148,6 +167,10 @@
         "fcc",
         "ce",
         "regulatory"
+      ],
+      "capabilities": [
+        "certification_info",
+        "certification_progress"
       ]
     },
     {
@@ -170,13 +193,16 @@
         "工單",
         "weekly report"
       ],
-      "simulated": true
+      "simulated": true,
+      "capabilities": [
+        "integration_records"
+      ]
     },
     {
       "id": "equipment",
       "name": "設備儀器專區",
       "url": "/zones/equipment/",
-      "summary": "測試設備與儀器：設備資訊、廠商資料、環境校驗報告，以及預約與借用規範。",
+      "summary": "設備識別、規格與預約規範；已提供名稱／型號搜尋、現在使用狀態與保管人。指定時段預約查詢尚未接入KM。",
       "covers": [
         "設備名稱與資產編號",
         "廠商資訊（Anritsu、Keysight、Meshlink）",
@@ -196,13 +222,20 @@
         "meshlink",
         "廠商",
         "equipment"
+      ],
+      "capabilities": [
+        "reservation_availability",
+        "reservation_procedure",
+        "equipment_live_status",
+        "equipment_reference",
+        "test_method"
       ]
     },
     {
       "id": "lab",
       "name": "實驗室管理專區",
       "url": "/zones/lab/",
-      "summary": "實驗室與測試環境：實驗室介紹、規劃與架構圖、建置資料與測試環境介紹。",
+      "summary": "實驗室與測試環境的建置、規劃、架構與介紹文件；不是設備／環境預約時段查詢入口。",
       "covers": [
         "實驗室介紹、海報與架構圖",
         "各實驗室的建置資料（例如 8F 5G 實驗室）",
@@ -216,6 +249,9 @@
         "海報",
         "建置",
         "機房"
+      ],
+      "capabilities": [
+        "lab_setup"
       ]
     },
     {
@@ -252,7 +288,219 @@
         "報價",
         "發票",
         "預算"
+      ],
+      "capabilities": [
+        "administration_records"
       ]
+    }
+  ],
+  "capabilities": {
+    "technical_knowledge": {
+      "label": "技術概念與差異",
+      "zones": [
+        "wifi",
+        "mobile",
+        "broadband"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "technical_standard": {
+      "label": "技術規範與標準",
+      "zones": [
+        "wifi",
+        "mobile",
+        "broadband"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "test_method": {
+      "label": "測試與量測方法",
+      "zones": [
+        "wifi",
+        "mobile",
+        "broadband",
+        "equipment"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "test_report": {
+      "label": "測試結果、報告與比較",
+      "zones": [
+        "csit"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "case_progress": {
+      "label": "驗證案件與進度",
+      "zones": [
+        "csit"
+      ],
+      "data_kind": "live_business",
+      "status": "unavailable",
+      "external_status": "unavailable",
+      "limitation": "KM 尚未接入案件即時進度 API，不能從測試報告推論目前進度。"
+    },
+    "certification_info": {
+      "label": "認證規範與送測流程文件",
+      "zones": [
+        "cert"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "unavailable",
+      "limitation": "認證案件／報告缺少權威來源模型；文件仍須通過來源 ACL。"
+    },
+    "certification_progress": {
+      "label": "認證案件即時進度",
+      "zones": [
+        "cert"
+      ],
+      "data_kind": "live_business",
+      "status": "unavailable",
+      "external_status": "unavailable",
+      "limitation": "KM 尚未接入認證案件即時進度與權威來源模型。"
+    },
+    "reservation_availability": {
+      "label": "設備與環境的指定時段預約狀態",
+      "zones": [
+        "equipment"
+      ],
+      "data_kind": "live_business",
+      "status": "unavailable",
+      "external_status": "restricted",
+      "limitation": "KM 尚未接入設備／環境的預約時段查詢 API，無法確認指定時段是否被預約；現在使用狀態與歷史文件不能代替預約查詢。"
+    },
+    "reservation_procedure": {
+      "label": "設備預約、借用與歸還規範",
+      "zones": [
+        "equipment"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "restricted",
+      "limitation": ""
+    },
+    "equipment_live_status": {
+      "label": "設備名稱型號搜尋、現在使用狀態及保管人",
+      "zones": [
+        "equipment"
+      ],
+      "data_kind": "live_business",
+      "status": "available",
+      "external_status": "available",
+      "limitation": ""
+    },
+    "equipment_reference": {
+      "label": "設備規格、操作手冊與校驗文件",
+      "zones": [
+        "equipment"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "restricted",
+      "limitation": ""
+    },
+    "lab_setup": {
+      "label": "實驗室與測試環境建置、架構及介紹",
+      "zones": [
+        "lab"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "administration_records": {
+      "label": "部門與公司行政文件",
+      "zones": [
+        "admin"
+      ],
+      "data_kind": "static_knowledge",
+      "status": "source_acl",
+      "external_status": "source_acl",
+      "limitation": ""
+    },
+    "integration_records": {
+      "label": "Confluence／Jira／TestRail 紀錄",
+      "zones": [
+        "integrations"
+      ],
+      "data_kind": "live_business",
+      "status": "unavailable",
+      "external_status": "unavailable",
+      "limitation": "目前專區尚未接入 Confluence／Jira／TestRail 的即時權威查詢。"
+    }
+  },
+  "intent_rules": [
+    {
+      "operation": "reservation_procedure",
+      "pattern": "(預約|借用|歸還|booking|reservation).*(規範|流程|規則|辦法)|如何.*(預約|借用|歸還)|怎麼.*(預約|借用|歸還)",
+      "exclude": "是否.*預約|被預約|空檔|有沒有.*預約"
+    },
+    {
+      "operation": "reservation_availability",
+      "pattern": "預約|預定|booking|reservation|reserved",
+      "require": "是否|有沒有|被預約|預約狀態|空檔|可用|明天|後天|今天|下午|上午|晚上|時段|何時|幾點|tomorrow|today|available|booked|reserved|status"
+    },
+    {
+      "operation": "equipment_live_status",
+      "pattern": "保管人|custodian|誰.*保管|目前.*(使用|借用|在用)|現在.*(使用|借用|在用)|有人.*使用|正在使用|in use|currently.*us|誰在用"
+    },
+    {
+      "operation": "certification_progress",
+      "pattern": "認證.*(進度|狀態)|certification.*(progress|status)"
+    },
+    {
+      "operation": "case_progress",
+      "pattern": "(驗證|案件|申請|機種).*(進度|狀態)|(validation|application|case).*(progress|status)"
+    },
+    {
+      "operation": "test_report",
+      "pattern": "SIT[-_ ]?TR|測試報告|測試結果|量測結果|test reports?|test results?|比較.*報告|報告.*比較"
+    },
+    {
+      "operation": "lab_setup",
+      "pattern": "(環境|實驗室|機房).*(架設|架構|搭建|建置|規劃|介紹)|(架設|建置|搭建).*(環境|實驗室)|lab.*(setup|design)|environment.*setup"
+    },
+    {
+      "operation": "integration_records",
+      "pattern": "jira|confluence|testrail"
+    },
+    {
+      "operation": "certification_info",
+      "pattern": "認證|送測|certification|GCF|PTCRB|NCC|FCC"
+    },
+    {
+      "operation": "test_method",
+      "pattern": "測試方法|測試步驟|量測方法|測試流程|如何.*測試|怎麼.*測試|test method|how.*test"
+    },
+    {
+      "operation": "technical_standard",
+      "pattern": "規範|標準|standard|specification|test plan"
+    },
+    {
+      "operation": "equipment_reference",
+      "pattern": "儀器.*(規格|手冊|校驗)|設備.*(規格|手冊|校驗)|操作手冊|datasheet"
+    },
+    {
+      "operation": "administration_records",
+      "pattern": "人事|行政|採購|請款|部門|薪資|工時|time report|weekly report|週報|組織"
+    },
+    {
+      "operation": "technical_knowledge",
+      "pattern": "差異|區別|原理|概念|比較|difference|compare|versus|\\bvs\\b"
     }
   ]
 }
