@@ -408,6 +408,15 @@ async def close_conversation(zone: str,conversation_id: uuid.UUID,request: Reque
     return {'closed':True}
 
 
+@router.get('/conversations/{conversation_id}/requests/{request_id}')
+async def recover_request(zone: str,conversation_id: uuid.UUID,request_id: uuid.UUID,request: Request):
+    from ..zone_pages.conversation import TaskReferences
+    _,label,_=_zone(zone)
+    reference=TaskReferences(_redis(),_owner(_identity(request)),label).request(str(conversation_id),str(request_id))
+    if reference is None:raise HTTPException(404,'request not found')
+    return {'task_id':reference['task_id'],'status':'submitted','reused':True}
+
+
 # ---------- feedback ----------
 def _feedback_enabled() -> bool:
     import os

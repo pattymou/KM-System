@@ -90,7 +90,7 @@ class KnowledgeBoundary:
             return await JSONResponse({"detail": 'KM_CENTRAL_AUTHORITY_UNAVAILABLE' if status==503 else 'KM_SESSION_EXPIRED' if status==401 else 'KM_CENTRAL_AUTHORIZATION_DENIED'},status)(scope, receive, send)
         # Unadapted SQL, graph, CSIT proxy, file/export, WiFi and global history
         # routes cannot bypass the common gate via a different URL.
-        adapted = (re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|graph|equipment/[^/]+/analyses|documents(?:/.*)?|files(?:/.*)?|conversations/[0-9a-f-]{36}|agent-feedback/options|agent(?:/[^/]+(?:/events|/feedback)?)?)", path)
+        adapted = (re.fullmatch(r"/api/zones/[^/]+/(?:overview|feed|search|graph|equipment/[^/]+/analyses|documents(?:/.*)?|files(?:/.*)?|conversations/[0-9a-f-]{36}(?:/requests/[0-9a-f-]{36})?|agent-feedback/options|agent(?:/[^/]+(?:/events|/feedback)?)?)", path)
                    or path.startswith('/api/rca/v1/') or path=='/api/llm/profiles')
         if not adapted:
             return await JSONResponse({"detail": "KM_SOURCE_AUTHORIZATION_NOT_ADAPTED"}, 403)(scope, receive, send)

@@ -45,12 +45,13 @@
     }
     function pending(){return record?.turns.find(t=>['sending','pending'].includes(t.status));}
     function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div></div>');}
-    async function run(turn){
+    async function run(turn,recover=false){
       if(running)return;running=true;state.agentTask=turn.request_id;
       const token=epoch;const button=document.querySelector('#agent-submit');if(button)button.disabled=true;waitBox();
       let phase='正在辨識問題';const accepted=turn.accepted||Date.now(),metrics={poll_requests:0,front_wait_ms:0,render_ms:0};
       const timer=setInterval(()=>{if(valid(token))paint(phase+' · 已等待 '+Math.floor((Date.now()-accepted)/1000)+' 秒');},1000);
       try{
+        if(recover&&!turn.task_id){try{const reference=await api('/api/wifi8/conversations/'+record.id+'/requests/'+turn.request_id);if(!valid(token))return;turn.task_id=reference.task_id;turn.status='pending';persist();}catch(error){if(error.status===404)throw Object.assign(new Error('任務參照不存在或已到期，無法自動恢復；問題已保留，請由您重新送出。'),{terminal:true});throw error;}}
         if(!turn.task_id){const submitted=await api('/api/wifi8/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody(turn))});if(!valid(token))return;turn.task_id=submitted.task_id;turn.status='pending';persist();}
         let failures=0;
         for(let attempt=0;attempt<100;attempt++){
@@ -80,7 +81,7 @@
     return {ready,restore,save,files:ids=>{if(ids){record.files=ids;save();}return record?.files||[];},draft:value=>{if(value!==undefined){record.draft=value;save();}return record?.draft||'';},
       history:()=>record.turns.filter(t=>t.task_id&&t.status==='completed').slice(-8).map(t=>({role:'assistant',task_id:t.task_id,content:''})),
       async submit(question,files){await ready;if(blocked||running||pending())return;const turn={request_id:uuid(),question,status:'sending',files,accepted:Date.now()};record.turns.push(turn);record.draft='';save();state.conversation=turns();await run(turn);},
-      async resume(){await ready;const turn=pending();if(turn){if(turns().length&&!document.querySelector('#conversation .message.user'))state.conversation=turns();await run(turn);}},
+      async resume(){await ready;const turn=pending();if(turn){if(turns().length&&!document.querySelector('#conversation .message.user'))state.conversation=turns();await run(turn,true);}},
       async reset(){await ready;if(blocked)return;const old=record.id;epoch++;running=false;state.agentTask=null;record=fresh();state.conversation=[];save();api('/api/wifi8/conversations/'+old,{method:'DELETE'}).catch(()=>{});},
       active:()=>blocked||running||!!pending()};
   }};

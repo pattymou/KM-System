@@ -46,6 +46,18 @@ class StabilityTests(unittest.TestCase):
         task=task or str(uuid.uuid4());value=dict(task_id=task,owner=self.owner,status='completed',question='合成設備操作流程與測試參數',answer_main='合成設備使用 TCP，60 秒、10 條串流。',_authority_zone='設備',conversation_id=self.cid,_authority_sources=[],_authority_passages=[])
         value.update(kwargs);TaskStore(self.redis).save(task,value);return task
 
+    def test_missing_or_expired_request_lookup_never_claims_a_new_task(self):
+        self.assertIsNone(self.refs.request(self.cid,self.body.request_id));self.assertFalse(self.redis.data)
+        value,_=self.refs.claim(self.body);self.assertEqual(self.refs.request(self.cid,self.body.request_id)['task_id'],value['task_id'])
+        request_key=self.refs._conversation(self.cid)+':request:'+self.body.request_id
+        self.redis.data.pop(request_key);before=dict(self.redis.data)
+        self.assertIsNone(self.refs.request(self.cid,self.body.request_id));self.assertEqual(self.redis.data,before)
+
+    def test_request_lookup_is_fenced_by_current_owner_and_deployment(self):
+        self.refs.claim(self.body)
+        self.assertIsNone(TaskReferences(self.redis,{'user_id':'other'},'設備').request(self.cid,self.body.request_id))
+        with knowledge_scope(replace(self.context,deployment_receipt='changed')):self.assertIsNone(TaskReferences(self.redis,self.owner,'設備').request(self.cid,self.body.request_id))
+
     def test_idempotent_request_reuses_task_without_second_submission(self):
         first,fresh=self.refs.claim(self.body);second,again=self.refs.claim(self.body)
         self.assertTrue(fresh);self.assertFalse(again);self.assertEqual(first,second)

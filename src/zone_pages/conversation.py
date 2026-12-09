@@ -60,6 +60,11 @@ class TaskReferences:
         self.open(value.get('conversation_id'))
         return value
 
+    def request(self, cid, request_id):
+        self.open(cid)
+        raw=self.redis.get(self._conversation(cid)+':request:'+str(uuid.UUID(request_id)))
+        return json.loads(raw) if raw else None
+
     def close(self, cid):
         self.redis.set(self._conversation(cid)+':closed', '1', ex=RESULT_TTL)
 

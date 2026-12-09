@@ -5,7 +5,7 @@ if(!out||!controlled)throw Error('private evidence/static roots required');fs.mk
 let browser,page;
 (async()=>{
  browser=await chromium.launch({headless:true,args:['--no-sandbox']});const context=await browser.newContext();page=await context.newPage();
- let account='A',auth=200,feedStatus=200,drop=false,complete=false,version=false;const tasks=new Map(),requests=[],errors=[],failed=[],consoleErrors=[];
+ let account='A',auth=200,feedStatus=200,drop=false,complete=false,version=false,receiptsExpired=false;const tasks=new Map(),requests=[],errors=[],failed=[],consoleErrors=[];
  const zones=['wifi','mobile','broadband','csit','cert','integrations','equipment','lab','admin'];
  page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failed.push({path:new URL(r.url()).pathname,error:r.failure()?.errorText}));page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});
  await context.addInitScript(()=>{window.__background=[];const native=setInterval;window.setInterval=(fn,ms,...args)=>{if(ms>=300000){window.__background.push(fn);return 0;}return native(fn,ms,...args);};});
@@ -23,6 +23,7 @@ let browser,page;
    else if(u.pathname.endsWith('/files/config')||u.pathname==='/api/export/config')data={enabled:false};
    else if(u.pathname.endsWith('/config'))data={};
    else if(u.pathname.endsWith('/feed')){if(feedStatus!==200)return status(feedStatus,'KM_SOURCE_ACCESS_DENIED');data={digest:null,updates:{events:[],recent:[]}};}
+   else if(req.method()==='GET'&&u.pathname.includes('/conversations/')&&u.pathname.includes('/requests/')){const task=tasks.get(u.pathname.split('/').pop());if(receiptsExpired||!task||task.account!==account)return status(404,'request not found');data={task_id:task.id,status:'submitted',reused:true};}
    else if(req.method()==='DELETE'&&u.pathname.includes('/conversations/'))data={closed:true};
    else if(req.method()==='POST'&&u.pathname.endsWith('/agent')){
     const body=req.postDataJSON();if(!tasks.has(body.request_id))tasks.set(body.request_id,{id:crypto.randomUUID(),body,account});
@@ -55,8 +56,9 @@ let browser,page;
  await page.locator('#agent-new').click();complete=false;await ask('合成稍後完成舊任務');await page.locator('#agent-wait').waitFor();await page.locator('#agent-new').click();complete=true;await page.waitForTimeout(1200);assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER'));assert((await page.locator('#conversation').innerText()).includes('已開始新對話'));
  await ask('合成撤權前問題');await page.getByText('PRIVATE_ANSWER_A',{exact:false}).waitFor();auth=403;feedStatus=401;await page.evaluate(async()=>{for(const fn of window.__background)await fn();});assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER'));assert(!(await storage()).includes('合成撤權前問題'));
  auth=200;feedStatus=200;account='B';await page.reload();await page.locator('#agent-question').waitFor();assert(!(await page.locator('#conversation').innerText()).includes('PRIVATE_ANSWER_A'));assert(!(await storage()).includes('合成慢查詢一'));
+ drop=true;await ask('合成已到期請求');await page.getByText('Failed to fetch',{exact:false}).waitFor();const beforeExpired=tasks.size;receiptsExpired=true;await page.reload();await page.getByText('任務參照不存在或已到期',{exact:false}).waitFor();assert.equal(tasks.size,beforeExpired);
  await page.screenshot({path:path.join(out,'02-account-isolation.png'),fullPage:true});
  fs.writeFileSync(path.join(out,'network-review.json'),JSON.stringify({failed,errors,consoleErrors},null,2));
- assert.deepStrictEqual(errors,[]);const faults=failed.filter(r=>!r.error.includes('ERR_ABORTED'));assert.equal(faults.length,1);assert(faults[0].error.includes('CONNECTION_RESET'));
+ assert.deepStrictEqual(errors,[]);const faults=failed.filter(r=>!r.error.includes('ERR_ABORTED'));assert.equal(faults.length,2);assert(faults[0].error.includes('CONNECTION_RESET'));
  fs.writeFileSync(path.join(out,'browser-result.json'),JSON.stringify({status:'PASS_SYNTHETIC_UI',checks:['pre-submit persistence and lost-response idempotent recovery','reload pending task without new LLM','background version/feed preserve active DOM','source-only 401 does not log out','expired session returns same zone/tab and task','zone conversations isolated','new conversation rejects late result','revocation clears content and storage','account switch cannot restore another account','no answer or evidence in sessionStorage'],page_errors:errors,expected_failed_requests:failed,console_errors:consoleErrors,unique_tasks:tasks.size,requests},null,2),{mode:0o600});await browser.close();console.log('PASS: conversation lifecycle and auth isolation');
 })().catch(async e=>{console.error(e.stack);if(page){await page.screenshot({path:path.join(out,'failure.png'),fullPage:true});fs.writeFileSync(path.join(out,'failure.json'),JSON.stringify({url:page.url(),body:await page.locator('body').innerText()},null,2));}await browser?.close();process.exitCode=1;});
