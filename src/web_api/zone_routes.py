@@ -264,6 +264,15 @@ class AgentBody(BaseModel):
     llm: str | None = Field(default=None, max_length=64)      # LLM profile id (llm_profiles); empty = the default model
 
 
+def _previous_answer(store,body,owner,zone_label):
+    if not (FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:])):return None
+    for turn in reversed(body.history[-6:]):
+        if turn.role=='assistant' and turn.task_id:
+            value=store.get(turn.task_id,owner=owner)
+            return value if value and value.get('_authority_zone')==zone_label and value.get('status')=='completed' else None
+    return None
+
+
 def _run(*args,**kwargs):
     from .openai_compatible_client import RagBudget,rag_budget
     with rag_budget(RagBudget()):_run_bounded(*args,**kwargs)
@@ -276,12 +285,7 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
     store = TaskStore(redis)
     try:
         complete = custom if custom is not None else _complete()     # custom: the model the asker chose (already checked against the zone's policy)
-        previous=None
-        for turn in (reversed(body.history[-6:]) if FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:]) else []):
-            if turn.role=='assistant' and turn.task_id:
-                previous=store.get(turn.task_id,owner=owner)
-                if previous and (previous.get('_authority_zone')!=zone_label or previous.get('status')!='completed'):previous=None
-                break
+        previous=_previous_answer(store,body,owner,zone_label)
         agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
                               owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous)
@@ -545,9 +549,13 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
         custom,profile=llm_profiles.get_registry().complete_for(body.llm,zone_id,'zone_answer',owner=str(owner['user_id']))
         task_id=str(uuid.uuid4())
         def answer():
+            store=TaskStore(_redis())
+            previous=_previous_answer(store,body,owner,label)
             complete=custom if custom is not None else _complete()
-            return ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
-                task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification')
+            result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
+                task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous)
+            store.save(task_id,result)
+            return result
         value=await run_in_threadpool(answer)
         current_access().revalidate()
         await websocket.send_json({k:v for k,v in value.items() if k!='owner' and not k.startswith('_authority_')})

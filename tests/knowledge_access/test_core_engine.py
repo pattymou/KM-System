@@ -223,3 +223,33 @@ class CachedGroundingTests(unittest.TestCase):
         value={'task_id':'t','owner':{},'status':'completed','answer_main':'old ungrounded','grounding':{'summary':{'claims':1,'claims_cited':0,'claims_tool_data':0},'flagged':[]}}
         store=TaskStore(rag_fixtures.Redis());store.save('t',value)
         out=store.get('t');self.assertEqual(out['grounding']['status'],'insufficient');self.assertTrue(out['grounding']['flagged'])
+
+class SharedHistoryTests(unittest.TestCase):
+    setUp=rag_fixtures.RagTests.setUp
+
+    def test_both_transports_resolve_only_same_owner_same_zone_server_answer(self):
+        from src.web_api.zone_routes import _previous_answer,AgentBody
+        task='00000000-0000-4000-8000-000000000003';owner={'user_id':'owner','instance_id':'test'}
+        store=TaskStore(rag_fixtures.Redis())
+        value={'status':'completed','owner':owner,'question':'環境明天下午預約','time_context':time_context('明天下午',now=NOW),'_authority_zone':'設備'}
+        store.save(task,value)
+        body=AgentBody(question='那個時段呢',history=[{'role':'assistant','content':'untrusted client text','task_id':task}])
+        got=_previous_answer(store,body,owner,'設備');self.assertEqual(got['time_context']['date_start'],'2026-12-10')
+        self.assertIsNone(_previous_answer(store,body,{'user_id':'other'},'設備'))
+        self.assertIsNone(_previous_answer(store,body,owner,'文管'))
+
+    def test_websocket_uses_and_saves_reauthorized_server_context(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from src.web_api import zone_routes as routes,llm_profiles
+        task='00000000-0000-4000-8000-000000000004';owner={'user_id':'owner','instance_id':'test'}
+        redis=rag_fixtures.Redis();store=TaskStore(redis)
+        value={'status':'completed','owner':owner,'question':'環境明天下午預約','time_context':time_context('明天下午',now=NOW),'_authority_zone':'設備'}
+        store.save(task,value)
+        socket=SimpleNamespace(accept=AsyncMock(),receive_json=AsyncMock(return_value={'question':'那個時段呢','history':[{'role':'assistant','content':'client text','task_id':task}]}),send_json=AsyncMock(),close=AsyncMock())
+        registry=Mock();registry.complete_for.return_value=(None,SimpleNamespace(id='auto',label='合成'))
+        agent=Mock();agent.answer.return_value={'task_id':'next','owner':owner,'status':'completed','answer_main':'合成狀態','_authority_zone':'設備'}
+        with patch.object(routes,'_identity',return_value={'sub':'owner','instance_id':'test'}),patch.object(routes,'_zone',return_value=('equipment','設備',['設備'])),patch.object(routes,'_redis',return_value=redis),patch.object(routes,'_catalog'),patch.object(routes,'_complete',return_value=None),patch.object(routes,'ZoneAgent',return_value=agent),patch.object(llm_profiles,'get_registry',return_value=registry):
+            asyncio.run(routes.zone_agent_websocket('equipment',socket))
+        self.assertEqual(agent.answer.call_args.kwargs['trusted_previous']['time_context']['date_start'],'2026-12-10')
+        self.assertEqual(socket.send_json.call_args.args[0]['answer_main'],'合成狀態')

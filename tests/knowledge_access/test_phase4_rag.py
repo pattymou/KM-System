@@ -11,6 +11,10 @@ from src.knowledge_sources import source_hops
 from src.web_api.openai_compatible_client import RagBudget,RagBudgetExceeded,rag_budget,OpenAICompatibleClient
 from test_authority import policy,subject,fixture_context
 
+def stable_id(*parts):
+    """Source-version wire contract fixture; Web does not import ingestion parsers."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(parts,ensure_ascii=False,separators=(',',':'))))
+
 class Redis:
     def __init__(self):self.data={}
     def set(self,k,v,**kwargs):self.data[k]=v
@@ -93,7 +97,6 @@ class RagTests(unittest.TestCase):
         with self.assertRaises(RagBudgetExceeded):RagBudget().reserve([],4096,12000)
         with self.assertRaises(RagBudgetExceeded):RagBudget().reserve([{'content':'中'*12000}],2000,0)
     def test_multihop_query_is_fixed_bounded_and_each_relation_has_evidence(self):
-        from src.csit_integration_v1.pipeline import stable_id
         row={'source_version':stable_id('CSIT',self.ref.document_id,1),'entities':[{'name':'MODEL-A'},{'name':'RF'},{'name':'Power'}],'relations':[{'kind':'MENTIONS','evidence':json.dumps({'quote':'MODEL-A RF'})},{'kind':'TESTS','evidence':json.dumps({'quote':'RF Power'})}]}
         graph=Mock();metadata={'source_version':row['source_version'],'lineage':json.dumps({'sourceSystem':'CSIT','documentId':self.ref.document_id,'version':1,'sourceType':'VendorFile'})};graph.query.side_effect=lambda statement,params=None:[metadata] if 'RETURN DISTINCT' in statement else [row]
         result=source_hops(graph,'MODEL-A 多跳', [self.doc])
@@ -196,13 +199,11 @@ class CitationAndFailoverTests(unittest.TestCase):
 class MultihopLineageTests(unittest.TestCase):
     setUp=RagTests.setUp
     def test_same_uuid_version_of_another_source_type_never_reaches_path_query(self):
-        from src.csit_integration_v1.pipeline import stable_id
         source=stable_id('CSIT',self.ref.document_id,1)
         graph=Mock();graph.query.return_value=[{'source_version':source,'lineage':json.dumps({'sourceSystem':'CSIT','documentId':self.ref.document_id,'version':1,'sourceType':'TestReport'})}]
         self.assertEqual(source_hops(graph,'MODEL-A 多跳',[self.doc]),[])
         self.assertEqual(graph.query.call_count,1)
     def test_relation_nodes_are_fenced_to_the_validated_lineage_in_the_query(self):
-        from src.csit_integration_v1.pipeline import stable_id
         source=stable_id('CSIT',self.ref.document_id,1)
         lineage=json.dumps({'sourceSystem':'CSIT','documentId':self.ref.document_id,'version':1,'sourceType':'VendorFile'})
         graph=Mock();graph.query.side_effect=[[{'source_version':source,'lineage':lineage}],[]]
