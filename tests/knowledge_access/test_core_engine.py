@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime,timezone
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
-from src.knowledge_access import AccessDenied,knowledge_scope
+from src.knowledge_access import AccessDenied,knowledge_scope,AccessContext,ResourceGrant
 from src.km_permissions import Permissions
 from src.zone_pages.agent import ZoneAgent,grounding,TaskStore
 from src.zone_pages.planning import query_plan
@@ -141,12 +141,24 @@ class CoreEngineTests(unittest.TestCase):
             OpenAICompatibleClient('approved','https://model.example.test/v1',api_key_env='CORE_TEST_KEY').chat([])
         self.assertEqual(budget.public()['model_attempts'],post.call_count);self.assertEqual(post.call_count,1)
 
-from tests.knowledge_access import test_access as access_fixtures
+from qdrant_client import QdrantClient,models
+from src.zone_pages.catalog import ZoneCatalog
+import uuid
 
 class RetrievalRelevanceTests(unittest.TestCase):
-    setUp=access_fixtures.AccessTests.setUp
-    context=access_fixtures.AccessTests.context
-    revision=staticmethod(access_fixtures.AccessTests.revision)
+    def setUp(self):
+        self.client=QdrantClient(':memory:');self.addCleanup(self.client.close)
+        self.collection='synthetic_core';self.client.create_collection(self.collection,vectors_config=models.VectorParams(size=3,distance=models.Distance.COSINE))
+        self.grants={};self.points=[]
+        for name,department in [('shared',''),('rd-a','RD-A'),('rd-b','RD-B')]:
+            did=str(uuid.uuid5(uuid.NAMESPACE_DNS,name));revision=did+':v1';key=self.collection+':'+revision
+            self.grants[key]=ResourceGrant(key,revision,'department' if department else 'shared',department,True,True,True,'synthetic',bool(department))
+            self.points.append(models.PointStruct(id=did,vector=[1.,0.,0.],payload={'source_entity_id':did,'document_id':did,'document_version':1,'source_type':'VendorFile','doc_name':name,'topic_zone':'Wi-Fi','index_state':'Current','content':'fixture'}))
+        self.client.upsert(self.collection,self.points)
+        self.catalog=ZoneCatalog(self.client,lambda _: [[1.,0.,0.]],sources=((self.collection,None,'content',()),))
+
+    def context(self,who):
+        return AccessContext(who,lambda _:True,lambda _,key,revision:self.grants.get(key))
 
     def test_hybrid_keeps_technical_anchor_and_rejects_generic_domain_noise(self):
         for point in self.points:
@@ -155,7 +167,7 @@ class RetrievalRelevanceTests(unittest.TestCase):
             if name=='shared':point.payload['content']='Wi-Fi 7 Multi-Link Operation (MLO) coordinates links.'
             if name=='rd-b':point.payload['content']='MLO FOREIGN_SENTINEL_RD_B'
         self.client.upsert(self.collection,self.points)
-        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+        with knowledge_scope(self.context(subject('RD-A'))):
             hits=self.catalog.search('WiFi 7 MLO有哪些運作模式',['Wi-Fi'],mode='hybrid')
             self.assertEqual([h['doc']['title'] for h in hits],['shared'])
             self.assertEqual(self.catalog.search_diagnostics()['status'],'matched')
@@ -164,7 +176,7 @@ class RetrievalRelevanceTests(unittest.TestCase):
     def test_no_anchor_match_is_insufficient_relevance_not_empty_database(self):
         for point in self.points:point.payload['content']='WiFi 7 Warroom Speedtest network'
         self.client.upsert(self.collection,self.points)
-        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+        with knowledge_scope(self.context(subject('RD-A'))):
             self.assertEqual(self.catalog.search('WiFi 7 MLO運作模式',['Wi-Fi'],mode='hybrid'),[])
             self.assertEqual(self.catalog.search_diagnostics()['status'],'below_relevance')
 
@@ -175,7 +187,7 @@ class RetrievalRelevanceTests(unittest.TestCase):
 
     def test_source_denial_does_not_reveal_restricted_document_presence(self):
         for key,g in list(self.grants.items()):self.grants[key]=replace(g,source_allows=False)
-        with knowledge_scope(self.context(access_fixtures.principal('RD-A'))):
+        with knowledge_scope(self.context(subject('RD-A'))):
             self.assertEqual(self.catalog.search('SENTINEL',['Wi-Fi'],mode='hybrid'),[])
             self.assertEqual(self.catalog.search_diagnostics()['status'],'no_visible_documents')
             self.assertNotIn('denied_count',self.catalog.search_diagnostics())
