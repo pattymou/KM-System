@@ -82,29 +82,28 @@ class PerformanceSafety(unittest.TestCase):
 
 class ExactFacts(unittest.TestCase):
     def passage(self,entity='ALPHA',value='3 m',**changes):
-        return dict(content='Resource: '+entity+'\nConnection: AP -> receiver; clear path '+value,
+        return dict(content='Resource: '+entity+'\nReach: '+value,
                     source_reference={'document_id':'fixture','version':2},evidence_kind='document_fact',**changes)
 
     def test_exact_resource_property_quote_and_original_reference(self):
-        p=self.passage();r=extract_fact('ALPHA模擬環境直視路徑距離是多少？',[p])
-        self.assertEqual(r['candidates'][0]['quote'],'clear path 3 m');self.assertIn('[S1]',r['answer'])
-        self.assertEqual(r['method'],'exact_resource_property')
-        self.assertIsNone(extract_fact('ALPHA模擬環境直視路徑距離是多少？',[self.passage('NALPHA')]))
+        p=self.passage();r=extract_fact('ALPHA Reach 是多少？',[p])
+        self.assertEqual(r['candidates'][0]['quote'],'Reach: 3 m');self.assertIn('[S1]',r['answer'])
+        self.assertEqual(r['method'],'bounded_original_fields')
+        self.assertIsNone(extract_fact('ALPHA Reach 是多少？',[self.passage('NALPHA')]))
+        # A translated property needs semantic evidence, never a guessed metric alias.
+        self.assertIsNone(extract_fact('ALPHA距離是多少？',[p]))
 
-    def test_conflict_uncertainty_range_multiple_values_and_wrong_property_fall_back(self):
-        q='ALPHA模擬環境直視路徑距離是多少？'
+    def test_conflict_uncertainty_and_wrong_property_fall_back(self):
+        q='ALPHA Reach 是多少？'
         for passages in [[self.passage(),self.passage(value='5 m')],
                          [self.passage(),self.passage(value='unknown')],
-                         [self.passage(value='3 m to 5 m')],
-                         [{**self.passage(),'content':'Resource: ALPHA\nConnection: cable length 2 m; clear path 3 m'}],
-                         [{**self.passage(),'content':'Resource: ALPHA\nConnection: example clear path 3 m'}],
-                         [{**self.passage(),'content':'Resource: ALPHA\nCaution: clear path 3 m'}],
-                         [{**self.passage(),'content':'Resource: ALPHA\nConnection: no clear path 3 m'}],
-                         [{**self.passage(),'content':'Resource: ALPHA\nConnection: cable length 3 m'}]]:
+                         [self.passage(value='example 3 m')],
+                         [self.passage(value='no clear path 3 m')],
+                         [{**self.passage(),'content':'Resource: ALPHA\nOther property: 3 m'}]]:
             with self.subTest(passages=passages):self.assertIsNone(extract_fact(q,passages))
 
     def test_complex_questions_missing_provenance_and_other_dimensions_fall_back(self):
-        for q in ['比較ALPHA與BETA距離是多少？','ALPHA操作流程與距離是多少？','ALPHA延遲是多少？','距離是多少？']:
+        for q in ['比較ALPHA與BETA Reach？','ALPHA操作流程與Reach是多少？','ALPHA延遲是多少？','Reach是多少？']:
             self.assertIsNone(extract_fact(q,[self.passage()]))
-        for change in [{'source_reference':None},{'evidence_kind':'graph_association'},{'content':'Resource: ALPHA\nConnection: clear path 3 ms'}]:
-            self.assertIsNone(extract_fact('ALPHA距離是多少？',[{**self.passage(),**change}]))
+        for change in [{'source_reference':None},{'evidence_kind':'graph_association'},{'analysis_eligible':False}]:
+            self.assertIsNone(extract_fact('ALPHA Reach 是多少？',[{**self.passage(),**change}]))

@@ -486,11 +486,59 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
         if proof and isinstance(quote,str) and quote and quote in proof['quote']:
             relations.append({**{k:rel[k] for k in ('source','predicate','target')},'evidence':anchor(proof),'status':'quoted_relation'})
     summary=semantic.get('summary')
-    return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,
+    properties=technical_properties(text,observations)
+    for row in properties:
+        if original_length>len(text) or len(observations)>=MAX_OBSERVATIONS:row['entity']=None
+        proof=anchor(row['evidence']);row['evidence']=proof
+        if proof.get('section'):row['conditions']=list(dict.fromkeys([*row['conditions'],proof['section']]))
+        for loc in locations:
+            if loc.get('start',-1)<=proof['start']<loc.get('end',-1):
+                proof.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
+    return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
             'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
             'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
                         'page_locations_available':any('page' in x for x in locations)},
             'notes':['沒有原文位置的頁碼、單位、時間與因果關係保持未知。','模型摘要另列為推論，不寫入數值或作為圖譜事實。']}
+
+
+def technical_properties(text: str, observations: list[dict]) -> list[dict]:
+    """Literal entity/property records, using the existing DI identity/context roles.
+
+    Labels come from the source, never from a metric dictionary. Unknown scope or
+    multiple identities stay unresolved, so consumers cannot guess an entity.
+    """
+    import re
+    rows=[];offset=0
+    for number,line in enumerate(text[:MAX_ANALYSIS_CHARS].splitlines(keepends=True),1):
+        raw=line.rstrip('\r\n');match=re.fullmatch(r'\s*(?:[-*]\s*)?([^\n:=：|]{1,80})\s*[:=：]\s*(.{1,800})',raw)
+        cells=[x.strip() for x in raw.strip().strip('|').split('|')]
+        while cells and not cells[-1]:cells.pop()
+        while cells and not cells[0]:cells.pop(0)
+        if match:label,value=match[1].strip(),match[2].strip()
+        elif '|' in raw and len(cells)==2 and all(cells) and not all(re.fullmatch(r'[: -]+',x) for x in cells):label,value=cells
+        else:offset+=len(line);continue
+        rows.append((label,value,{'quote':raw,'start':offset,'end':offset+len(raw),'line':number}));offset+=len(line)
+        if len(rows)>=MAX_OBSERVATIONS:break
+    roles={k:[] for k in ('equipment','model','version','condition')}
+    for o in observations:
+        if o.get('kind') in roles:roles[o['kind']].append(str(o['value']))
+    for label,value,_ in rows:
+        if label.casefold() in {'resource','entity','equipment','設備','儀器','資源','實體'}:roles['equipment'].append(value)
+        elif label.casefold() in {'model','dut','型號','設備型號'}:roles['model'].append(value)
+        elif label.casefold() in {'firmware','version','版本','軟體版本','韌體版本'}:roles['version'].append(value)
+        elif label.casefold() in {'condition','configuration','測試條件','設定'}:roles['condition'].append(value)
+    entities=list(dict.fromkeys(roles['equipment'] or roles['model']))
+    entity=entities[0] if len(entities)==1 and len(rows)<MAX_OBSERVATIONS else None
+    out=[]
+    for label,value,proof in rows:
+        if value in entities:continue
+        # Recognize one literal scalar; all other technical values remain text.
+        q=re.fullmatch(r'([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*([A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23})?',value)
+        exact=next((o['evidence'] for o in observations if o.get('evidence',{}).get('start')==proof['start']),proof)
+        out.append({'entity':entity,'attribute':label,'raw_value':value,'value':q[1] if q else value,'unit':q[2] if q else None,
+                    'conditions':list(dict.fromkeys(roles['condition'])),'models':list(dict.fromkeys(roles['model'])),
+                    'versions':list(dict.fromkeys(roles['version'])),'evidence':exact,'status':'source_quote'})
+    return out
 
 
 def chunk_understanding(analysis: dict, start: int, end: int, content: str = '') -> dict:
@@ -500,6 +548,7 @@ def chunk_understanding(analysis: dict, start: int, end: int, content: str = '')
     return {'version':analysis['version'],'chunk_start':start,
             **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
             'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
+            'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
             'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
             'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
 
@@ -534,7 +583,7 @@ def compile_document(analysis: dict, source: dict, source_digest: str | None = N
     from datetime import datetime, timezone
     return {'processing_version':'km-compile-1','generated_at':datetime.now(timezone.utc).isoformat(),
             'source':source,'source_dependencies':[source],'source_digest':source_digest,
-            'summary_kind':'extractive_source_quotes',
+            'summary_kind':'extractive_source_quotes','property_schema':'km-property-1',
             'summary':[o['evidence'] for o in analysis['observations'][:6]],
             'topics':list(dict.fromkeys(s['title'] for s in analysis['sections']))[:20]}
 
@@ -549,3 +598,20 @@ def compiled_chunk(annotation: dict, content: str, source: dict) -> list[dict] |
     return [o for o in annotation.get('observations',[]) if isinstance(o,dict)
             and isinstance(o.get('evidence'),dict) and o['evidence'].get('quote')
             and o['evidence']['quote'] in content][:MAX_OBSERVATIONS]
+
+
+def compiled_properties(annotation: dict, content: str, source: dict) -> list[dict] | None:
+    """Additive compile-1 projection; old artifacts safely use the bounded fallback."""
+    if compiled_chunk(annotation,content,source) is None:return None
+    if (annotation.get('compiled') or {}).get('property_schema')!='km-property-1':return None
+    start=annotation.get('chunk_start')
+    if not isinstance(start,int):return None
+    out=[]
+    for row in annotation.get('properties',[])[:MAX_OBSERVATIONS]:
+        if not isinstance(row,dict) or row.get('status')!='source_quote':continue
+        proof=row.get('evidence') or {};a,b=proof.get('start'),proof.get('end')
+        if not isinstance(a,int) or not isinstance(b,int) or not 0<=a-start<b-start<=len(content):continue
+        if content[a-start:b-start]!=proof.get('quote') or not row.get('raw_value') or row['raw_value'] not in proof['quote']:continue
+        if not row.get('attribute') or row['attribute'] not in proof['quote']:continue
+        out.append(row)
+    return out

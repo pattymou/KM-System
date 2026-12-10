@@ -1,38 +1,46 @@
-"""Conservative extraction from explicit resource/property records, never fuzzy values."""
+"""Generic entity/property evidence over existing DI/compiled chunks; no metric rules."""
 import re
-from decimal import Decimal
+import unicodedata
 
-# Only simple, single-resource distance requests qualify. Analysis, comparison,
-# multiple entities and underspecified metrics stay with the existing model.
-QUESTION=re.compile(r'^\s*(?P<entity>[A-Za-z][A-Za-z0-9_.-]{1,39})(?P<scope>(?:模擬環境|環境|的|直視路徑|路徑|\s)*)(?:距離|長度)(?:是|為)?(?:多少|幾(?:公尺|米))\s*[？?。.]?\s*$',re.I)
-RESOURCE=re.compile(r'^\s*(?:Resource|設備|資源)\s*[:：]\s*([^\n]+?)\s*$',re.I|re.M)
-PROPERTY=re.compile(r'^\s*(?:Connection|Distance|Path length|連線|距離|路徑長度)\s*[:：]\s*(.+?)\s*$',re.I|re.M)
-VALUE=re.compile(r'(?P<label>clear path|line-of-sight distance|直視路徑距離|直視距離|path length|距離|distance)\s*[:：=]?\s*(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>mm|cm|m|公尺|米)(?![A-Za-z0-9])',re.I)
-UNSAFE=re.compile(r'\b(?:if|not|no|example|approximately|approx|about|min|max|minimum|maximum|recommended|at least|at most)\b|(?:[<>]\s*\d|[~≈±])|假設|例如|約|至少|最多|建議|不|無|未',re.I)
+COMPLEX=re.compile(r'比較|差異|原因|分析|流程|注意事項|所有|各種|假設|可能|compare|why|analysis',re.I)
+UNSAFE=re.compile(r'\b(?:if|not|no|unknown|example|approximately|about|minimum|maximum|recommended)\b|[<>~≈±]|假設|例如|約|至少|最多|建議|未知|無法',re.I)
+
+def norm(value):
+    return re.sub(r'\s+',' ',unicodedata.normalize('NFKC',str(value)).strip(' *`\t')).casefold()
+
+def contains(text, value):
+    value=norm(value)
+    if not value:return False
+    return bool(re.search(r'(?<![a-z0-9])'+re.escape(value)+r'(?![a-z0-9])',norm(text))) if value.isascii() else value in norm(text)
+
+def property_records(passage):
+    """Projection, not authority: callers must authorize the original source first."""
+    from ..document_intelligence import understand
+    content=passage.get('content','')
+    rows=passage.get('_compiled_properties')
+    mode='validated_compiled_properties' if rows is not None else 'bounded_original_fields'
+    if rows is None:rows=understand(content)['properties']
+    return [{**r,'source':passage.get('source_reference'),'quote':r['evidence']['quote'],
+             'location':{'label':passage.get('location_label'),**r['evidence']},
+             'validity':'current_authorized_source_required','method':mode} for r in rows if r.get('entity')]
 
 
 def extract_fact(question, passages):
-    query=QUESTION.fullmatch(question)
-    if not query:return None
-    entity=query['entity'].casefold();direct='直視' in query['scope'];candidates=[]
+    if COMPLEX.search(question):return None
+    matches=[];entities=set();attributes=set()
     for index,p in enumerate(passages):
-        if p.get('evidence_kind')!='document_fact' or not p.get('source_reference'):continue
-        content=p.get('content','');resources=RESOURCE.findall(content)
-        if len(resources)!=1 or resources[0].strip().casefold()!=entity:continue
-        for line in PROPERTY.finditer(content):
-            text=line[0];matches=list(VALUE.finditer(text))
-            relevant=[m for m in matches if not direct or m['label'].casefold() in {'clear path','line-of-sight distance','直視路徑距離','直視距離'}]
-            if not relevant:
-                marker=r'clear path|line-of-sight distance|直視路徑距離|直視距離' if direct else r'clear path|distance|path length|距離'
-                if re.search(marker,text,re.I):return None
-                continue
-            quantities=re.findall(r'\d+(?:\.\d+)?\s*(?:mm|cm|m|公尺|米)(?![A-Za-z0-9])',text,re.I)
-            if UNSAFE.search(text) or len(matches)!=1 or len(quantities)!=1:return None
-            match=relevant[0];tail=text[match.end():].strip()
-            if tail and tail[0] not in ';；,.。':return None
-            candidates.append(dict(index=index,quote=match[0],value=match['number'],unit=match['unit']))
-    if not candidates:return None
-    identities={(Decimal(c['value']),c['unit'].casefold()) for c in candidates}
-    if len(identities)!=1:return None
-    return {'method':'exact_resource_property','entity':query['entity'],'candidates':candidates,
-            'answer':'原文記載「'+candidates[0]['quote']+'」。[S'+str(candidates[0]['index']+1)+']'}
+        if p.get('evidence_kind')!='document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:continue
+        for row in property_records(p):
+            if not contains(question,row['entity']) or not contains(question,row['attribute']):continue
+            if UNSAFE.search(row['raw_value']) or re.search(r'\d.*[;；].*\d',row['raw_value']):return None
+            if len(re.findall(r'[-+]?\d+(?:\.\d+)?',row['raw_value']))>1 and row['unit']:return None
+            if row['conditions'] and not all(contains(question,c) for c in row['conditions']):return None
+            entities.add(norm(row['entity']));attributes.add(norm(row['attribute']))
+            matches.append({'index':index,**row})
+    if not matches or len(entities)!=1 or len(attributes)!=1:return None
+    literal=lambda v:re.sub(r'\s+',' ',str(v).strip())
+    signatures={(literal(r['raw_value']),tuple(map(literal,r['conditions'])),tuple(map(literal,r['models'])),tuple(map(literal,r['versions']))) for r in matches}
+    if len(signatures)!=1:return None
+    first=matches[0]
+    return dict(method=first['method'],entity=first['entity'],attribute=first['attribute'],candidates=matches,
+                answer=first['attribute']+'：'+first['raw_value']+'。[S'+str(first['index']+1)+']')

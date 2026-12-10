@@ -64,7 +64,7 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     category='system_time' if system else 'live_business' if live else 'public_technical' if public else 'multi_source' if len(qparts)>1 or (numeric and graph) else 'numeric' if numeric else 'graph' if graph else 'enterprise_knowledge'
     denied=bool(re.search(r'未授權.*(部門|報告|資料|文件)|其他部門.*(報告|數值|結果)',question))
     semantic={'state':'not_needed'};model={}
-    document_detail=bool(re.search(r'(距離|長度|時長).*(多少|幾|是什麼)|操作流程|操作步驟|測試參數|注意事項',question)) and not re.search(r'目前|現在|即時|預約|進度',question)
+    document_detail=bool(re.search(r'多少|幾(?:秒|次|個|度)|是什麼|為何值|what is|操作流程|操作步驟|測試參數|注意事項',question)) and not re.search(r'目前|現在|即時|預約|進度',question)
     # Numeric consult already uses one model call; keep its existing two-call total budget.
     if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or DIRECT.search(question)):
         try:
