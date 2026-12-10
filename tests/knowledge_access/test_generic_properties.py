@@ -72,6 +72,11 @@ class GenericProperties(unittest.TestCase):
         self.assertIsNone(extract_fact('SYNTH-NOVA Field-0 是什麼？',[passage(text)]))
 
 class GroundingFormats(unittest.TestCase):
+    def test_identifier_digits_do_not_turn_table_header_into_a_fact(self):
+        answer='| Field | MODEL500 | NOVA700 |\n| --- | --- | --- |\n| Coding | OFDM [S1] | OFDM [S2] |'
+        g=grounding(answer,'',2,2,{'S1':'Coding OFDM','S2':'Coding OFDM'})
+        self.assertEqual(g['summary']['claims'],1);self.assertFalse(g['flagged'])
+
     def test_numeric_table_heading_is_still_an_assertion(self):
         self.assertTrue(grounding('| Bias 99 V | Value |\n| --- | --- |','',1,1,{'S1':'Bias 1.8 V'})['flagged'])
 
