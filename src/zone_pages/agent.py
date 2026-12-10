@@ -171,6 +171,7 @@ class TaskStore:
         value['_authority_generations']=[[key,rev,version] for (key,rev),version in current_access().generations.items() if (key,rev) in current_access().dependencies]
         current_access().revalidate()
         value['_external_sharing']=[[key,fingerprint,version] for (key,fingerprint),version in current_access().external_dependencies.items()]
+        if value.get('kind')!='knowledge_catalog':value['timings']=snapshot()
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
     def get(self, task_id: str, *, owner: dict | None = None, context_only=False) -> dict | None:
@@ -286,6 +287,8 @@ class ZoneAgent:
             budget.check();result['budget']=budget.public()
             result['_authority_zone']=kwargs.get('zone_label')
             result['timings']=snapshot()
+            from ..query_metrics import model_calls
+            result['model_calls']=model_calls()
             result['llm_first_token_ms']=None  # non-streaming gateway: first token is not observable
             from .time_context import finish_context
             if result.get('time_context'):result['time_context']=finish_context(result['time_context'],self.wall_clock())
@@ -419,10 +422,16 @@ class ZoneAgent:
             main='文件檢索來源暫時無法確認；不能判定為知識庫沒有資料。'
         elif not passages and any(v['status']=='below_relevance' for v in retrieval):
             main='目前獲授權範圍未取得足夠相關證據，未使用低相關文件產生答案。'
+        from .facts import extract_fact
+        fact=extract_fact(asked,passages) if not history and not file_records and not consult and not plan['graph'] else None
         generated=False;general_generated=False
         invalid_refs=[]
         direct_answer=plan['direct'] or self.complete is None or budget.calls>=2
-        if direct_answer and passages:
+        if fact:
+            access.revalidate()
+            main=fact['answer'];n=fact['candidates'][0]['index']+1;p=passages[n-1]
+            cited=[{'ref':'S'+str(n),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':'document_fact','source_reference':p['source_reference'],'evidence_quote':fact['candidates'][0]['quote']}]
+        elif direct_answer and passages:
             main='\n\n'.join('[S'+str(i)+'] '+p['content'][:p.get('limit',MAX_PASSAGE_CHARS)] for i,p in enumerate(passages[:4],1))
             cited=[{'ref':'S'+str(i),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':p.get('evidence_kind','document_fact'),'source_reference':p.get('source_reference')} for i,p in enumerate(passages[:4],1)]
         elif passages and self.complete is not None:
@@ -466,7 +475,8 @@ class ZoneAgent:
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
                   '_authority_passages':passages[:PASSAGES], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
-                  'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
+                  'fact_extraction':fact,
+                  'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_fact' if fact else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
                   "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
                   "citation_warnings":["無法驗證引用 S"+n for n in invalid_refs],

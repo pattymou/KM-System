@@ -3,18 +3,23 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 import time
+import threading
 
 _current = ContextVar('km_query_metrics', default=None)
+_models = ContextVar('km_query_models', default=None)
+_lock = threading.Lock()
 
 
 @contextmanager
 def measurements(initial=None):
     value = dict(initial or {})
     token = _current.set(value)
+    model_token = _models.set([])
     try:
         yield value
     finally:
         _current.reset(token)
+        _models.reset(model_token)
 
 
 @contextmanager
@@ -25,9 +30,10 @@ def stage(name):
     finally:
         value = _current.get()
         if value is not None:
-            row = value.setdefault(name, {'ms': 0, 'calls': 0})
-            row['ms'] = round(row['ms'] + (time.monotonic()-start)*1000, 2)
-            row['calls'] += 1
+            with _lock:
+                row = value.setdefault(name, {'ms': 0, 'calls': 0})
+                row['ms'] = round(row['ms'] + (time.monotonic()-start)*1000, 2)
+                row['calls'] += 1
 
 
 def measured(name):
@@ -41,4 +47,18 @@ def measured(name):
 
 
 def snapshot():
-    return {k: dict(v) if isinstance(v, dict) else v for k, v in (_current.get() or {}).items()}
+    with _lock:
+        return {k: dict(v) if isinstance(v, dict) else v for k, v in (_current.get() or {}).items()}
+
+
+def record_model(provider, requested, actual, usage, elapsed_ms):
+    calls=_models.get()
+    if calls is None:return
+    usage=usage if isinstance(usage,dict) else {}
+    counts={k:v for k,v in usage.items() if k in {'prompt_tokens','completion_tokens','total_tokens'} and type(v) is int and v>=0}
+    with _lock:
+        calls.append(dict(provider=provider,requested_model=requested,actual_model=actual,usage=counts,http_ms=round(elapsed_ms,2)))
+
+
+def model_calls():
+    with _lock:return [dict(row) for row in (_models.get() or [])]

@@ -75,6 +75,7 @@ class InstanceAuthMiddleware:
             return await self.app(scope, receive, send)
         from ..knowledge_access import AccessDenied, knowledge_scope, source_context
         from ..km_permissions import PermissionDenied
+        request_started=time.monotonic()
         websocket=scope['type']=='websocket'; started=False
         async def reject(status, detail):
             logging.getLogger('km.auth').info('request_denied status=%s code=%s path=%s',status,detail,re.sub(r'[0-9a-f-]{36}','<task>',scope['path']))
@@ -116,15 +117,22 @@ class InstanceAuthMiddleware:
                 if policy.external or suffix.startswith(('agent','search','graph','files')):
                     scope={**scope,'path':'/api/zones/wifi/'+suffix}
             with knowledge_scope(context):
+                response_auth_ms=0;response_auth_calls=0;response_status=None
                 async def guarded(message):
-                    nonlocal started
+                    nonlocal started,response_auth_ms,response_auth_calls,response_status
                     if message['type'] in {'http.response.start','http.response.body','websocket.send'}:
+                        check_started=time.monotonic()
                         await run_in_threadpool(context.revalidate)
+                        response_auth_ms+=(time.monotonic()-check_started)*1000;response_auth_calls+=1
                     if message['type']=='http.response.start':
+                        response_status=message['status']
                         started=True
                         message={**message,'headers':[h for h in message.get('headers',[]) if h[0].lower()!=b'cache-control']+[(b'cache-control',b'private, no-store')]}
                     await send(message)
-                return await self.app(scope,receive,guarded)
+                try:return await self.app(scope,receive,guarded)
+                finally:
+                    if re.fullmatch(r'/api/(?:wifi8|zones/[^/]+)/agent(?:/[0-9a-f-]{36})?',path):
+                        logging.getLogger('km.performance').info('request_performance %s',json.dumps(dict(kind='result' if path.rsplit('/',1)[-1]!='agent' else 'submit',task_id=path.rsplit('/',1)[-1] if path.rsplit('/',1)[-1]!='agent' else None,status=response_status,request_ms=round((time.monotonic()-request_started)*1000,2),request_auth_ms=scope['state']['km_auth_ms'],response_auth_ms=round(response_auth_ms,2),response_auth_calls=response_auth_calls)))
         except ControlAuthorityUnavailable:return await reject(503,'KM_CENTRAL_AUTHORITY_UNAVAILABLE')
         except ControlAuthenticationError:return await reject(401,'KM_SESSION_EXPIRED')
         except ControlAuthorizationError:return await reject(403,'KM_CENTRAL_AUTHORIZATION_DENIED')

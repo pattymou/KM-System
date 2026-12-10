@@ -98,8 +98,15 @@ class OpenAICompatibleClient:
         api_key_env: str = "SUB2API_API_KEY",
         max_tokens_floor: int = 0,
         extra_payload: dict[str, Any] | None = None,
+        provider: str = 'openai_compatible',
     ) -> None:
         self.model = model
+        self.provider = provider
+        if provider=='openai_compatible':
+            for tier in ('PRIMARY','BACKUP'):
+                if model==os.getenv('KM_LLM_'+tier+'_MODEL') and base_url.rstrip('/')==os.getenv('KM_LLM_'+tier+'_BASE_URL','').rstrip('/'):
+                    self.provider=os.getenv('KM_LLM_'+tier+'_PROVIDER') or provider
+                    break
         self.max_tokens_floor = int(max_tokens_floor)   # reasoning models spend max_tokens on thinking; a caller's small limit is raised to this
         self.extra_payload = dict(extra_payload or {})  # fixed request fields (e.g. reasoning_effort); a caller's own kwargs win
         self.base_url = base_url.rstrip("/")
@@ -137,6 +144,7 @@ class OpenAICompatibleClient:
             payload['max_tokens'],remaining=budget.reserve(messages,payload['max_tokens'],self.max_tokens_floor)
             timeout=min(timeout,remaining)
         try:
+            http_started=time.monotonic()
             response = requests.post(
                 f"{self.base_url}/chat/completions",
                 headers={
@@ -148,6 +156,9 @@ class OpenAICompatibleClient:
             )
             response.raise_for_status()
             data = response.json()
+            if not isinstance(data,dict):raise ValueError('invalid completion envelope')
+            from ..query_metrics import record_model
+            record_model(self.provider,model,data.get('model',model),data.get('usage'),(time.monotonic()-http_started)*1000)
             if budget is not None:budget.check()
         except requests.RequestException as exc:
             logger.error(

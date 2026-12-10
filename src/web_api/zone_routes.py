@@ -6,6 +6,7 @@ vector collections (see zone_pages/). Attached files, feedback and progress even
 from __future__ import annotations
 
 import logging
+import json
 import threading
 import uuid
 import time
@@ -81,7 +82,8 @@ def _catalog() -> ZoneCatalog:
     key = os.environ["QDRANT_API_KEY"] if os.getenv("KM_ENV") == "dev_isolated" else os.getenv("QDRANT_API_KEY")
     client = QdrantClient(url=os.environ["QDRANT_URL"], api_key=key, timeout=10)
     def encode(texts):
-        return _embedding_model().encode(texts)
+        from ..query_metrics import stage
+        with stage('embedding'):return _embedding_model().encode(texts)
     return ZoneCatalog(client, encode, sources=registry.sources())
 
 
@@ -93,7 +95,8 @@ def _embedding_model():
     if not Path(model).is_absolute() or not Path(model).is_dir():
         raise HTTPException(status_code=503, detail="核准的離線模型無法使用")
     from sentence_transformers import SentenceTransformer
-    return SentenceTransformer(model, device="cpu", local_files_only=True)
+    from ..query_metrics import stage
+    with stage('embedding_load'):return SentenceTransformer(model, device="cpu", local_files_only=True)
 
 
 def _redis():
@@ -293,6 +296,7 @@ def _run(*args,submitted_at=None,auth_ms=0,**kwargs):
 
 def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBody, owner: dict, records: dict, with_stats: bool = False,
          custom=None, profile=None) -> None:
+    work_started=time.monotonic()
     redis = _redis()
     emit = progress.Emitter(redis, task_id)
     store = TaskStore(redis)
@@ -310,8 +314,10 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
         if profile is not None:
             result["llm"] = {"profile": profile.id, "label": profile.label}
         store.save(task_id, result)
+        logger.info('query_performance %s',json.dumps(dict(task_id=task_id,status='completed',worker_ms=round((time.monotonic()-work_started)*1000,2),engine_ms=result.get('elapsed_ms'),timings=snapshot(),model_calls=result.get('model_calls',[])),ensure_ascii=False))
         emit.done("completed")
     except Exception as exc:  # noqa: BLE001 - the page shows the failure instead of waiting for ever
+        logger.info('query_performance %s',json.dumps(dict(task_id=task_id,status='failed',worker_ms=round((time.monotonic()-work_started)*1000,2),timings=snapshot()),ensure_ascii=False))
         logger.warning("zone answer failed: %s", type(exc).__name__, exc_info=True)
         from .openai_compatible_client import RagBudgetExceeded
         message=str(exc) if isinstance(exc,RagBudgetExceeded) else '目前無法確認來源權威，請稍後再試。' if isinstance(exc,AccessDenied) and 'UNAVAILABLE' in str(exc) else '來源授權失效，請重新查詢' if isinstance(exc,AccessDenied) else '模型服務暫時無法完成回應，未產生可驗證答案。' if 'LLM request failed' in str(exc) else None

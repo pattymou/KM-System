@@ -145,7 +145,7 @@ class ZoneCatalog:
                     raise
                 if source_key in denied or p.get("index_state") in {"Deleted", "Superseded"}:
                     continue
-                if not _permitted(source_key, ident["revision_id"]):
+                if source_key not in docs and not _permitted(source_key, ident["revision_id"]):
                     denied.add(source_key)
                     continue
                 d = docs.get(source_key)
@@ -217,11 +217,12 @@ class ZoneCatalog:
         for point in self._points(doc['_collection'],flt):
             payload=point.payload or {}
             current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
-            if payload.get('index_state') not in {'Deleted','Superseded'} and _permitted(doc['_source_key'],doc['revision_id']):
+            if payload.get('index_state') not in {'Deleted','Superseded'}:
                 rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or '',
                              'location':payload.get('location') or {},'document_intelligence':payload.get('document_intelligence')})
                 if bounded and len(rows)>=count:break
         rows.sort(key=lambda r: r["chunk_index"])
+        current_access().require(doc['_source_key'], doc['revision_id'])
         return rows[:count], max(len(rows),doc.get('chunks',0)) if bounded else len(rows)
 
     def search_diagnostics(self):
@@ -270,7 +271,6 @@ class ZoneCatalog:
                     doc=docs.get(source_key)
                     if doc is None or payload.get('index_state') in {'Deleted','Superseded'}:continue
                     current_access().register_payload(source_key,revision,payload,doc['source_type'])
-                    current_access().require(source_key,revision)
                     text=str(payload.get(text_key) or '').casefold()
                     score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
                     if score:lexical.append((score,point))
@@ -283,7 +283,6 @@ class ZoneCatalog:
                     source_key=f'{collection}:{revision}';doc=docs.get(source_key)
                     if doc is None or p.get('index_state') in {'Deleted','Superseded'}:continue
                     current_access().register_payload(source_key,revision,p,doc['source_type'])
-                    current_access().require(source_key,revision)
                     key=str(point.id)
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
                         'semantic_score':0.0,'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence')}})
@@ -298,6 +297,10 @@ class ZoneCatalog:
         hits.sort(key=lambda h:(h['relevance']['anchor_matches'],h['relevance']['lexical_matches'],h['score']),reverse=True)
         _search_diagnostics.set({'status':'matched' if hits else 'below_relevance' if candidate_count else 'no_match',
                                  'candidate_chunks':candidate_count,'relevant_chunks':len(hits)})
+        # All candidate documents were checked before reading. Recheck every
+        # dependency after the bounded read, before any passage can leave it.
+        # No policy/grant cache survives this call or a publication boundary.
+        current_access().revalidate()
         return spread(hits, query, top_k)
 
 

@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx
 
 from .knowledge_access import AccessDenied, Principal, ResourceGrant
+from .query_metrics import stage
 
 SOURCE_TYPES = {"TestReport", "DocumentLibraryFile", "VerificationApplicationAttachment", "VendorFile", "EquipmentAttachment"}
 HASH_FIELDS = ("schemaVersion", "sourceSystem", "documentId", "version", "sourceType", "sourceEntityId",
@@ -119,8 +120,13 @@ class AuthorityClient:
         self.http = httpx.Client(verify=True, follow_redirects=False, timeout=8, transport=transport)
 
     def get(self, path, params=None, *, policy_lookup=False, equipment_lookup=False):
+        kind='central_km_access' if path.endswith('/km-access-status') else 'csit_identity' if path.endswith('/access-status') else 'csit_source_policy' if policy_lookup else 'csit_equipment_api' if equipment_lookup else 'csit_api'
+        with stage(kind):return self._get(path,params,policy_lookup=policy_lookup,equipment_lookup=equipment_lookup)
+
+    def _get(self, path, params=None, *, policy_lookup=False, equipment_lookup=False):
         try:
-            headers = {**self.auth.headers(("csit.document.read",)), "Cache-Control": "no-store", "Pragma": "no-cache"}
+            with stage('m2m_headers'):
+                headers = {**self.auth.headers(("csit.document.read",)), "Cache-Control": "no-store", "Pragma": "no-cache"}
             response = self.http.get(self.base+"/api/integrations/km/v2/"+path, params=params, headers=headers)
             directives = {v.strip().lower() for v in response.headers.get("cache-control", "").split(",")}
             if "no-store" not in directives or int(response.headers.get("age", "0")) > 0: raise ValueError()

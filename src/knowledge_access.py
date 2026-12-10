@@ -103,14 +103,22 @@ class AccessContext:
         from .external_sharing import revalidate
         revalidate(self.external_dependencies)
         for source_key, revision in tuple(self.dependencies):
-            self.require(source_key, revision)
+            self._require(source_key, revision, verify_subject=False)
+        # Every source policy above is fresh. Fence revocation during the batch,
+        # without fetching the same central identity again for each source.
+        if (self.dependencies or self.external_dependencies) and not self.verify_subject(self.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
 
     @measured('source_acl')
     def require(self, source_key: str, revision: str) -> ResourceGrant:
+        return self._require(source_key, revision)
+
+    @measured('source_policy_check')
+    def _require(self, source_key: str, revision: str, *, verify_subject=True) -> ResourceGrant:
         check=_execution_check.get()
         if check is not None:check()
         p = self.principal
-        if not self.verify_subject(p):
+        if verify_subject and not self.verify_subject(p):
             raise AccessDenied("KM_SUBJECT_REVOKED")
         grant = self.resolve(p, source_key, revision)
         if (grant is None or grant.source_key != source_key or grant.revision != revision

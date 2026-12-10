@@ -2,6 +2,10 @@
 from collections import Counter
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from contextlib import contextmanager
+import threading
 from ..query_metrics import stage
 from ..knowledge_access import current_access, AccessDenied
 from .planning import TOOLS
@@ -10,6 +14,19 @@ from .planning import TOOLS
 class ToolExecutor:
     def __init__(self, plan, budget):
         self.plan,self.budget,self.counts,self.events=plan,budget,Counter(),[]
+        self._lock=threading.Lock()
+        self._live_batch=False
+
+    @contextmanager
+    def equipment_batch(self):
+        access=current_access();self.budget.check();access.revalidate()
+        if access.permissions is None:raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
+        access.permissions.zone('equipment',data=False)
+        self._live_batch=True
+        try:
+            yield
+            self.budget.check();access.revalidate()
+        finally:self._live_batch=False
 
     def call(self, tool, params, action):
         allowed={'qdrant':{'query'},'neo4j':{'query'},'timescale':{'query'},'metadata':set(),
@@ -21,16 +38,21 @@ class ToolExecutor:
         if tool=='equipment_status':
             import re
             if not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',params['equipment_id']):raise AccessDenied('KM_EQUIPMENT_ID_REQUIRED')
-        if sum(self.counts.values())>=8 or self.counts[tool]>=TOOLS[tool]['max_calls']:raise AccessDenied('KM_TOOL_BUDGET_EXCEEDED')
-        self.budget.check();access=current_access();access.revalidate()
+        with self._lock:
+            if sum(self.counts.values())>=8 or self.counts[tool]>=TOOLS[tool]['max_calls']:raise AccessDenied('KM_TOOL_BUDGET_EXCEEDED')
+            self.counts[tool]+=1
+        live_batch=self._live_batch and tool.startswith('equipment_')
+        self.budget.check();access=current_access()
+        if not live_batch:access.revalidate()
         if tool.startswith('equipment_'):
             if access.permissions is None:raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
             access.permissions.zone('equipment',data=False)
-        self.counts[tool]+=1
         event={'tool':tool,'status':'started'};self.events.append(event)
         try:
             with stage(tool):value=action()
-            self.budget.check();access.revalidate();event['status']='completed';return value
+            self.budget.check()
+            if not live_batch:access.revalidate()
+            event['status']='completed';return value
         except Exception:
             event['status']='failed';raise
 
@@ -68,8 +90,16 @@ def equipment_lookup(plan, executor, client=None):
     if len(entities)>4:
         return {'status':'clarification','answer':'每次最多查詢四個設備，請縮小查詢範圍。','items':[],'results':[]}
     results=[];items=[]
-    for entity in entities:
-        value=_equipment_one({**plan,'entity':entity},executor,client)
+    # Each AuthorityClient call still verifies the subject before and after its
+    # HTTP request and validates its exact projection. Batch boundaries also
+    # check the full local/central policy; no positive authorization is cached.
+    with executor.equipment_batch():
+        if len(entities)==1:values=[_equipment_one({**plan,'entity':entities[0]},executor,client)]
+        else:
+            with ThreadPoolExecutor(max_workers=min(3,len(entities)),thread_name_prefix='km-equipment') as pool:
+                futures=[pool.submit(copy_context().run,_equipment_one,{**plan,'entity':entity},executor,client) for entity in entities]
+                values=[future.result() for future in futures]
+    for entity,value in zip(entities,values):
         results.append({'query':entity,**value});items.extend(value['items'] if value['status']=='ok' else [])
     status='ok' if all(v['status']=='ok' for v in results) else 'partial' if items else results[0]['status'] if len(results)==1 else 'unavailable'
     failures='\n\n'.join(v['query']+'：'+v['answer'] for v in results if v['status']!='ok')
