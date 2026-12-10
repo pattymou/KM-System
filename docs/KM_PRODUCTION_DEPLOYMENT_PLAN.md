@@ -4,11 +4,26 @@
 
 ## 網站與身分介接
 
-正式網站使用獨立 DNS、HTTPS、入口服務與 Cookie。對外優先使用獨立正式網域的 443，由核准閘道轉送專用內部 Port；沒有正式閘道時可核准獨立 HTTPS Port 作初期入口。實際主機、候選網址、Port、容量採樣與衝突結果只保存在受控主機方案。現有 DEV 入口與額外隔離測試入口不作正式網站。
+正式網站使用獨立 DNS、HTTPS、入口服務與 Cookie。依 Owner 於 2026-12-10 提供的管理方完成通知，未來正式入口確定如下；本次僅更新規劃，未獨立驗證連線、TLS、登入或業務 API，也未建立 KM Production Runtime。網路設定完成不代表 KM 已正式上線。
 
-Shared Identity 管理方須確認正式 issuer／discovery／JWKS、KM Production confidential Client、精確 callback `/oidc/callback`、登出 callback `/oidc/logout/callback`、ID Token audience、PKCE S256 與 client_secret_basic。正式 Client 名稱由管理方核定；DEV Client、secret、憑證與 audience 不直接複用。六個既有身分 claims 及 `km_role`、`km_authorization_version` 保持；KM-only 與雙資格版本語義沿既有契約。
+| 系統 | 正式對外入口 |
+|---|---|
+| KM Production | `https://km-prod-da40.duckdns.org:3040` |
+| CSIT Production | `https://csit-prod.duckdns.org` |
+| Shared Identity Production | `https://csit-identity-prod.duckdns.org/` |
 
-正式 CSIT Integration 管理方另提供正式 M2M Client、audience、scope、secret 交付、輪替與權威端點。正式環境只連正式權威，不依賴 DEV 身分或業務 API。每次仍驗證帳號有效、中央 Active、版本及權威時效；故障、停用、撤權及不一致維持拒絕。
+KM 初期正式入口採上述 HTTPS 3040，不再以未定候選入口安排正式介接。現有 DEV 入口與額外隔離測試入口不作正式網站。完整內部地址、轉送規則、網路拓樸及私人設定只保存在本地受控記憶，不納入公開 Repository；容量與部署前檢查結果仍依受控主機方案管理。
+
+未來 OIDC 以表列 Shared Identity Production 入口作為設定協調基準；實際 issuer、discovery、JWKS 與 token endpoint 仍須由身分管理方確認，不直接把網站根網址當成已驗證 issuer。KM Production 使用獨立 confidential Client，預計精確註冊：
+
+- 登入 callback：`https://km-prod-da40.duckdns.org:3040/oidc/callback`
+- 登出 callback：`https://km-prod-da40.duckdns.org:3040/oidc/logout/callback`
+
+正式 Client 名稱、ID Token audience、PKCE S256、client_secret_basic 與 secret 交付仍由管理方核定；DEV Client、secret、憑證與 audience 不直接複用。六個既有身分 claims 及 `km_role`、`km_authorization_version` 保持；KM-only 與雙資格版本語義沿既有契約。上述 callback 僅為未來註冊規劃，本次不建立 Client、不申請憑證、不啟用登入或正式介接。
+
+未來 CSIT 業務權威 API 與下載介接以 `https://csit-prod.duckdns.org` 為正式對外基底；各 API 路徑、中央 KM Access、來源 ACL、設備投影及 callback 契約仍須由 CSIT 管理方確認，不能由網站可用推定 API 已啟用。正式 M2M Client、issuer／token endpoint、audience、scope、secret 交付與輪替另依正式契約核定，不沿用舊候選端點或 DEV 憑證。KM 對外 callback 規劃以表列 KM Production 入口為基底，精確路徑與服務授權待雙方確認。
+
+正式環境只連正式權威，不依賴 DEV 身分或業務 API。每次仍驗證帳號有效、中央 Active、版本及權威時效；故障、停用、撤權及不一致維持拒絕。本次只記錄未來設定需求，不變更 Runtime 設定或啟用正式連線。
 
 ## Runtime 與資料隔離
 
