@@ -39,7 +39,7 @@ def extract_fact(question, passages):
             matches.append({'index':index,**row})
     if not matches or len(entities)!=1 or len(attributes)!=1:return None
     literal=lambda v:re.sub(r'\s+',' ',str(v).strip())
-    signatures={(literal(r['raw_value']),tuple(map(literal,r['conditions'])),tuple(map(literal,r['models'])),tuple(map(literal,r['versions']))) for r in matches}
+    signatures={(r['evidence'].get('section'),literal(r['raw_value']),tuple(map(literal,r['conditions'])),tuple(map(literal,r['models'])),tuple(map(literal,r['versions']))) for r in matches}
     if len(signatures)!=1:return None
     first=matches[0]
     return dict(method=first['method'],entity=first['entity'],attribute=first['attribute'],candidates=matches,

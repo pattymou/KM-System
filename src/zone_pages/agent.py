@@ -86,7 +86,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         if re.match(r'^\s*#{1,6}\s',line) and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_. /-]{0,60}\s+)?(?:操作流程|測試參數|注意事項|文件事實|比較結果)',text):return False
         return text not in {'結論','文件事實','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件'}
     lines=attached.splitlines()
-    attached='\n'.join(ln for i,ln in enumerate(lines) if not (ln.lstrip().startswith('|') and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]) and '-' in lines[i+1]))
+    attached='\n'.join(ln for i,ln in enumerate(lines) if not (ln.lstrip().startswith('|') and not re.search(r'\d',ln) and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]) and '-' in lines[i+1]))
     claims = [ln for ln in re.split(r"\n+|(?<=[。！？])(?!\[S)", attached) if len(REF.sub('',ln).strip()) >= 4 and factual_line(ln) and not re.fullmatch(r"[| :\-]+",ln.strip())]
     valid=lambda ln:[n for n in REF.findall(ln) if (('S'+n in sources) if sources is not None else 1<=int(n)<=n_sources)]
     cited = [ln for ln in claims if valid(ln)]

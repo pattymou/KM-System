@@ -490,7 +490,6 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
     for row in properties:
         if original_length>len(text) or len(observations)>=MAX_OBSERVATIONS:row['entity']=None
         proof=anchor(row['evidence']);row['evidence']=proof
-        if proof.get('section'):row['conditions']=list(dict.fromkeys([*row['conditions'],proof['section']]))
         for loc in locations:
             if loc.get('start',-1)<=proof['start']<loc.get('end',-1):
                 proof.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
@@ -605,13 +604,21 @@ def compiled_properties(annotation: dict, content: str, source: dict) -> list[di
     if compiled_chunk(annotation,content,source) is None:return None
     if (annotation.get('compiled') or {}).get('property_schema')!='km-property-1':return None
     start=annotation.get('chunk_start')
-    if not isinstance(start,int):return None
+    if type(start) is not int:return None
+    rows=annotation.get('properties')
+    if not isinstance(rows,list) or len(rows)>MAX_OBSERVATIONS:return None
     out=[]
-    for row in annotation.get('properties',[])[:MAX_OBSERVATIONS]:
-        if not isinstance(row,dict) or row.get('status')!='source_quote':continue
-        proof=row.get('evidence') or {};a,b=proof.get('start'),proof.get('end')
-        if not isinstance(a,int) or not isinstance(b,int) or not 0<=a-start<b-start<=len(content):continue
-        if content[a-start:b-start]!=proof.get('quote') or not row.get('raw_value') or row['raw_value'] not in proof['quote']:continue
-        if not row.get('attribute') or row['attribute'] not in proof['quote']:continue
+    for row in rows:
+        if not isinstance(row,dict) or row.get('status')!='source_quote':return None
+        if not all(isinstance(row.get(k),str) for k in ('attribute','raw_value','value')):return None
+        if row.get('entity') is not None and not isinstance(row['entity'],str):return None
+        if row.get('unit') is not None and not isinstance(row['unit'],str):return None
+        if not all(isinstance(row.get(k),list) and all(isinstance(v,str) for v in row[k]) for k in ('conditions','models','versions')):return None
+        proof=row.get('evidence')
+        if not isinstance(proof,dict):return None
+        a,b=proof.get('start'),proof.get('end')
+        if type(a) is not int or type(b) is not int or not 0<=a-start<b-start<=len(content):return None
+        if content[a-start:b-start]!=proof.get('quote') or not row['raw_value'] or row['raw_value'] not in proof['quote']:return None
+        if not row['attribute'] or row['attribute'] not in proof['quote']:return None
         out.append(row)
     return out

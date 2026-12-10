@@ -33,7 +33,9 @@ class GenericProperties(unittest.TestCase):
         self.assertIsNone(compiled_properties(ann,text,{**REF,'version':4}))
         old=copy.deepcopy(ann);old['compiled'].pop('property_schema');self.assertIsNone(compiled_properties(old,text,REF))
         tampered=copy.deepcopy(ann);tampered['properties'][0]['evidence']['start']+=1
-        self.assertEqual(compiled_properties(tampered,text,REF),[])
+        self.assertIsNone(compiled_properties(tampered,text,REF))
+        malformed=copy.deepcopy(ann);malformed['properties'][0]['evidence']='invalid'
+        self.assertIsNone(compiled_properties(malformed,text,REF))
     def test_conditions_conflicts_versions_and_no_implicit_conversion(self):
         def p(value='10 ms',extra=''):return passage('Equipment: SYNTH-NOVA\nDelay ceiling: '+value+'\n'+extra)
         q='SYNTH-NOVA Delay ceiling 是多少？'
@@ -44,7 +46,7 @@ class GenericProperties(unittest.TestCase):
         self.assertIsNone(extract_fact('比較'+q,[p()]))
         self.assertIsNone(extract_fact(q,[{**p(),'analysis_eligible':False}]))
         self.assertIsNone(extract_fact(q,[{**p(),'source_reference':None}]))
-        self.assertIsNone(extract_fact(q,[passage('Equipment: SYNTH-NOVA\n# Chamber setup\nDelay ceiling: 10 ms')]))
+        self.assertIsNone(extract_fact(q,[passage('Equipment: SYNTH-NOVA\n# Chamber setup\nDelay ceiling: 10 ms\n# Other setup\nDelay ceiling: 10 ms')]))
     def test_chunk_inherits_document_entity_and_page_without_reanalysis(self):
         text='Equipment: SYNTH-NOVA\nEncoding: OFDM\n';start=text.index('Encoding')
         a=understand(text,locations=[{'start':0,'end':len(text),'page':4}]);a['compiled']=compile_document(a,REF)
@@ -70,6 +72,9 @@ class GenericProperties(unittest.TestCase):
         self.assertIsNone(extract_fact('SYNTH-NOVA Field-0 是什麼？',[passage(text)]))
 
 class GroundingFormats(unittest.TestCase):
+    def test_numeric_table_heading_is_still_an_assertion(self):
+        self.assertTrue(grounding('| Bias 99 V | Value |\n| --- | --- |','',1,1,{'S1':'Bias 1.8 V'})['flagged'])
+
     def test_titles_and_table_header_not_counted_but_real_rows_are(self):
         a='### SYNTH-NOVA 操作流程\n| 項目 | 設定 |\n| --- | --- |\n| Bias | 1.8 V [S1] |'
         g=grounding(a,'',1,1,{'S1':'Bias: 1.8 V'})
