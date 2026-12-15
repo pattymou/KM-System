@@ -170,6 +170,11 @@ def route(question: str, complete: Callable | None, zones=None, stats=None, enti
     if restricted or (candidates and not selected):
         out.update(intent='denied', answer='目前身分無權使用此查詢功能或目的專區。', clarify=None)
         return out
+    if not candidates and len(owners)>1:
+        # With no domain evidence, offer capable destinations for the user to
+        # choose. A cross-domain tool name never forces a particular zone.
+        out['all_zones']=[_card(by_id[z],cap['label']) for z in owners if z in allowed
+                          and not (external and z=='equipment' and operation!='equipment_live_status')]
     out['zones'] = [_card(by_id[z], cap.get('label') or by_id[z]['summary']) for z in selected]
     if intent == 'intro' and selected:
         out['zones'] = out['zones'][:1]

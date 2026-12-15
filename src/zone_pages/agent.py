@@ -429,6 +429,11 @@ class ZoneAgent:
                 retrieval.append(diagnostic)
             trace.append({'tool':'search_documents','status':retrieval[-1]['status'] if retrieval else 'not_run'})
         hits=fuse_hits(rankings)
+        from .relevance import identifiers_match
+        matching=[h for h in hits if identifiers_match(asked,h['chunk']['content'],h['doc']['title'])]
+        if len(matching)!=len(hits):
+            retrieval.append({'status':'below_relevance','candidate_chunks':len(hits),'relevant_chunks':len(matching)})
+        hits=matching
         for hit in hits:access.require(hit['doc']['_source_key'],hit['doc']['revision_id'])
         budget.check()
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],

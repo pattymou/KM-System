@@ -11,7 +11,8 @@
   window.fetch=(input,options)=>{const u=new URL(typeof input==='string'?input:input.url,location.origin);if(u.origin===location.origin&&u.pathname.endsWith('/auth/logout')){purge();channel?.postMessage('logout');window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'revoked'}}));}return realFetch(input,options);};
   window.KMConversation={create(adapter){
     const {state,api,output,escapeHtml}=adapter;
-    let slot,record,epoch=0,running=false,blocked=false;
+    let slot,record,epoch=0,running=false,preparing=false,blocked=false;
+    const missingReference='任務尚未建立或參照已到期，無法自動恢復；問題已放回輸入欄，請確認後按「送出問題」。';
     const uuid=()=>crypto.randomUUID();
     const fresh=()=>({id:uuid(),updated:Date.now(),turns:[],files:[],draft:''});
     const persist=()=>{if(blocked)return;record.turns=record.turns.slice(-30);record.updated=Date.now();storage.set(slot,record);};
@@ -24,6 +25,7 @@
       storage.set('km.chat.owner',owner);
       slot=PREFIX+owner+':'+(document.documentElement.dataset.zone||'wifi');
       record=storage.get(slot);if(!record||Date.now()-record.updated>TTL||!Array.isArray(record.turns))record=fresh();
+      for(const turn of record.turns)if(turn.status==='not_submitted')turn.error='登入到期時問題尚未受理，請確認輸入欄後按「送出問題」。';
       // Old unscoped plaintext answers are never migrated into an authenticated conversation.
       try{for(const k of Object.keys(sessionStorage))if(k.includes('conversation.v1'))sessionStorage.removeItem(k);}catch(_){}
       persist();return record;
@@ -35,6 +37,7 @@
       await ready;const token=epoch;
       for(const turn of record.turns)delete turn.value;
       const recent=record.turns.slice(-8);let cursor=0;
+      for(const turn of recent)if(turn.recovery==='missing_reference')turn.error=missingReference;
       const worker=async()=>{while(cursor<recent.length){
         const turn=recent[cursor++];if(!turn.task_id||turn.status!=='completed')continue;
         try{const value=await api('/api/wifi8/agent/'+encodeURIComponent(turn.task_id));if(!valid(token))return;if(value.status==='completed')turn.value=value;else turn.error=value.error||'任務尚未完成。';}
@@ -45,13 +48,18 @@
     }
     function pending(){return record?.turns.find(t=>['sending','pending'].includes(t.status));}
     function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div></div>');}
+    function offerRetry(turn){
+      turn.recovery='missing_reference';turn.status='failed';
+      if(!record.draft)record.draft=turn.question;
+      const input=document.querySelector('#agent-question');if(input&&!input.value)input.value=record.draft;
+    }
     async function run(turn,recover=false){
       if(running)return;running=true;state.agentTask=turn.request_id;
       const token=epoch;const button=document.querySelector('#agent-submit');if(button)button.disabled=true;waitBox();
       let phase='正在辨識問題';const accepted=turn.accepted||Date.now(),metrics={poll_requests:0,front_wait_ms:0,render_ms:0};
       const timer=setInterval(()=>{if(valid(token))paint(phase+' · 已等待 '+Math.floor((Date.now()-accepted)/1000)+' 秒');},1000);
       try{
-        if(recover&&!turn.task_id){try{const reference=await api('/api/wifi8/conversations/'+record.id+'/requests/'+turn.request_id);if(!valid(token))return;turn.task_id=reference.task_id;turn.status='pending';persist();}catch(error){if(error.status===404)throw Object.assign(new Error('任務參照不存在或已到期，無法自動恢復；問題已保留，請由您重新送出。'),{terminal:true});throw error;}}
+        if(recover&&!turn.task_id){try{const reference=await api('/api/wifi8/conversations/'+record.id+'/requests/'+turn.request_id);if(!valid(token))return;turn.task_id=reference.task_id;turn.status='pending';persist();}catch(error){if(error.status===404)throw Object.assign(new Error(missingReference),{terminal:true,recovery:'missing_reference'});throw error;}}
         if(!turn.task_id){const submitted=await api('/api/wifi8/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody(turn))});if(!valid(token))return;turn.task_id=submitted.task_id;turn.status='pending';persist();}
         let failures=0;
         for(let attempt=0;attempt<100;attempt++){
@@ -71,18 +79,36 @@
           await new Promise(r=>setTimeout(r,1500));
         }
         throw new Error('任務仍未完成；已保留任務參照，請重新整理確認。');
-      }catch(error){if(!valid(token))return;turn.error=error.message;if(error.terminal||[403,404,410].includes(error.status))turn.status='failed';persist();const el=document.querySelector('#agent-wait');if(el)el.outerHTML='<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>';}
+      }catch(error){if(!valid(token))return;if(error.recovery==='missing_reference'||[404,410].includes(error.status)){offerRetry(turn);error.message=missingReference;}turn.error=error.message;if(error.terminal||[403,404,410].includes(error.status))turn.status='failed';persist();const el=document.querySelector('#agent-wait');if(el)el.outerHTML='<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>';}
       finally{clearInterval(timer);if(valid(token)){running=false;state.agentTask=null;const el=document.querySelector('#agent-submit');if(el)el.disabled=!!pending();}}
     }
     function persistRecord(){if(!record)return;const safe={...record,turns:record.turns.slice(-30).map(({value,error,...turn})=>turn)};storage.set(slot,safe);}
     // Serialize only task references, questions and drafts; never cached answer/evidence bodies.
     const save=()=>{if(blocked)return;record.turns=record.turns.slice(-30);record.updated=Date.now();persistRecord();};
-    window.addEventListener('km-auth-blocked',event=>{blocked=true;epoch++;running=false;state.agentTask=null;state.conversation=[];if(record)for(const t of record.turns)delete t.value;if(event.detail?.kind==='revoked'){record=fresh();state.files=[];purge();if(!event.detail.remote)channel?.postMessage('revoke');}document.querySelectorAll('#agent-question,#agent-submit').forEach(el=>{el.disabled=true;});const el=document.querySelector('#conversation');if(el)el.textContent=event.detail?.kind==='expired'?'登入已到期，正在重新確認同一身分。':'目前無法確認使用資格，已停止顯示對話。';});
+    window.addEventListener('km-auth-blocked',event=>{
+      // Only an authoritative rejection of the submission proves no task was
+      // accepted. A background expiry or lost response stays read-only recovery.
+      if(record&&event.detail?.kind==='expired'&&/\/agent$/.test(event.detail.rejectedPath||'')){
+        const turn=record.turns.find(t=>t.status==='sending'&&!t.task_id);
+        if(turn){turn.status='not_submitted';record.draft=turn.question;persist();}
+      }
+      blocked=true;epoch++;running=false;preparing=false;state.agentTask=null;state.conversation=[];if(record)for(const t of record.turns)delete t.value;if(event.detail?.kind==='revoked'){record=fresh();state.files=[];purge();if(!event.detail.remote)channel?.postMessage('revoke');}document.querySelectorAll('#agent-question,#agent-submit').forEach(el=>{el.disabled=true;});const el=document.querySelector('#conversation');if(el)el.textContent=event.detail?.kind==='expired'?'登入已到期，正在重新確認同一身分。':'目前無法確認使用資格，已停止顯示對話。';});
     return {ready,restore,save,files:ids=>{if(ids){record.files=ids;save();}return record?.files||[];},draft:value=>{if(value!==undefined){record.draft=value;save();}return record?.draft||'';},
       history:()=>record.turns.filter(t=>t.task_id&&t.status==='completed').slice(-8).map(t=>({role:'assistant',task_id:t.task_id,content:''})),
-      async submit(question,files){await ready;if(blocked||running||pending())return;const turn={request_id:uuid(),question,status:'sending',files,accepted:Date.now()};record.turns.push(turn);record.draft='';save();state.conversation=turns();await run(turn);},
+      async submit(question,files){
+        await ready;if(blocked||preparing||running||pending())return;
+        const token=epoch;preparing=true;record.draft=question;save();
+        try{
+          // Validate the current session before persisting a recoverable request.
+          // An unaccepted POST must not become a phantom task after login.
+          await api('/api/auth/me');if(!valid(token)||blocked)return;
+          const turn={request_id:uuid(),question,status:'sending',files,accepted:Date.now()};
+          record.turns.push(turn);record.draft='';save();state.conversation=turns();await run(turn);
+        }catch(error){if(valid(token)&&!blocked){const input=document.querySelector('#agent-question');if(input&&!input.value)input.value=record.draft;const el=document.querySelector('#conversation');if(el)el.insertAdjacentHTML('beforeend','<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>');}}
+        finally{if(valid(token))preparing=false;}
+      },
       async resume(){await ready;const turn=pending();if(turn){if(turns().length&&!document.querySelector('#conversation .message.user'))state.conversation=turns();await run(turn,true);}},
-      async reset(){await ready;if(blocked)return;const old=record.id;epoch++;running=false;state.agentTask=null;record=fresh();state.conversation=[];save();api('/api/wifi8/conversations/'+old,{method:'DELETE'}).catch(()=>{});},
-      active:()=>blocked||running||!!pending()};
+      async reset(){await ready;if(blocked)return;const old=record.id;epoch++;running=false;preparing=false;state.agentTask=null;record=fresh();state.conversation=[];save();api('/api/wifi8/conversations/'+old,{method:'DELETE'}).catch(()=>{});},
+      active:()=>blocked||preparing||running||!!pending()};
   }};
 })();

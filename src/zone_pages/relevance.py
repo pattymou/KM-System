@@ -17,6 +17,16 @@ def tokens(text):
     return list(dict.fromkeys(latin)),chinese
 
 
+def identifiers_match(query, content, title=''):
+    # Model/document identifiers constrain generic words and query rewrites.
+    # Comparisons can retrieve one document per requested identifier.
+    identifiers=[v for v in re.findall(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+',str(query).casefold())
+                 if any(c.isdigit() for c in v)]
+    text=(str(title)+' '+str(content)).casefold()
+    return not identifiers or any(re.search(r'(?<![a-z0-9])'+re.escape(v)+r'(?![a-z0-9])',text)
+                                  for v in identifiers)
+
+
 def relevance(query, content, title='', semantic_score=None):
     latin,han=tokens(query);text=(str(title)+' '+str(content)).casefold();words=re.findall(r'[a-z]+',text)
     acronyms={''.join(words[i:i+n][j][0] for j in range(n)) for n in (2,3,4,5) for i in range(max(0,len(words)-n+1))}
@@ -26,5 +36,5 @@ def relevance(query, content, title='', semantic_score=None):
     lexical=sum(matched(t) for t in latin)+sum(t in text for t in han)
     semantic=float(semantic_score or 0)
     # A rare explicit entity/acronym cannot be satisfied by a generic domain word.
-    accepted=bool(anchors_hit) if anchors else bool(lexical or semantic>=0.68)
+    accepted=identifiers_match(query,content,title) and (bool(anchors_hit) if anchors else bool(lexical or semantic>=0.68))
     return {'accepted':accepted,'anchor_matches':anchors_hit,'lexical_matches':lexical,'semantic_score':semantic,'reason':'relevant' if accepted else 'below_relevance'}

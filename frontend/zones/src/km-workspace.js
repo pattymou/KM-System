@@ -20,9 +20,9 @@
     try { for (let i=sessionStorage.length-1;i>=0;i--) {const key=sessionStorage.key(i);if(key.startsWith(prefix))sessionStorage.removeItem(key);} } catch (_) { /* storage may be disabled */ }
   }
   let loginStarted=false;
-  function login() {
+  function login(rejectedPath) {
     if(loginStarted)return;loginStarted=true;
-    purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'expired'}}));
+    purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'expired',rejectedPath}}));
     const hash=/^#\/?[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(location.hash)?location.hash:'';
     try{sessionStorage.setItem('km.return-route',JSON.stringify({path:location.pathname,hash}));}catch(_){}
     location.replace('/login.html?next='+encodeURIComponent(location.pathname+hash));
@@ -34,7 +34,7 @@
     if(response.status===401) {
       let confirmed=response;
       if(path!=='/api/auth/me')try{confirmed=await fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'});}catch(_){confirmed={status:503};}
-      if(confirmed.status===401)login();
+      if(confirmed.status===401)login(path);
       else if(confirmed.status===403){purge();window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'revoked'}}));}
       else if(confirmed.status!==200)window.dispatchEvent(new CustomEvent('km-auth-blocked',{detail:{kind:'unavailable'}}));
     } else if((response.status===403&&global)||(path==='/api/auth/me'&&response.status===403)) {
