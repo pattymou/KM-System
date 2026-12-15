@@ -13,7 +13,6 @@ from src.csit_integration_v1.pipeline import Extraction, enrich_extraction
 from src.csit_integration_v1.report_publication import ReportPublication, COMPILE_ACTIVE, compile_ready
 from src.csit_access import ResourceRef
 from src.knowledge_access import AccessDenied, knowledge_scope
-from src.zone_pages.catalog import ZoneCatalog
 from tests.knowledge_access.test_authority import fixture_context, policy, subject
 
 
@@ -102,6 +101,7 @@ class CompilationTests(unittest.TestCase):
         with self.assertRaises(AccessDenied):ctx.require('s','v1')
 
     def test_zone_resolution_ignores_other_generations(self):
+        from src.zone_pages.catalog import ZoneCatalog
         ref=ResourceRef(self.job['document_id'],1,'DocumentLibraryFile',self.job['source_entity_id'])
         def point(revision,zone):return SimpleNamespace(payload={'document_id':ref.document_id,'document_version':1,'source_type':ref.source_type,'source_entity_id':ref.source_entity_id,'topic_zone':zone,'compilation_revision':revision,'index_state':'Superseded' if revision else 'Active'})
         cat=ZoneCatalog(None,None,sources=[('fixture',None,'content',[])])
