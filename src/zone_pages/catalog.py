@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Any, Callable
 from ..collection_registry import CollectionRegistry
-from ..knowledge_access import AccessDenied, current_access
+from ..knowledge_access import AccessDenied, current_access, compilation_visible
 SOURCES = CollectionRegistry.from_environment().sources()  # legacy callers; runtime instances resolve their own registry
 
 # (collection, named vector or None, payload key of the passage text, extra must conditions)
@@ -44,6 +44,14 @@ def _permitted(key, revision):
 
 def _date(value: Any) -> str | None:
     return str(value)[:10] if value else None
+
+
+def _document_filter(doc):
+    from qdrant_client.models import FieldCondition,Filter,MatchValue,IsEmptyCondition,PayloadField
+    conditions=[FieldCondition(key=k,match=MatchValue(value=v)) for k,v in doc['_match']]
+    selected=doc.get('_compile_revision')
+    conditions.append(FieldCondition(key='compilation_revision',match=MatchValue(value=selected)) if selected else IsEmptyCondition(is_empty=PayloadField(key='compilation_revision')))
+    return Filter(must=conditions,must_not=[FieldCondition(key='index_state',match=MatchValue(value='Deleted'))]+([] if selected else [FieldCondition(key='index_state',match=MatchValue(value='Superseded'))]))
 
 
 def identity(collection: str, p: dict[str, Any]) -> dict[str, Any]:
@@ -95,7 +103,7 @@ class ZoneCatalog:
             if offset is None:
                 return
 
-    def source_zones(self, source_key, reference):
+    def source_zones(self, source_key, reference, compilation=None):
         """Fresh metadata restriction, never a substitute for source authority.
 
         Resolve by exact source identity even when the caller's key came from
@@ -105,7 +113,7 @@ class ZoneCatalog:
         from ..csit_access import ResourceRef
         from ..csit_integration_v1.zones import PAGE_KEY, zone_id_for_name
         if reference is None: return ()
-        fields=['source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','topic_zone','index_state']
+        fields=['source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','topic_zone','index_state','compilation_revision']
         found=set(); count=0
         query=Filter(should=[FieldCondition(key=k,match=MatchValue(value=v)) for k,v in (
             ('document_id',reference.document_id),('document_file_id',reference.document_id),
@@ -122,8 +130,9 @@ class ZoneCatalog:
                     actual=ResourceRef(str(did),int(version),ident['source_type'],payload.get('source_entity_id'))
                 except (ValueError,TypeError,AccessDenied):continue
                 if actual!=reference:continue
+                if payload.get('compilation_revision')!=compilation:continue
                 zone=zone_id_for_name(payload.get('topic_zone'))
-                if not zone or payload.get('index_state') in {'Deleted','Superseded'}:return ()
+                if not zone or payload.get('index_state')=='Deleted' or (not compilation and payload.get('index_state')=='Superseded'):return ()
                 found.add(PAGE_KEY.get(zone,zone))
         return tuple(sorted(found))
 
@@ -133,7 +142,7 @@ class ZoneCatalog:
         denied = set()  # Negative decisions only, for duplicate chunks in this read.
         for collection, _using, text_key, extra in self.sources:
             for point in self._points(collection, _zone_filter(zone_names, extra), payload=[
-                    'source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','index_state']):
+                    'source_record_id','document_id','document_version','document_file_id','source_entity_id','source_type','index_state','compilation_revision']):
                 p = point.payload or {}
                 ident = identity(collection, p)
                 source_key = f"{collection}:{ident['revision_id']}"
@@ -143,17 +152,18 @@ class ZoneCatalog:
                 except AccessDenied as exc:
                     if str(exc) == "KM_SOURCE_REFERENCE_INVALID": continue
                     raise
-                if source_key in denied or p.get("index_state") in {"Deleted", "Superseded"}:
+                if source_key in denied:
                     continue
                 if source_key not in docs and not _permitted(source_key, ident["revision_id"]):
                     denied.add(source_key)
                     continue
+                if not compilation_visible(source_key,ident['revision_id'],p):continue
                 d = docs.get(source_key)
                 if d is None:
                     details = self.client.retrieve(collection, ids=[point.id], with_payload=True, with_vectors=False)
                     if not details: continue
                     p = details[0].payload or {}
-                    if identity(collection,p)['revision_id'] != ident['revision_id'] or p.get('index_state') in {'Deleted','Superseded'}: continue
+                    if identity(collection,p)['revision_id'] != ident['revision_id'] or not compilation_visible(source_key,ident['revision_id'],p): continue
                     current_access().register_payload(source_key,ident['revision_id'],p,ident['source_type'])
                     current_access().require(source_key,ident['revision_id'])
                     ident = identity(collection,p)
@@ -163,7 +173,8 @@ class ZoneCatalog:
                         "title": ident["title"], "publisher": SOURCE_ZH.get(ident["source_type"], str(ident["source_type"] or "")),
                         "document_type": p.get("document_type") or ("TestReport" if ident["source_type"] == "TestReport" else None), "summary": p.get("summary"),
                         "keywords": list(p.get("keywords") or []), "indexed_at": p.get("indexed_at"), "superseded_at": p.get("superseded_at"),
-                        "analysis_eligible": p.get("index_state") != "Superseded", "topic_zone": p.get("topic_zone"), "zone_basis": p.get("zone_basis"),
+                        "analysis_eligible": True, "topic_zone": p.get("topic_zone"), "zone_basis": p.get("zone_basis"),
+                        '_compile_revision':current_access().compilations.get((source_key,ident['revision_id'])),
                         "classification": p.get("classification") or {}, "chunks": 0, "_source_key": source_key, "_collection": collection, "_match": ident["match"]}
                     from .classification import project
                     d['classification_values']=project(p,domain=p.get('topic_zone') or UNCLASSIFIED,
@@ -210,14 +221,14 @@ class ZoneCatalog:
 
     def chunks(self, doc: dict, count: int = 8, *, bounded: bool = False) -> tuple[list[dict], int]:
         current_access().require(doc["_source_key"], doc["revision_id"])
-        from qdrant_client.models import FieldCondition, Filter, MatchValue
-        flt = Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in doc["_match"]])
+        if current_access().compilations.get((doc['_source_key'],doc['revision_id']))!=doc.get('_compile_revision'):raise AccessDenied('KM_SOURCE_GENERATION_CHANGED')
+        flt = _document_filter(doc)
         text_key = next(t for c, _u, t, _e in self.sources if c == doc["_collection"])
         rows=[]
         for point in self._points(doc['_collection'],flt):
             payload=point.payload or {}
             current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
-            if payload.get('index_state') not in {'Deleted','Superseded'}:
+            if compilation_visible(doc['_source_key'],doc['revision_id'],payload):
                 rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or '',
                              'location':payload.get('location') or {},'document_intelligence':payload.get('document_intelligence')})
                 if bounded and len(rows)>=count:break
@@ -233,7 +244,9 @@ class ZoneCatalog:
         _search_diagnostics.set({'status':'started','candidate_chunks':0,'relevant_chunks':0})
         if mode not in {'keyword','semantic','hybrid'}:raise ValueError('invalid search mode')
         docs = {d["_source_key"]: d for d in (self.documents(zone_names) if documents is None else documents)}
-        for d in docs.values():current_access().require(d['_source_key'],d['revision_id'])
+        for d in docs.values():
+            current_access().require(d['_source_key'],d['revision_id'])
+            if current_access().compilations.get((d['_source_key'],d['revision_id']))!=d.get('_compile_revision'):raise AccessDenied('KM_SOURCE_GENERATION_CHANGED')
         if not docs:
             _search_diagnostics.set({'status':'no_visible_documents','candidate_chunks':0,'relevant_chunks':0})
             return []
@@ -244,7 +257,7 @@ class ZoneCatalog:
             allowed = [d for d in docs.values() if d["_collection"] == collection]
             if not allowed:
                 continue
-            flt = _zone_filter(zone_names, extra, True)
+            flt = _zone_filter(zone_names, extra)
             if filters:
                 from qdrant_client.models import MatchAny, DatetimeRange
                 for key, value in filters.items():
@@ -252,7 +265,7 @@ class ZoneCatalog:
                     flt.must.append(FieldCondition(key=key, match=MatchAny(any=value) if isinstance(value, list) else MatchValue(value=value)))
                 if filters.get("date_from") or filters.get("date_to"):
                     flt.must.append(FieldCondition(key="started_at", range=DatetimeRange(gte=filters.get("date_from"), lte=filters.get("date_to"))))
-            flt.must.append(Filter(should=[Filter(must=[FieldCondition(key=k, match=MatchValue(value=v)) for k, v in d["_match"]]) for d in allowed]))
+            flt.must.append(Filter(should=[_document_filter(d) for d in allowed]))
             rankings=[]
             if mode != 'keyword':
                 try:
@@ -269,7 +282,7 @@ class ZoneCatalog:
                     payload=point.payload or {}
                     revision=identity(collection,payload)['revision_id'];source_key=f'{collection}:{revision}'
                     doc=docs.get(source_key)
-                    if doc is None or payload.get('index_state') in {'Deleted','Superseded'}:continue
+                    if doc is None or not compilation_visible(source_key,revision,payload):continue
                     current_access().register_payload(source_key,revision,payload,doc['source_type'])
                     text=str(payload.get(text_key) or '').casefold()
                     score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
@@ -281,7 +294,7 @@ class ZoneCatalog:
                 for rank,point in enumerate(points,1):
                     p=point.payload or {};revision=identity(collection,p)['revision_id']
                     source_key=f'{collection}:{revision}';doc=docs.get(source_key)
-                    if doc is None or p.get('index_state') in {'Deleted','Superseded'}:continue
+                    if doc is None or not compilation_visible(source_key,revision,p):continue
                     current_access().register_payload(source_key,revision,p,doc['source_type'])
                     key=str(point.id)
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
@@ -342,6 +355,9 @@ def spread(hits: list[dict], query: str, top_k: int) -> list[dict]:
 
 
 def location(collection: str, p: dict[str, Any]) -> str:
+    loc=p.get('location') or {}
+    pages=loc.get('pages') or ([loc['page']] if type(loc.get('page')) is int else [])
+    if pages and all(type(v) is int and v>0 for v in pages):return '第 '+ '、'.join(map(str,sorted(set(pages))))+' 頁'
     if collection == "ai_km_knowledge_v1" and p.get("source_sheet"):
         return f"{p['source_sheet']}{'・' + str(p['source_cell_range']) if p.get('source_cell_range') else ''}"
     return f"第 {int(p.get('chunk_index') or 0) + 1} 段"

@@ -8,6 +8,48 @@ from .errors import IntegrationError
 from contextlib import contextmanager
 
 STORES = frozenset({'Storage', 'Qdrant', 'Neo4j', 'Timescale'})
+COMPILE_ACTIVE = 'CompileActive'
+
+
+def compilation_bindings(c, ref):
+    """Reuse the exact completed ingestion's checkpoint table; never invent a job."""
+    if c.execute('SELECT 1 FROM km_csit_tombstones WHERE source_type=%s AND (source_key=%s OR source_key LIKE %s) LIMIT 1',
+                 (ref.source_type,ref.document_id,f'{ref.document_id}:{ref.version}:%')).fetchone():
+        raise AccessDenied('KM_COMPILE_SOURCE_RETIRED')
+    candidates=[]
+    queries=[('km_csit_v2_checkpoints','event_id',"SELECT event_id,expected_sha256 FROM km_csit_v2_jobs WHERE document_id=%s AND version=%s AND source_type=%s AND status='Completed'",(ref.document_id,ref.version,ref.source_type))]
+    if ref.source_type=='TestReport':
+        queries.append(('km_csit_phase_checkpoints','job_id',"SELECT job_id,content_sha256 FROM km_csit_ingestion_jobs WHERE document_id=%s AND version=%s AND status='Completed'",(ref.document_id,ref.version)))
+    if ref.source_type=='DocumentLibraryFile' and ref.version==1:
+        queries.append(('km_csit_doclib_checkpoints','csit_job_id',"SELECT csit_job_id,expected_sha256 FROM km_csit_doclib_jobs WHERE document_file_id=%s AND status='Completed'",(ref.document_id,)))
+    if ref.source_entity_id:
+        table,column,sql,params=queries[0]
+        queries[0]=(table,column,sql+' AND source_entity_id=%s',(*params,ref.source_entity_id))
+    for table,column,sql,params in queries:
+        for row in c.execute(sql,params).fetchall():
+            values=list(row.values()) if isinstance(row,dict) else row
+            candidates.append((table,column,str(values[0]),values[1]))
+    return candidates
+
+
+def compilation_binding(c,ref):
+    candidates=compilation_bindings(c,ref)
+    if len(candidates)>1:raise AccessDenied('KM_COMPILE_SOURCE_AMBIGUOUS')
+    return candidates[0] if candidates else None
+
+
+def compile_checkpoint(c, binding, name):
+    table,column,key,_=binding
+    row=c.execute(f'SELECT result FROM {table} WHERE {column}=%s AND phase=%s',(key,name)).fetchone()
+    return (row['result'] if isinstance(row,dict) else row[0]) if row else None
+
+
+def compile_ready(value):
+    import re
+    if not isinstance(value,dict) or value.get('status')!='PUBLISHED':return False
+    revision=value.get('revision','');stores=value.get('stores',{})
+    return (isinstance(stores,dict) and isinstance(revision,str) and re.fullmatch('[0-9a-f]{64}',revision) is not None
+            and STORES<=stores.keys() and all(isinstance(stores[k],dict) and stores[k].get('revision')==revision and stores[k].get('verified') is True for k in STORES))
 
 
 @contextmanager
@@ -35,6 +77,22 @@ def ready(references):
 
 class ReportPublication:
     def __init__(self, connect): self.connect = connect
+
+    def compilation(self, ref):
+        """A visibility generation, not source authorization. No positive cache."""
+        try:
+            with self.connect() as c:
+                candidates=compilation_bindings(c,ref)
+                active=[(b,compile_checkpoint(c,b,COMPILE_ACTIVE)) for b in candidates]
+                active=[(b,v) for b,v in active if v is not None]
+            if not active:return None
+            if len(active)!=1 or len(candidates)!=1:raise AccessDenied('KM_COMPILE_SOURCE_AMBIGUOUS')
+            binding,value=active[0]
+            if not compile_ready(value) or value.get('source_digest')!=binding[3]:
+                raise AccessDenied('KM_COMPILE_PUBLICATION_UNAVAILABLE')
+            return value['revision']
+        except AccessDenied:raise
+        except Exception:raise AccessDenied('KM_COMPILE_PUBLICATION_UNAVAILABLE') from None
 
     def current(self, ref):
         try:

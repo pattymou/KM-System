@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 import unicodedata
 
-EXTRACTION_VERSION = 'km-tables-1'
+EXTRACTION_VERSION = 'km-tables-2'
 MAX_CELLS = 12000
 MAX_RECORDS = 120
-NUMBER = re.compile(r'(?P<operator><=|>=|≤|≥|<|>|±|≈|~)?\s*(?P<value>[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(?P<unit>[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23})?')
+UNIT = r'[A-Za-zµμ°%Ω√][A-Za-z0-9µμ°%Ω/²³^._*·⁻¹√-]{0,31}'
+NUMBER = re.compile(r'(?P<operator><=|>=|≤|≥|<|>|±|≈|~)?\s*(?P<value>[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(?P<unit>'+UNIT+r')?')
 # Schema vocabulary only. Arbitrary metric names and source bilingual aliases
 # are retained verbatim; they never acquire a guessed unit or translation.
 ROLES = {
@@ -56,6 +57,107 @@ def scalar(raw, explicit_unit=None):
     if match['unit'] and explicit_unit and match['unit'] != explicit_unit:
         return str(raw), None, None
     return match['value'], unit, match['operator']
+
+
+def components(raw, explicit_unit=None):
+    """Literal labelled quantities, independent of equipment or metric names.
+
+    SI-looking abbreviations remain raw scale notation; no guessed conversion
+    or observation time is introduced. An @ clause is retained as cell context.
+    """
+    body,*context=str(raw).split('@')
+    if len(context)>1:return []
+    pieces=re.split(r'[,;，；\n]|\s+[/／]\s+(?=[A-Za-z\u3400-\u9fff])',body)
+    if len(pieces)<2:return []
+    out=[]
+    for part in pieces:
+        match=re.fullmatch(r'\s*([A-Za-z\u3400-\u9fff][A-Za-z\u3400-\u9fff /_-]{0,30}?)\s*[:：]?\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*(?:'+UNIT+r')?)\s*',part)
+        if not match:return []
+        value,unit,operator=scalar(match[2],explicit_unit)
+        status='literal_scalar'
+        if unit is None:
+            token=NUMBER.fullmatch(match[2])
+            if not explicit_unit or not token:return []
+            # Preserve e.g. 5.16M under a bps header. It is usable quoted
+            # evidence, but not a normalized value for arithmetic/ranking.
+            if token['unit'] not in {'k','M','G','T'} or re.search(r'\d\s+[kMGT]$',match[2]):return []
+            value,unit,status=match[2],explicit_unit,'scaled_notation_not_normalized'
+        out.append({'qualifier':match[1].strip(),'raw_value':match[2].strip(),'value':value,'unit':unit,
+                    'operator':operator,'numeric_status':status,'cell_context':context[0].strip() if context else None})
+    return out if len({x['qualifier'] for x in out})==len(out) else []
+
+
+def header_index(matrix):
+    """Explicit schema or a unit-bearing numeric column; prose stays unresolved."""
+    for i,row in enumerate(matrix[:20]):
+        if len(row)>=3 and sum(bool(v) for v in row)>=3 and any(role(v)=='value' for v in row):return i
+    for i,row in enumerate(matrix[:20]):
+        if len(row)<3 or sum(bool(v) for v in row)<3:continue
+        for ci,label in enumerate(row):
+            unit=re.search(r'[（(]('+UNIT+r')[)）]',str(label))
+            if not unit:continue
+            values=[str(r[ci]).strip() for r in matrix[i+1:] if len(r)==len(row) and str(r[ci]).strip()]
+            if sum(bool(NUMBER.fullmatch(v) or components(v,unit[1])) for v in values)>=2:return i
+    return next((i for i,row in enumerate(matrix[:20]) if len(row)>=3 and any(role(v)=='attribute' for v in row)),None)
+
+
+def pdf_tables(page, previous=None):
+    """Use existing pdfplumber geometry; add text grids only with numeric schema.
+
+    A headerless next page needs an explicit continuation marker, matching
+    column boundaries and page-edge geometry. No free-form forward fill.
+    """
+    result=[(t,'ruled') for t in page.find_tables()]
+    for table in page.find_tables({'vertical_strategy':'text','horizontal_strategy':'text',
+                                  'min_words_vertical':3,'min_words_horizontal':1}):
+        rows=table.extract()
+        if len(rows)<3 or max(map(len,rows),default=0)<2:continue
+        matrix=[[str(v or '').replace('\n',' ') for v in r] for r in rows if any(r)]
+        hi=header_index(matrix)
+        pairs=(all(len(r)==2 and 0<len(r[0])<=80 and not NUMBER.fullmatch(r[0]) for r in matrix)
+               and sum(bool(NUMBER.fullmatch(r[1]) and NUMBER.fullmatch(r[1])['unit']) for r in matrix)>=3)
+        # Headerless aligned grids are candidates only beside a prior table.
+        # The caller still requires caption, continuation and matching geometry.
+        continuation=previous is not None and hi is None
+        if hi is None and not pairs and not continuation:continue
+        header=matrix[hi] if hi is not None else []
+        numeric=pairs or continuation
+        for ci,label in enumerate(header):
+            unit=re.search(r'[（(]('+UNIT+r')[)）]',label)
+            if role(label)!='value' and not unit:continue
+            if sum(bool(NUMBER.fullmatch(r[ci]) or components(r[ci],unit[1] if unit else None)) for r in matrix[hi+1:] if len(r)==len(header))>=2:numeric=True
+        if not numeric:continue
+        # Reject a text grid overlapping an already reliable ruled table.
+        if any(not (table.bbox[2]<=t.bbox[0] or table.bbox[0]>=t.bbox[2] or table.bbox[3]<=t.bbox[1] or table.bbox[1]>=t.bbox[3]) for t,_ in result):continue
+        result.append((table,'aligned_text'))
+    return result
+
+
+def continue_header(current, previous, page_text, page_height):
+    if not previous or current['location']['page']!=previous['location']['page']+1:return
+    current_rows=[current['headers'],*current['rows']]
+    previous_rows=[previous['headers'],*previous['rows']]
+    if header_index(current_rows) is not None:return
+    hi=header_index(previous_rows)
+    if hi is None or not re.search(r'\bcontinued\b|續表|接續',page_text[:1800],re.I):return
+    if not current['location'].get('caption_key') or current['location']['caption_key']!=previous['location'].get('caption_key'):return
+    a,b=current['location']['bbox'],previous['location']['bbox']
+    if a[1]>page_height*.35 or b[3]<previous['location'].get('page_height',page_height)*.65:return
+    if len(current['headers'])!=len(previous_rows[hi]) or abs(a[0]-b[0])>2 or abs(a[2]-b[2])>2:return
+    def boundaries(t):
+        return sorted({x for row in t.get('cell_sources',[]) for c in row if c.get('bbox') for x in (c['bbox'][0],c['bbox'][2])})
+    x,y=boundaries(current),boundaries(previous)
+    if not x or len(x)!=len(y) or any(abs(i-j)>2 for i,j in zip(x,y)):return
+    headers=previous_rows[hi]
+    value_cols=[i for i,h in enumerate(headers) if role(h)=='value' or re.search(r'[（(]'+UNIT+r'[)）]',h)]
+    def numeric(i,value):
+        found=re.search(r'[（(]('+UNIT+r')[)）]',headers[i])
+        return not value or NUMBER.fullmatch(value) or components(value,found[1] if found else None)
+    if not value_cols or not all(len(r)==len(headers) and all(numeric(i,r[i]) for i in value_cols) for r in current_rows):return
+    current['headers']=list(headers);current['rows']=current_rows
+    current['header_origin']=previous.get('header_origin') or {'page':previous['location']['page'],'table':previous['name'],'row':hi+1}
+    current['location']['header_origin']=current['header_origin']
+    current['cell_sources'].insert(0,previous.get('cell_sources',[[]])[hi])
 
 
 def render_tables(tables, prefix=''):
@@ -151,40 +253,40 @@ def table_properties(text, tables=None):
             issues.append({'table': table['name'], 'reason': 'cell_limit'}); break
         # A labelled schema row is required. Titles and metadata before it are
         # preserved, but never guessed to be a header or forward-filled.
-        header_index = next((i for i, row in enumerate(matrix[:20])
-                             if sum(bool(v) for v in row) >= 3
-                             and any(role(v) == 'value' for v in row)), None)
-        if header_index is None:
-            header_index=next((i for i,row in enumerate(matrix[:20]) if len(row)>=3 and any(role(v)=='attribute' for v in row)),None)
-        if header_index is None:
+        hi = header_index(matrix)
+        if hi is None:
             issues.append({'table': table['name'], 'reason': 'unresolved_header'}); continue
-        headers = [str(v).strip() for v in matrix[header_index]]
+        header_row=hi
+        headers = [str(v).strip() for v in matrix[header_row]]
         roles = [role(v) for v in headers]
-        paths=[[v] for v in headers];first_header=header_index
+        paths=[[v] for v in headers];first_header=header_row
         sources=table.get('cell_sources',[])
-        for hi in range(header_index-1,-1,-1):
+        for hi in range(header_row-1,-1,-1):
             for ci in range(len(headers)):
                 source=sources[hi][ci] if hi<len(sources) and ci<len(sources[hi]) else {}
-                if source.get('merge') and ci<len(matrix[hi]) and matrix[hi][ci] and matrix[hi][ci] not in paths[ci]:
+                if (source.get('merge') or source.get('anchor')) and ci<len(matrix[hi]) and matrix[hi][ci] and matrix[hi][ci] not in paths[ci]:
                     paths[ci].insert(0,str(matrix[hi][ci]));first_header=hi
         metric_col = next((i for i, r in enumerate(roles) if r == 'attribute'), None)
         value_cols = [i for i, r in enumerate(roles) if r == 'value']
         def header_unit(i):
-            found=re.search(r'[（(]([A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23})[)）]',' '.join(paths[i]))
+            found=re.search(r'[（(]('+UNIT+r')[)）]',' '.join(paths[i]))
             return found[1] if found else None
-        if metric_col is not None and not value_cols:
+        if not value_cols:
             for i,r in enumerate(roles):
-                values=[str(row[i]).strip() for row in matrix[header_index+1:] if len(row)==len(headers) and str(row[i]).strip()]
-                if r is None and values and all(NUMBER.fullmatch(v) for v in values) and (header_unit(i) or all(NUMBER.fullmatch(v)['unit'] for v in values)):
+                values=[str(row[i]).strip() for row in matrix[header_row+1:] if len(row)==len(headers) and str(row[i]).strip() and row!=headers]
+                if r is None and values and all(NUMBER.fullmatch(v) or components(v,header_unit(i)) for v in values) and (header_unit(i) or all(NUMBER.fullmatch(v) and NUMBER.fullmatch(v)['unit'] for v in values)):
                     value_cols.append(i);roles[i]='value'
         if metric_col is not None and not value_cols:
             # Matrix: each other column is a distinct condition/product. It is
             # not safe to call a numeric column an actual measurement.
             issues.append({'table': table['name'], 'reason': 'unresolved_value_column'}); continue
         header_span = spans[first_header] if first_header < len(spans) else None
-        for ri in range(header_index + 1, len(matrix)):
+        for ri in range(header_row + 1, len(matrix)):
             row = [str(v).strip() for v in matrix[ri]]
-            if row == headers or not any(row): continue # repeated cross-page header
+            if row == headers:
+                header_span=spans[ri] if ri<len(spans) else header_span
+                continue
+            if not any(row):continue
             if len(row) != len(headers) or not header_span or ri >= len(spans):
                 issues.append({'table': table['name'], 'row': ri+1, 'reason': 'unresolved_row_shape'}); continue
             if any(role(row[i]) == 'value' for i in value_cols):
@@ -214,14 +316,22 @@ def table_properties(text, tables=None):
                 models, versions, equipment = field('model'), field('version'), field('equipment')
                 bounds = {r: field(r) for r in ('lower', 'upper', 'specification') if field(r)}
                 verdict = field('verdict')
-                records.append({'entity': (equipment or models or [None])[0] if len(set(equipment or models)) == 1 else None,
+                record={'entity': (equipment or models or [None])[0] if len(set(equipment or models)) == 1 else None,
                                 'attribute': label, 'aliases': [a for a in aliases(label) if a!=unit], 'raw_value': raw, 'value': value, 'unit': unit,
                                 'operator': operator, 'models': models, 'versions': versions,
                                 'conditions': [d['attribute']+': '+d['raw_value'] for d in dimensions],
                                 'dimensions': dimensions, 'bounds': bounds, 'reported_verdict': verdict,
                                 'header_path':paths[vi],
                                 'status': 'source_quote', 'evidence': proof, 'extraction_version': EXTRACTION_VERSION,
-                                'assessment': 'reported_only' if verdict else 'unknown'})
+                                'assessment': 'reported_only' if verdict else 'unknown'}
+                original=cells[ri][vi].get('source_text',raw) if ri<len(cells) and vi<len(cells[ri]) else raw
+                parts=components(original,explicit_unit)
+                if parts:
+                    for part in parts:
+                        records.append({**record,**part,'conditions':record['conditions']+(['cell @ '+part['cell_context']] if part['cell_context'] else []),
+                                        'dimensions':record['dimensions']+[{'attribute':'source_qualifier','raw_value':part['qualifier'],'role':'dimension'}]})
+                        records[-1]['conditions'].append('source_qualifier: '+part['qualifier'])
+                else:records.append(record)
                 if len(records) >= MAX_RECORDS:
                     issues.append({'table': table['name'], 'reason': 'record_limit'}); return records, issues
     return records, issues
@@ -239,9 +349,10 @@ def assess_bounds(record):
             if not limits:continue
             if len(limits)!=1:return {'status':'unresolved'}
             number,unit,operator=scalar(limits[0],record['unit'])
-            if unit!=record['unit'] or operator:return {'status':'unresolved'}
+            if unit!=record['unit'] or operator not in (None,'<','<=','≤','>','>=','≥'):return {'status':'unresolved'}
             limit=Decimal(number)
-            checks.append(value>=limit if kind=='lower' else value<=limit)
+            if kind=='lower' and operator in ('<','<=','≤') or kind=='upper' and operator in ('>','>=','≥'):return {'status':'unresolved'}
+            checks.append((value>limit if operator=='>' else value>=limit) if kind=='lower' else (value<limit if operator=='<' else value<=limit))
         if not checks or not value.is_finite():return {'status':'unresolved'}
         outcome='PASS' if all(checks) else 'FAIL'
         reported=record.get('reported_verdict',[])
@@ -263,7 +374,7 @@ def compare_tables(documents):
     for (attribute,unit),claims in groups.items():
         if len({c['document_key'] for c in claims})<2:continue
         scopes={json.dumps({k:c['record'].get(k) for k in ('conditions','models','versions','bounds')},sort_keys=True,ensure_ascii=False) for c in claims}
-        complete=bool(unit) and all(c['record']['conditions'] for c in claims)
+        complete=bool(unit) and all(c['record']['conditions'] and c['record'].get('numeric_status')!='scaled_notation_not_normalized' for c in claims)
         out.append({'attribute':attribute,'unit':unit,'claims':claims,
                     'comparison_status':'matching_explicit_scope' if len(scopes)==1 and complete else 'descriptive_only_scope_differs_or_incomplete',
                     'causal_conclusions':[]})

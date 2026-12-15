@@ -64,6 +64,7 @@ class ResourceGrant:
     policy_version: str
     report: bool = False       # includes Benchmark, RCA and derived report data
     explicit_grant: bool = False
+    compilation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,7 @@ class AccessContext:
 
     external_dependencies: dict = field(default_factory=dict, compare=False)
     deployment_receipt: str | None = None
+    compilations: dict = field(default_factory=dict, compare=False)
 
     def register(self, source_key, revision, reference):
         old = self.references.get((source_key, revision))
@@ -149,6 +151,7 @@ class AccessContext:
         if previous != grant.policy_version:
             raise AccessDenied("KM_SOURCE_GENERATION_CHANGED")
         self.dependencies.add((source_key, revision))
+        self.compilations[source_key,revision]=grant.compilation
         return grant
 
 
@@ -163,6 +166,15 @@ def current_access() -> AccessContext:
     if context is None:
         raise AccessDenied("KM_SOURCE_ACL_UNAVAILABLE")
     return context
+
+
+def compilation_visible(source_key, revision, payload):
+    """Call only after require(). Old readers ignore all Superseded shadow points."""
+    context=current_access()
+    if (source_key,revision) not in context.dependencies:raise AccessDenied('KM_SOURCE_ACL_UNAVAILABLE')
+    return (payload.get('index_state')!='Deleted' and
+            payload.get('compilation_revision')==context.compilations.get((source_key,revision)) and
+            (bool(payload.get('compilation_revision')) or payload.get('index_state')!='Superseded'))
 
 
 @contextmanager
@@ -252,9 +264,11 @@ def source_context(identity):
     permissions=Permissions.verified(principal,identity)
     scope_cache={}
     def zones(key,revision,reference):
-        if (key,revision) not in scope_cache:
+        compilation=client.publication.compilation(reference) if client.publication else None
+        cache_key=(key,revision,compilation)
+        if cache_key not in scope_cache:
             from .web_api.zone_routes import _catalog
-            scope_cache[key,revision]=_catalog().source_zones(key,reference)
-        return scope_cache[key,revision]
+            scope_cache[cache_key]=_catalog().source_zones(key,reference,compilation)
+        return scope_cache[cache_key]
     context=AccessContext(principal,verify,resolve,permissions=permissions,resolve_zones=zones,deployment_receipt=identity.get('policy_receipt'))
     return context

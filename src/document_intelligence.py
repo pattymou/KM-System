@@ -499,6 +499,7 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
             if loc.get('start',-1)<=proof['start']<loc.get('end',-1):
                 proof.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
     return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
+            'source_locations':locations[:2000],
             'engineering_tables':{'extraction_version':EXTRACTION_VERSION,'records':table_rows,'cells':table_cells(text,tables),'issues':table_issues},
             'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
             'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
@@ -551,6 +552,7 @@ def chunk_understanding(analysis: dict, start: int, end: int, content: str = '')
     import hashlib
     compiled=analysis.get('compiled')
     return {'version':analysis['version'],'chunk_start':start,
+            'source_locations':[x for x in analysis.get('source_locations',[]) if x['start']<end and x['end']>start],
             **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
             'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
             'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],

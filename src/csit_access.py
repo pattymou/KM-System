@@ -265,6 +265,8 @@ class AuthorityClient:
     def grant(self, principal, ref, source_key, revision):
         policy = self.policy(ref)
         generation = self.publication.current(ref) if self.publication and ref.source_type == 'TestReport' else 'legacy'
+        compilation=self.publication.compilation(ref) if self.publication else None
+        if compilation:generation+=':compile:'+compilation
         grants = policy["approvedGrants"]
         scope = {"SharedTechnical":"shared", "DepartmentExclusive":"department", "CsitInternal":"csit_internal"}.get(policy["accessScope"], "unknown")
         explicit = (principal.account.casefold() in {v.strip().casefold() for v in grants["accounts"]}
@@ -275,7 +277,7 @@ class AuthorityClient:
         if ref.source_type == "TestReport" and scope != "department": valid = False
         return ResourceGrant(source_key, revision, scope, policy["owningDepartment"] or "", bool(valid), bool(valid),
                              policy["isCurrentVersion"], f"{policy['permissionVersion']}:{policy['policyHash']}:{generation}",
-                             ref.source_type == "TestReport", explicit)
+                             ref.source_type == "TestReport", explicit, compilation)
 
     def close(self):
         self.http.close()

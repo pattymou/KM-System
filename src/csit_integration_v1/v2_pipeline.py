@@ -28,8 +28,12 @@ def v2_dir(root,event_id):
     return Path(root)/"v2"/str(event_id)
 
 def identity_payload(job):
-    return {"source_type":job["source_type"],"source_entity_id":str(job["source_entity_id"]),
-            "document_id":str(job["document_id"]),"document_version":job["version"]}
+    value={"source_type":job["source_type"],"source_entity_id":str(job["source_entity_id"]),
+           "document_id":str(job["document_id"]),"document_version":job["version"]}
+    if job.get('_compile_revision') and job['source_entity_id'] is None:
+        value.pop('source_entity_id')
+        if job['source_type']=='DocumentLibraryFile':value['document_file_id']=str(job['document_id'])
+    return value
 
 def renamed(error):
     code=CODE_MAP.get(error.code,error.code)
@@ -215,7 +219,14 @@ class V2QdrantWriter:
         ident=identity_payload(job)
         spans=[(i,text[i:i+self.chunk_size]) for i in range(0,len(text),self.chunk_size) if text[i:i+self.chunk_size].strip()]
         chunks=[value for _,value in spans]
-        vectors=self.embedder([embedding_text(c) for c in chunks]) if chunks else []
+        compilation=job.get('_compile_revision')
+        if compilation and not re.fullmatch('[0-9a-f]{64}',compilation):raise IntegrationError('COMPILE_REVISION_INVALID','Invalid compile revision')
+        reuse=job.get('_reuse_vectors',{}) if compilation else {}
+        missing=list(dict.fromkeys(c for c in chunks if c not in reuse)) if compilation else chunks
+        generated=self.embedder([embedding_text(c) for c in missing]) if missing else []
+        if len(generated)!=len(missing):raise IntegrationError('EMBEDDING_INVALID','Embedding result shape invalid')
+        vectors_by_text={**reuse,**dict(zip(missing,generated))}
+        vectors=[vectors_by_text[c] for c in chunks] if compilation else generated
         if len(vectors)!=len(chunks):raise IntegrationError("EMBEDDING_INVALID","Embedding result shape invalid")
         req=job["request_payload"]
         cls={k:(v or {}).get("name") for k,v in (req.get("classification") or {}).items() if isinstance(v,dict) or v is None}
@@ -224,17 +235,26 @@ class V2QdrantWriter:
         from .doclib_metadata import classification_payload
         extra={**classification_payload(semantic,text),"classification":cls,"classification_ids":ids,**zone_fields(job["source_type"],cls,semantic,text),**(overrides or {})}
         # A re-ingest of the same version replaces its points instead of accumulating stale ones.
-        self.client.delete(self.collection,points_selector=self.flt(job["source_entity_id"],job["document_id"],job["version"]),wait=True)
+        if not compilation:self.client.delete(self.collection,points_selector=self.flt(job["source_entity_id"],job["document_id"],job["version"]),wait=True)
         from src.document_intelligence import chunk_understanding
         analysis=job.get('_document_intelligence')
-        points=[PointStruct(id=stable_id("CSIT",job["source_type"],str(job["source_entity_id"]),str(job["document_id"]),job["version"],job["expected_sha256"],"chunk",i),
+        def source_location(start,end):
+            if not analysis:return {}
+            positions=[r for r in analysis.get('source_locations',[]) if r['start']<end and r['end']>start]
+            pages=sorted({r['page'] for r in positions if type(r.get('page')) is int}|
+                         {r['header_origin']['page'] for r in positions if isinstance(r.get('header_origin'),dict) and type(r['header_origin'].get('page')) is int})
+            return {'location':{'kind':'pdf_page','pages':pages}} if pages else {}
+        points=[PointStruct(id=stable_id("CSIT",job["source_type"],str(job["source_entity_id"]),str(job["document_id"]),job["version"],job["expected_sha256"],"chunk",i,*((compilation,) if compilation else ())),
             vector=v,payload={"content":t,"source_system":"CSIT",**ident,"csit_job_id":str(job["csit_job_id"]),"event_id":str(job["event_id"]),
                 "doc_name":job["original_file_name"],"source_name":job["original_file_name"],"source_ext":Path(job["original_file_name"]).suffix.lower(),
-                "chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),"sha256":job["expected_sha256"],"index_state":"Active",
-                "application_id":src.get("applicationId"),"vendor_id":src.get("vendorId"),"equipment_id":src.get("equipmentId"),**extra})
+                "chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),"sha256":job["expected_sha256"],"index_state":"Superseded" if compilation else "Active",
+                **({'compilation_revision':compilation} if compilation else {}),**source_location(spans[i][0],spans[i][0]+len(t)),
+                "application_id":src.get("applicationId"),"vendor_id":src.get("vendorId"),"equipment_id":src.get("equipmentId"),**extra,
+                **({'compilation_revision':compilation,'index_state':'Superseded'} if compilation else {})})
             for i,(t,v) in enumerate(zip(chunks,vectors))]
         if points:self.client.upsert(collection_name=self.collection,points=points,wait=True)
-        return {"collection":self.collection,"pointCount":len(points),"indexId":self.collection+"/"+str(job["event_id"])}
+        return {"collection":self.collection,"pointCount":len(points),"indexId":self.collection+"/"+str(job["event_id"]),
+                **({'pointIds':[str(x.id) for x in points],'embeddedChunks':len(missing),'reusedChunks':len(chunks)-len(missing)} if compilation else {})}
     def delete(self,job):
         self.client.delete(self.collection,points_selector=self.flt(job["source_entity_id"],job["document_id"],job["version"]),wait=True)
     def set_state(self,document_id,version,sha256,state):

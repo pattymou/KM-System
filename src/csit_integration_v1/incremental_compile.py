@@ -28,7 +28,22 @@ def _atomic(path, value):
             json.dump(value,stream,ensure_ascii=False,sort_keys=True)
             stream.flush();os.fsync(stream.fileno())
         os.replace(temporary,path)
+        fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
     finally:temporary.unlink(missing_ok=True)
+
+
+def _read_revision(path):
+    data=json.loads(Path(path).read_bytes())
+    identity=data['identity']
+    if (_digest(identity)!=data.get('revision') or _digest(data['extraction'])!=data.get('payload_digest') or
+        (data.get('reportPackage') and _digest(data['reportPackage'])!=data.get('package_digest'))):
+        raise ValueError('COMPILE_REVISION_INTEGRITY_FAILED')
+    compiled=(data['extraction'].get('intelligence') or {}).get('compiled') or {}
+    if compiled.get('source')!=identity['source'] or compiled.get('source_digest')!=identity['source_digest']:
+        raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
+    return data
 
 
 def prepare_revision(artifact, destination, job, authorize, source_file=None):
@@ -38,9 +53,10 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None):
     A crash can leave only an uncommitted temp file; retry has a stable revision
     identity and validates the complete stored output rather than trusting a name.
     """
-    authorize(job)
+    source_policy=authorize(job)
     path=Path(artifact);raw=path.read_bytes();original_digest=hashlib.sha256(raw).hexdigest()
     original=json.loads(raw)
+    report_package=original.get('reportPackage')
     extraction=Extraction.model_validate(original['extraction'])
     compiled=(extraction.intelligence or {}).get('compiled') or {}
     ref={'document_id':str(job.get('document_id') or job.get('document_file_id')),
@@ -52,15 +68,15 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None):
         raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
     if source_file is not None and hashlib.sha256(Path(source_file).read_bytes()).hexdigest()!=source_digest:
         raise ValueError('COMPILE_SOURCE_DIGEST_MISMATCH')
-    if source_file is not None and ref['source_type']=='TestReport':
+    if source_file is not None and ref['source_type']=='TestReport' and not isinstance(source_policy,dict):
         raise ValueError('COMPILE_REPORT_ADAPTER_REQUIRED')
     identity={'source':ref,'source_digest':source_digest,'artifact_digest':original_digest,'extraction_version':EXTRACTION_VERSION,
-              'reparsed':source_file is not None}
+              'reparsed':source_file is not None,**({'report_input_digest':_digest(report_package)} if report_package else {})}
     revision=_digest(identity)
     directory=Path(destination);directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     output=directory/(revision+'.json')
     if output.exists():
-        stored=json.loads(output.read_bytes())
+        stored=_read_revision(output)
         if stored.get('identity')!=identity or stored.get('payload_digest')!=_digest(stored.get('extraction')):
             raise ValueError('COMPILE_REVISION_INTEGRITY_FAILED')
         authorize(job)
@@ -84,12 +100,240 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None):
         from .pipeline import Parser, normalize
         file=Path(source_file)
         base=normalize(Parser().parse(file,file.suffix.lower()),job,())
+        if ref['source_type']=='TestReport':
+            from .v2_reports import prepare
+            bridge={**job,'original_file_name':job.get('original_file_name') or job['file_name'],
+                    'source_entity_id':job.get('source_entity_id'),
+                    'request_payload':{**job['request_payload'],'occurredAt':job['request_payload'].get('occurredAt') or job['request_payload']['committedAt']}}
+            report_package,base,_=prepare(file,base,bridge,source_policy)
     updated=enrich_extraction(base,job=job).model_dump(mode='json')
     result={'identity':identity,'revision':revision,'status':'PREPARED','published':False,
             'previous_compiled':compiled,'extraction':updated,'payload_digest':_digest(updated)}
+    if report_package:result.update(reportPackage=report_package,package_digest=_digest(report_package))
     authorize(job)
     if hashlib.sha256(path.read_bytes()).hexdigest()!=original_digest:raise ValueError('COMPILE_SOURCE_CHANGED')
     if source_file is not None and hashlib.sha256(Path(source_file).read_bytes()).hexdigest()!=source_digest:
         raise ValueError('COMPILE_SOURCE_CHANGED')
     _atomic(output,result)
     return {'revision':revision,'status':'PREPARED','artifact':str(output),'reused':False,'published':False}
+
+
+def _save_checkpoint(connect, binding, phase, value):
+    from psycopg.types.json import Jsonb
+    table,column,key,_=binding
+    with connect() as c:
+        c.execute(f'''INSERT INTO {table}({column},phase,result) VALUES(%s,%s,%s)
+            ON CONFLICT({column},phase) DO UPDATE SET result=excluded.result,completed_at=clock_timestamp()''',
+            (key,phase,Jsonb(value)))
+
+
+def publish_revision(artifact, job, authorize, connect, stores):
+    """Resume existing checkpoints, then atomically publish ONE verified generation.
+
+    All store writes are immutable shadow generations. The old reader ignores
+    them; the new reader selects only the checkpoint's committed generation.
+    No event, permission, source version, callback or active store is invented.
+    """
+    from src.csit_access import ResourceRef
+    from .report_publication import compilation_binding,compile_checkpoint,COMPILE_ACTIVE,compile_ready
+    authorize(job)
+    data=_read_revision(artifact);identity=data['identity'];revision=data['revision']
+    ref=ResourceRef(**identity['source'])
+    expected={'document_id':str(job.get('document_id') or job.get('document_file_id')),'version':int(job.get('version') or 1),
+              'source_type':job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'),'source_entity_id':str(job['source_entity_id']) if job.get('source_entity_id') else None}
+    if identity['source']!=expected or identity['source_digest']!=(job.get('expected_sha256') or job.get('content_sha256')):
+        raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
+    # Same advisory lock used by the existing verified deletion/publication path.
+    with connect() as lock:
+        lock.execute("SET LOCAL lock_timeout='10s'")
+        lock.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(f'km-report-write:{ref.document_id}:{ref.version}',))
+        binding=compilation_binding(lock,ref)
+        if not binding or binding[3]!=identity['source_digest']:raise ValueError('COMPILE_COMPLETED_SOURCE_REQUIRED')
+        if str(job.get(binding[1]))!=binding[2]:raise ValueError('COMPILE_JOB_IDENTITY_MISMATCH')
+        active=compile_checkpoint(lock,binding,COMPILE_ACTIVE)
+        state=compile_checkpoint(lock,binding,'Compile:'+revision) or {'revision':revision,'stores':{}}
+        if active and not compile_ready(active):raise ValueError('COMPILE_PUBLICATION_INVALID')
+        if active and active['revision']==revision:
+            for name in ('Storage','Timescale','Neo4j','Qdrant'):stores.verify(name,active['stores'][name],data,job)
+            authorize(job)
+            if compilation_binding(lock,ref)!=binding:raise ValueError('COMPILE_SOURCE_CHANGED')
+            return {**active,'published':True,'reused':True}
+        try:
+            for name in ('Storage','Timescale','Neo4j','Qdrant'):
+                authorize(job)
+                receipt=state['stores'].get(name)
+                if receipt:
+                    stores.verify(name,receipt,data,job)
+                else:
+                    receipt=stores.write(name,data,job,str(artifact))
+                    stores.verify(name,receipt,data,job)
+                    state['stores'][name]=receipt
+                    _save_checkpoint(connect,binding,'Compile:'+revision,{**state,'status':'STAGING'})
+            authorize(job)
+            if compilation_binding(lock,ref)!=binding:raise ValueError('COMPILE_SOURCE_CHANGED')
+            # The single visibility transaction is after durable read-back of
+            # every store. A process crash before it leaves the old pointer.
+            published={**state,'status':'PUBLISHED','source_digest':identity['source_digest'],'previous':active}
+            if not compile_ready(published):raise ValueError('COMPILE_STORES_INCOMPLETE')
+            from psycopg.types.json import Jsonb
+            table,column,key,_=binding
+            lock.execute(f'''INSERT INTO {table}({column},phase,result) VALUES(%s,%s,%s)
+                ON CONFLICT({column},phase) DO UPDATE SET result=excluded.result,completed_at=clock_timestamp()''',
+                (key,COMPILE_ACTIVE,Jsonb(published)))
+        except Exception:
+            _save_checkpoint(connect,binding,'Compile:'+revision,{**state,'status':'STAGING_FAILED'})
+            raise
+    return {**published,'published':True,'reused':False}
+
+
+def rollback_revision(ref, expected_revision, job, authorize, connect, stores):
+    """Restore the retained previous pointer; never rewrite or delete knowledge."""
+    from .report_publication import compilation_binding,compile_checkpoint,COMPILE_ACTIVE,compile_ready
+    from psycopg.types.json import Jsonb
+    if (str(job.get('document_id') or job.get('document_file_id'))!=ref.document_id or int(job.get('version') or 1)!=ref.version or
+        (job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'))!=ref.source_type or
+        (str(job['source_entity_id']) if job.get('source_entity_id') else None)!=ref.source_entity_id):
+        raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
+    authorize(job)
+    with connect() as c:
+        c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(f'km-report-write:{ref.document_id}:{ref.version}',))
+        binding=compilation_binding(c,ref)
+        if not binding:raise ValueError('COMPILE_COMPLETED_SOURCE_REQUIRED')
+        if str(job.get(binding[1]))!=binding[2]:raise ValueError('COMPILE_JOB_IDENTITY_MISMATCH')
+        active=compile_checkpoint(c,binding,COMPILE_ACTIVE)
+        if not active or active['revision']!=expected_revision:raise ValueError('COMPILE_GENERATION_CHANGED')
+        previous=active.get('previous')
+        if previous:
+            if not compile_ready(previous) or previous.get('source_digest')!=binding[3]:raise ValueError('COMPILE_PREDECESSOR_INVALID')
+            data=_read_revision(previous['stores']['Storage']['artifact'])
+            if data['revision']!=previous['revision']:raise ValueError('COMPILE_PREDECESSOR_INVALID')
+            for name in ('Storage','Timescale','Neo4j','Qdrant'):stores.verify(name,previous['stores'][name],data,job)
+        authorize(job);table,column,key,_=binding
+        if previous:c.execute(f'UPDATE {table} SET result=%s WHERE {column}=%s AND phase=%s',(Jsonb(previous),key,COMPILE_ACTIVE))
+        else:c.execute(f'DELETE FROM {table} WHERE {column}=%s AND phase=%s',(key,COMPILE_ACTIVE))
+    return {'status':'ROLLED_BACK','revision':previous['revision'] if previous else None}
+
+
+class CompilationStores:
+    """Small adapters over the existing graph, V2 vector and report writers."""
+    def __init__(self, graph, vector, numeric_connect, *, overrides=None, reuse_vectors=None):
+        from .writers import Neo4jWriter
+        self.graph=Neo4jWriter(graph.driver,graph.database,identifiers={
+            'CsitKnowledgeEntity':'CsitCompilationEntity','CsitKnowledgeRelation':'CsitCompilationRelation'},
+            required_constraints=graph.required_constraints)
+        self.vector,self.numeric_connect=vector,numeric_connect
+        self.overrides,self.reuse_vectors=overrides or {},reuse_vectors or {}
+
+    def _package(self,data):
+        from copy import deepcopy
+        pkg=deepcopy(data.get('reportPackage'))
+        if not pkg:return None
+        source=data['identity']['source'];prefix='compile:'+data['revision']+':'
+        run=pkg['test_run']
+        if (source['source_type']!='TestReport' or pkg['source']['checksum']!='sha256:'+data['identity']['source_digest'] or
+            str(pkg['document']['document_version'])!=str(source['version']) or
+            run.get('csit_id')!=source['document_id'] or run.get('source_record_id')!=source['document_id']+':v'+str(source['version'])):
+            raise ValueError('COMPILE_NUMERIC_SOURCE_MISMATCH')
+        pkg['document']['document_id']=prefix+pkg['document']['document_id']
+        run.update(test_run_id=prefix+run['test_run_id'],source_record_id=prefix+run['source_record_id'])
+        pkg['package_id']='PKG-COMPILE-'+data['revision'];pkg['policy']['publish_status']='superseded'
+        return pkg
+
+    def write(self,name,data,job,artifact):
+        from .writers import graph_source
+        revision=data['revision'];e=Extraction.model_validate(data['extraction']);source=data['identity']['source']
+        lineage={'sourceSystem':'CSIT','documentId':source['document_id'],'version':source['version'],
+                 'sourceType':source['source_type'],'sourceEntityId':source['source_entity_id'],'compilationRevision':revision}
+        base={'revision':revision,'verified':True}
+        if name=='Storage':return {**base,'artifact':artifact,'digest':hashlib.sha256(Path(artifact).read_bytes()).hexdigest()}
+        if name=='Neo4j':return {**base,**self.graph.write((e.entities,e.relations),lineage,job),'source':graph_source(lineage)}
+        if name=='Qdrant':
+            # Existing source metadata and ACL remain unchanged. Superseded is
+            # deliberate: deployed old readers must ignore the shadow points.
+            staged={**job,'_compile_revision':revision,'_document_intelligence':e.intelligence,'_reuse_vectors':self.reuse_vectors}
+            result=self.vector.write(e.text,staged,self.overrides)
+            return {**base,**result}
+        if name=='Timescale':
+            pkg=self._package(data)
+            if not pkg:
+                if e.metrics:raise ValueError('COMPILE_NUMERIC_ADAPTER_REQUIRED')
+                return {**base,'rows':0,'basis':'no_timestamped_or_registered_report_values'}
+            from src.report_numeric.timescale import write_package
+            with self.numeric_connect() as c:write_package(c,pkg,accept_source_errors=True,provision_schema=False,allow_csit_replace=False)
+            return {**base,'testRunId':pkg['test_run']['test_run_id'],'rows':len(pkg['measurements'])}
+        raise ValueError('COMPILE_STORE_INVALID')
+
+    def verify(self,name,receipt,data,job):
+        if receipt.get('revision')!=data['revision'] or receipt.get('verified') is not True:raise ValueError('COMPILE_RECEIPT_INVALID')
+        if name=='Storage':
+            if hashlib.sha256(Path(receipt['artifact']).read_bytes()).hexdigest()!=receipt['digest']:raise ValueError('COMPILE_ARTIFACT_CHANGED')
+        elif name=='Neo4j':
+            from .pipeline import stable_id
+            from .writers import graph_source
+            source=data['identity']['source'];e=Extraction.model_validate(data['extraction'])
+            lineage={'sourceSystem':'CSIT','documentId':source['document_id'],'version':source['version'],
+                     'sourceType':source['source_type'],'sourceEntityId':source['source_entity_id'],'compilationRevision':data['revision']}
+            if receipt['source']!=graph_source(lineage):raise ValueError('COMPILE_GRAPH_SOURCE_MISMATCH')
+            ids={x.key:stable_id(receipt['source'],'entity',x.key) for x in e.entities}
+            with self.graph.driver.session(database=self.graph.database,default_access_mode='READ') as s:
+                rows=[dict(r) for r in s.run('MATCH (n:CsitCompilationEntity|CsitCompilationRelation) WHERE n.sourceVersion=$source RETURN n.id AS id,n.kind AS kind,n.name AS name,n.lineage AS lineage,n.evidence AS evidence',source=receipt['source'])]
+                links=[dict(r) for r in s.run('MATCH (a)-[:CSIT_RELATION_SOURCE]->(r:CsitCompilationRelation)-[:CSIT_RELATION_TARGET]->(b) WHERE r.sourceVersion=$source RETURN a.id AS a,r.id AS r,b.id AS b',source=receipt['source'])]
+            expected=[{'id':ids[x.key],'kind':x.kind,'name':x.name,'lineage':lineage,'evidence':x.evidence or None} for x in e.entities]
+            expected_links=[]
+            for r in e.relations:
+                key=stable_id(receipt['source'],'relation',r.source,r.kind,r.target)
+                expected.append({'id':key,'kind':r.kind,'name':None,'lineage':lineage,'evidence':r.evidence or None})
+                expected_links.append({'a':ids[r.source],'r':key,'b':ids[r.target]})
+            actual=[{**r,'lineage':json.loads(r['lineage']),'evidence':json.loads(r['evidence']) if r['evidence'] else None} for r in rows]
+            if (set(ids.values())!=set(receipt['entityIds']) or receipt['relationCount']!=len(e.relations) or
+                sorted(map(_digest,actual))!=sorted(map(_digest,expected)) or sorted(map(_digest,links))!=sorted(map(_digest,expected_links))):
+                raise ValueError('COMPILE_GRAPH_INCOMPLETE')
+        elif name=='Qdrant':
+            points=self.vector.client.retrieve(receipt['collection'],ids=receipt['pointIds'],with_payload=True,with_vectors=False)
+            if len(points)!=receipt['pointCount'] or not points:raise ValueError('COMPILE_VECTOR_INCOMPLETE')
+            text=data['extraction']['text']
+            chunks=[text[i:i+self.vector.chunk_size] for i in range(0,len(text),self.vector.chunk_size) if text[i:i+self.vector.chunk_size].strip()]
+            source=data['identity']['source']
+            from .pipeline import stable_id
+            expected_ids={stable_id('CSIT',source['source_type'],str(source['source_entity_id']),source['document_id'],source['version'],data['identity']['source_digest'],'chunk',i,data['revision']) for i in range(len(chunks))}
+            if set(map(str,receipt['pointIds']))!=expected_ids or {str(p.id) for p in points}!=expected_ids:
+                raise ValueError('COMPILE_VECTOR_INCOMPLETE')
+            for point in points:
+                p=point.payload or {}
+                index=p.get('chunk_index')
+                if (type(index) is not int or not 0<=index<len(chunks) or p.get('index_state')!='Superseded' or
+                    p.get('compilation_revision')!=data['revision'] or p.get('content')!=chunks[index] or
+                    p.get('source_type')!=source['source_type'] or p.get('source_entity_id')!=source['source_entity_id'] or
+                    p.get('document_id')!=source['document_id'] or p.get('document_version')!=source['version'] or p.get('sha256')!=data['identity']['source_digest']):
+                    raise ValueError('COMPILE_VECTOR_SOURCE_MISMATCH')
+        elif name=='Timescale':
+            pkg=self._package(data)
+            if not pkg:
+                if receipt.get('rows')!=0 or data['extraction']['metrics']:raise ValueError('COMPILE_NUMERIC_INCOMPLETE')
+                with self.numeric_connect() as c:
+                    c.execute('SET TRANSACTION READ ONLY')
+                    if c.execute('SELECT count(*) FROM km_test.test_run WHERE test_run_id LIKE %s',('compile:'+data['revision']+':%',)).fetchone()[0]:
+                        raise ValueError('COMPILE_NUMERIC_INCOMPLETE')
+            else:
+                with self.numeric_connect() as c:
+                    c.execute('SET TRANSACTION READ ONLY')
+                    rid=pkg['test_run']['test_run_id']
+                    if receipt['testRunId']!=rid or receipt['rows']!=len(pkg['measurements']):raise ValueError('COMPILE_NUMERIC_INCOMPLETE')
+                    run=c.execute('SELECT csit_id,source_record_id,document_id,document_version,content_hash,publish_status FROM km_test.test_run WHERE test_run_id=%s',(rid,)).fetchone()
+                    expected=(pkg['test_run']['csit_id'],pkg['test_run']['source_record_id'],pkg['document']['document_id'],pkg['document']['document_version'],pkg['source']['checksum'],'superseded')
+                    if not run or tuple(run)!=expected:raise ValueError('COMPILE_NUMERIC_SOURCE_MISMATCH')
+                    for table,key in [('test_measurement','measurements'),('test_item_result','results'),('criteria_reference','criteria'),('test_condition','conditions')]:
+                        actual=[r[0] for r in c.execute(f'SELECT to_jsonb(t) FROM km_test.{table} t WHERE test_run_id=%s',(rid,)).fetchall()]
+                        if len(actual)!=len(pkg[key]):raise ValueError('COMPILE_NUMERIC_INCOMPLETE')
+                        # Check every stored source field, including DL/UL,
+                        # conditions, limits, original verdict and cell anchors.
+                        fields=set(actual[0]) if actual else set()
+                        fields-= {'measurement_id','result_id','criteria_id','condition_id','test_run_id'}
+                        def projected(row):
+                            return {k:row.get('text' if k=='text_value' else k) for k in fields}
+                        wanted=[projected(r) for r in pkg[key]]
+                        got=[{k:r.get(k) for k in fields} for r in actual]
+                        def signature(row):
+                            return _digest({k:float(v) if type(v) in (int,float) else v for k,v in row.items()})
+                        if sorted(map(signature,got))!=sorted(map(signature,wanted)):raise ValueError('COMPILE_NUMERIC_INCOMPLETE')
+        else:raise ValueError('COMPILE_STORE_INVALID')

@@ -52,7 +52,7 @@ class DeletionExecutor:
         try:
             with self.timescale() as c:
                 rows=[{"test_run_id":a,"document_id":b,"document_version":v} for a,b,v in
-                      c.execute("SELECT test_run_id,document_id,document_version FROM km_test.test_run WHERE source_record_id=%s",(sr,)).fetchall()]
+                      c.execute("SELECT test_run_id,document_id,document_version FROM km_test.test_run WHERE source_record_id=%s OR source_record_id LIKE %s",(sr,'compile:%:'+sr)).fetchall()]
         except Exception as exc:
             if getattr(exc,"sqlstate",None) in ("42P01","3F000"):rows=[] # the template schema was never installed
             else:raise IntegrationError("CLEANUP_STORE_UNAVAILABLE","Numeric store unavailable",True) from None
@@ -76,6 +76,12 @@ class DeletionExecutor:
         if self.doclib_collection and "sourceEntityId" in r:
             # v2 documents live in the document-library collection, addressed by source, entity, document and version.
             out.append((self.doclib_collection,Filter(must=[FieldCondition(key="source_entity_id",match=MatchValue(value=r["sourceEntityId"])),*must])))
+        if self.doclib_collection:
+            from qdrant_client.models import IsEmptyCondition,PayloadField
+            scope=[*must,FieldCondition(key='source_type',match=MatchValue(value=job['source_type']))]
+            if r.get('sourceEntityId'):scope.append(FieldCondition(key='source_entity_id',match=MatchValue(value=r['sourceEntityId'])))
+            out.append((self.doclib_collection,Filter(must=scope,
+                must_not=[IsEmptyCondition(is_empty=PayloadField(key='compilation_revision'))])))
         return out
     def _qdrant_count(self,job):
         total=0
@@ -121,6 +127,19 @@ class DeletionExecutor:
         try:
             with self.neo4j.session(database=self.neo4j_database) as session:
                 total=0
+                import json
+                r=job['resource'];did=doc_file_id(r) if self._is_doclib(job) else r['documentId'];version=r.get('version',1)
+                shadow=list(session.run('MATCH (n:CsitCompilationEntity|CsitCompilationRelation) WHERE n.lineage CONTAINS $did RETURN DISTINCT n.sourceVersion AS source,n.lineage AS lineage LIMIT 2001',did=did))
+                if len(shadow)>2000:raise IntegrationError('CLEANUP_SCOPE_LIMIT','Compile cleanup scope too large',True)
+                sources=[]
+                for row in shadow:
+                    lineage=json.loads(row['lineage'])
+                    if (lineage.get('sourceSystem')=='CSIT' and lineage.get('documentId')==did and lineage.get('version')==version and
+                        lineage.get('sourceType')==job['source_type'] and (not r.get('sourceEntityId') or lineage.get('sourceEntityId')==r['sourceEntityId'])):sources.append(row['source'])
+                if sources:
+                    found=session.run('MATCH (n) WHERE n.sourceVersion IN $sources RETURN count(n) AS n',sources=sources).single()['n']
+                    if delete:session.run('MATCH (n) WHERE n.sourceVersion IN $sources DETACH DELETE n',sources=sources).consume()
+                    total+=found
                 for prm in all_params:
                     before=session.run(count_q,**prm).single()["n"]
                     if delete and before:session.run(delete_q,**prm).consume()
@@ -152,7 +171,7 @@ class DeletionExecutor:
                     if delete:
                         c.execute("DELETE FROM km_test.report_package WHERE test_run_id=%s",(t["test_run_id"],))
                         total+=c.execute("DELETE FROM km_test.test_run WHERE test_run_id=%s",(t["test_run_id"],)).rowcount
-                if not delete:total+=c.execute("SELECT count(*) FROM km_test.test_run WHERE source_record_id=%s",(self._source_record(job),)).fetchone()[0]
+                if not delete:total+=c.execute("SELECT count(*) FROM km_test.test_run WHERE source_record_id=%s OR source_record_id LIKE %s",(self._source_record(job),'compile:%:'+self._source_record(job))).fetchone()[0]
         except Exception as exc:
             if not absent(exc):raise IntegrationError("CLEANUP_STORE_UNAVAILABLE","Numeric store unavailable",True) from None
         return total
@@ -175,11 +194,9 @@ class DeletionExecutor:
         return n
 
     def run(self,job):
-        if job['source_type']=='TestReport':
-            from .report_publication import store_scope
-            resource=job['resource']
-            with store_scope(self.repo.connect,resource['documentId'],resource['version']):return self._run(job)
-        return self._run(job)
+        from .report_publication import store_scope
+        resource=job['resource'];did=doc_file_id(resource) if self._is_doclib(job) else resource['documentId']
+        with store_scope(self.repo.connect,did,resource.get('version',1)):return self._run(job)
 
     def _run(self,job):
         self._template_cache.pop(self._source_record(job),None)

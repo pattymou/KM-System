@@ -32,12 +32,17 @@ def numeric_scope(conn, statement, params):
     allowed = []
     for run, csit_id, source_record, version in rows:
         try:
+            compilation=None
             did = str(csit_id)
             if source_record:
-                did, separator, suffix = str(source_record).rpartition(":v")
+                record=str(source_record)
+                if record.startswith('compile:'):
+                    _,compilation,record=record.split(':',2)
+                did, separator, suffix = record.rpartition(":v")
                 if not separator: raise ValueError()
                 version = int(suffix)
-            require_reference(ResourceRef(did, int(version), "TestReport"))
+            grant=require_reference(ResourceRef(did, int(version), "TestReport"))
+            if grant.compilation!=compilation:continue
             allowed.append(str(run))
         except (ValueError, TypeError): continue
         except AccessDenied as exc:
@@ -48,7 +53,10 @@ def numeric_scope(conn, statement, params):
         if table == "metric_dictionary":
             ctes.append(f"{names[table]} AS (SELECT d.* FROM km_test.metric_dictionary d WHERE EXISTS (SELECT 1 FROM km_test.test_measurement m WHERE m.test_run_id::text=ANY(%(_km_allowed_runs)s::text[]) AND m.metric_name=d.metric_name))")
         else:
-            ctes.append(f"{names[table]} AS (SELECT * FROM km_test.{table} WHERE test_run_id::text=ANY(%(_km_allowed_runs)s::text[]))")
+            projection='t.*'
+            if table=='test_run':
+                projection="(jsonb_populate_record(NULL::km_test.test_run,to_jsonb(t)||jsonb_build_object('document_id',regexp_replace(t.document_id,'^compile:[0-9a-f]{64}:',''),'report_id',regexp_replace(t.report_id,'^compile:[0-9a-f]{64}:',''),'source_record_id',regexp_replace(t.source_record_id,'^compile:[0-9a-f]{64}:',''),'publish_status',CASE WHEN t.source_record_id ~ '^compile:[0-9a-f]{64}:' THEN 'published' ELSE t.publish_status END))).*"
+            ctes.append(f"{names[table]} AS (SELECT {projection} FROM km_test.{table} t WHERE test_run_id::text=ANY(%(_km_allowed_runs)s::text[]))")
     scoped = re.sub(r"\bkm_test\.([a-z_]+)\b", lambda m: names[m[1]], statement)
     # Source ACL replaces the obsolete importer-assigned pseudo roles; local
     # instance grants are still checked at the request boundary.
@@ -60,7 +68,7 @@ def numeric_scope(conn, statement, params):
 def graph_results(graph, keyword, limit=20, *, include_sources=False, source_references=None):
     import json
     context = current_access()
-    metadata = graph.query("MATCH (n:CsitKnowledgeEntity) RETURN DISTINCT n.sourceVersion AS source,n.lineage AS lineage LIMIT 2001")
+    metadata = graph.query("MATCH (n:CsitKnowledgeEntity|CsitCompilationEntity) RETURN DISTINCT n.sourceVersion AS source,n.lineage AS lineage LIMIT 2001")
     if len(metadata) > 2000: raise AccessDenied("KM_GRAPH_SCOPE_LIMIT")
     allowed = {}
     for item in metadata:
@@ -72,7 +80,8 @@ def graph_results(graph, keyword, limit=20, *, include_sources=False, source_ref
                               lineage.get("sourceType") or "TestReport", lineage.get("sourceEntityId"))
             if source_references is not None and ref not in source_references:
                 continue
-            require_reference(ref)
+            grant=require_reference(ref)
+            if grant.compilation!=lineage.get('compilationRevision'):continue
             if item["source"] in allowed and allowed[item["source"]] != ref:
                 raise AccessDenied("KM_SOURCE_REFERENCE_CONFLICT")
             allowed[item["source"]] = ref
@@ -82,7 +91,7 @@ def graph_results(graph, keyword, limit=20, *, include_sources=False, source_ref
     if not allowed:return []
     # Legacy Entity/Community records have no source-complete attribute lineage;
     # never use them as a fallback, including global GraphRAG summaries.
-    rows=graph.query("""MATCH (a:CsitKnowledgeEntity)-[:CSIT_RELATION_SOURCE]->(r:CsitKnowledgeRelation)-[:CSIT_RELATION_TARGET]->(b:CsitKnowledgeEntity)
+    rows=graph.query("""MATCH (a:CsitKnowledgeEntity|CsitCompilationEntity)-[:CSIT_RELATION_SOURCE]->(r:CsitKnowledgeRelation|CsitCompilationRelation)-[:CSIT_RELATION_TARGET]->(b:CsitKnowledgeEntity|CsitCompilationEntity)
         WHERE a.sourceVersion IN $sources AND b.sourceVersion IN $sources AND r.sourceVersion IN $sources
           AND a.sourceVersion=r.sourceVersion AND b.sourceVersion=r.sourceVersion
           AND (toLower(a.name) CONTAINS toLower($keyword) OR toLower(b.name) CONTAINS toLower($keyword))
@@ -149,6 +158,7 @@ def legacy_graph_results(graph, keyword, documents, limit=20):
         ref = context.references.get((doc['_source_key'], doc['revision_id']))
         if ref is None: raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
         context.require(doc['_source_key'], doc['revision_id'])
+        if context.compilations.get((doc['_source_key'],doc['revision_id'])):continue
         docs[(ref.document_id, ref.version, ref.source_type)] = (ref, doc)
     if not docs: return []
     metadata = graph.query("""MATCH (d:Document) WHERE d.source_system='CSIT'
@@ -222,13 +232,15 @@ def source_hops(graph,question,documents,limit=4):
         context.require(doc['_source_key'],doc['revision_id'])
         ref=context.references[(doc['_source_key'],doc['revision_id'])]
         # Existing sourceVersion UUID contract; no ingestion/parser import in Web.
-        key=str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(('CSIT',ref.document_id,ref.version),ensure_ascii=False,separators=(',',':'))))
+        selected=context.compilations.get((doc['_source_key'],doc['revision_id']))
+        parts=('CSIT',ref.document_id,ref.version)+((selected,) if selected else ())
+        key=str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps(parts,ensure_ascii=False,separators=(',',':'))))
         if key in allowed and allowed[key][0]!=ref:raise AccessDenied('KM_SOURCE_REFERENCE_CONFLICT')
         allowed[key]=(ref,doc)
     if not allowed:return []
     # A sourceVersion UUID omits source type. Validate complete provenance and
     # require every path node (including relation nodes) to carry that same lineage.
-    metadata=graph.query("""MATCH (n:CsitKnowledgeEntity) WHERE n.sourceVersion IN $sources
+    metadata=graph.query("""MATCH (n:CsitKnowledgeEntity|CsitCompilationEntity) WHERE n.sourceVersion IN $sources
         RETURN DISTINCT n.sourceVersion AS source_version,n.lineage AS lineage LIMIT 2001""",params={'sources':list(allowed)})
     if len(metadata)>2000:raise AccessDenied('KM_GRAPH_SCOPE_LIMIT')
     lineages={};invalid=set()
@@ -247,13 +259,13 @@ def source_hops(graph,question,documents,limit=4):
     words=re.findall(r'[A-Za-z][A-Za-z0-9_.-]{2,}',question)
     keyword=next((w for w in words if w.lower() not in {'graphrag','graph','multi','hop','and','the'}),'')
     if not keyword:return [] # no unanchored all-graph expansion
-    rows=graph.query("""MATCH p=(a:CsitKnowledgeEntity)-[:CSIT_RELATION_SOURCE|CSIT_RELATION_TARGET*4..6]-(b:CsitKnowledgeEntity)
+    rows=graph.query("""MATCH p=(a:CsitKnowledgeEntity|CsitCompilationEntity)-[:CSIT_RELATION_SOURCE|CSIT_RELATION_TARGET*4..6]-(b:CsitKnowledgeEntity|CsitCompilationEntity)
         WHERE a.sourceVersion IN $sources AND a<>b AND toLower(a.name) CONTAINS toLower($keyword)
           AND all(n IN nodes(p) WHERE n.sourceVersion=a.sourceVersion AND n.lineage=$lineages[a.sourceVersion])
           AND all(n IN nodes(p) WHERE single(m IN nodes(p) WHERE m=n))
         RETURN a.sourceVersion AS source_version,
-          [n IN nodes(p) WHERE n:CsitKnowledgeEntity | {name:n.name,kind:n.kind}] AS entities,
-          [n IN nodes(p) WHERE n:CsitKnowledgeRelation | {kind:n.kind,evidence:n.evidence}] AS relations
+          [n IN nodes(p) WHERE (n:CsitKnowledgeEntity OR n:CsitCompilationEntity) | {name:n.name,kind:n.kind}] AS entities,
+          [n IN nodes(p) WHERE (n:CsitKnowledgeRelation OR n:CsitCompilationRelation) | {kind:n.kind,evidence:n.evidence}] AS relations
         LIMIT $limit""",params={'sources':list(lineages),'lineages':lineages,'keyword':keyword[:200],'limit':min(max(1,limit),4)})
     passages=[]
     for row in rows:

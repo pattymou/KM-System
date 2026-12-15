@@ -6,6 +6,11 @@ from .pipeline import stable_id, PARSER_VERSION, EXTRACTION_VERSION
 from .errors import IntegrationError
 from .zones import zone_payload
 
+
+def graph_source(lineage):
+    parts=(lineage['sourceSystem'],lineage['documentId'],lineage['version'])
+    return stable_id(*parts,*((lineage['compilationRevision'],) if lineage.get('compilationRevision') else ()))
+
 class StorageWriter:
     def __init__(self,root):self.root=Path(root)
     def write(self,extraction,lineage,job):
@@ -51,13 +56,13 @@ class Neo4jWriter:
         for original,replacement in self.identifiers.items():text=text.replace(original,replacement)
         return text
     def delete_source(self,lineage):
-        source=stable_id(lineage['sourceSystem'],lineage['documentId'],lineage['version'])
+        source=graph_source(lineage)
         with self.driver.session(database=self.database) as session:
             session.run(self.query('MATCH (n) WHERE (n:CsitKnowledgeEntity OR n:CsitKnowledgeRelation) AND n.sourceVersion=$source DETACH DELETE n'),source=source).consume()
 
     def write(self,items,lineage,job):
         entities,relations=items
-        source=stable_id(lineage["sourceSystem"],lineage["documentId"],lineage["version"])
+        source=graph_source(lineage)
         ids={e.key:stable_id(source,"entity",e.key) for e in entities}
         encoded=json.dumps(lineage,ensure_ascii=False,sort_keys=True)
         def write(tx):

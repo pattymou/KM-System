@@ -208,12 +208,14 @@ class Parser:
                     if len(rows)>=2:tables.append({'name':'word-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
                                                    'cell_sources':sources,'location':{'part':'word/document.xml'}})
             if suffix=='.pdf':
-                # Geometric ruled tables only. Whitespace/prose is not a table.
+                # Ruled tables and explicitly structured aligned text grids.
                 import pdfplumber
-                cells=0
+                from src.document_tables import pdf_tables,continue_header
+                cells=0;previous=None
                 with pdfplumber.open(path) as pdf:
                     for page_no,page in enumerate(pdf.pages,1):
-                        for ti,table in enumerate(page.find_tables()):
+                        page_tables=[]
+                        for ti,(table,strategy) in enumerate(pdf_tables(page,previous)):
                             rows=table.extract();cells+=sum(len(r) for r in rows)
                             if cells>self.settings.max_table_cells:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Table cell limit exceeded')
                             if len(rows)<2 or max((len(r) for r in rows),default=0)<2 or sum(any(v and str(v).strip() for v in r) for r in rows)<2:continue
@@ -234,8 +236,20 @@ class Parser:
                                             ref.update(bbox=list(box),anchor={'row':ar+1,'column':ac+1})
                                     refs.append(ref)
                                 sources.append(refs)
-                            tables.append({'name':'page-'+str(page_no)+'-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
-                                           'location':{'page':page_no,'bbox':list(table.bbox)},'cell_sources':sources})
+                            found={'name':'page-'+str(page_no)+'-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
+                                   'location':{'page':page_no,'bbox':list(table.bbox),'page_height':page.height,'strategy':strategy},'cell_sources':sources}
+                            top=max(0,table.bbox[1])
+                            if top>0:
+                                caption=page.crop((0,max(0,top-65),page.width,min(top,page.height))).extract_text() or ''
+                                identifiers=re.findall(r'(?:\bTable\b|表)\s*(\d+(?:[.-]\d+)*)',caption,re.I)
+                                if len(set(identifiers))==1:found['location']['caption_key']=identifiers[0]
+                            continue_header(found,previous,page.extract_text() or '',page.height)
+                            if strategy=='aligned_text' and not found.get('header_origin'):
+                                from src.document_tables import header_index
+                                if header_index([found['headers'],*found['rows']]) is None:continue
+                            page_tables.append(found)
+                        tables+=page_tables
+                        previous=max(page_tables,key=lambda t:t['location']['bbox'][3]) if page_tables else None
             if tables:
                 from src.document_tables import render_tables
                 text,table_locations=render_tables(tables,text);locations+=table_locations
