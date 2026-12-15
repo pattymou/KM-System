@@ -242,7 +242,7 @@ class CentralOnlyTests(unittest.TestCase):
         settings.exchange_code.return_value={'id_token':'synthetic-only'}
         settings.validate_id_token.return_value={**self.profile,'sub':self.who.subject}
         settings.profile.return_value=self.profile
-        with TestClient(app,base_url='https://km.example.test') as client:
+        with patch.dict(os.environ,{'KM_DA40_PUBLIC_ORIGIN':'https://km.example.test:3030'}),TestClient(app,base_url='https://km.example.test:3030') as client:
             for path in ['/api/auth/register','/api/auth/login','/api/auth/admin/users','/api/auth/admin/oidc-bindings']:
                 response=client.get(path) if '/admin/' in path else client.post(path,json=dict(username='legacy',password='synthetic-only'))
                 self.assertEqual(response.status_code,410,path)
@@ -257,10 +257,47 @@ class CentralOnlyTests(unittest.TestCase):
             self.assertEqual(client.post('/api/auth/select-instance',json=dict(instance_id='test')).status_code,403)
             selected=client.post('/api/auth/select-instance',json=dict(instance_id='da40'))
             self.assertEqual(selected.status_code,200)
+            self.assertEqual(urlsplit(selected.json()['redirect_url']).port,3030)
             code=parse_qs(urlsplit(selected.json()['redirect_url']).query)['code'][0]
             self.registry.consume_central_login_code(code,'da40')
             self.value['kmAccessStatus']='Disabled'
             self.assertEqual(client.get('/api/auth/me').status_code,401)
+
+    def test_callback_failure_audit_preserves_field_structure_and_safe_reason(self):
+        from src import control_auth_routes as routes
+        app=FastAPI();app.include_router(routes.oidc_router)
+        for failure in ['profile','central','projection','unknown']:
+            self.value=copy.deepcopy(self.state)
+            profile={**self.profile}
+            if failure=='profile':profile['csit_roles']=['PRIVATE-CLAIM-VALUE']
+            if failure=='central':self.value['kmRole']='Admin'
+            settings=Mock(issuer=self.who.issuer,client_auth_method='client_secret_basic')
+            settings.exchange_code.return_value={'id_token':'PRIVATE-TOKEN'}
+            settings.validate_id_token.return_value={'sub':self.who.subject}
+            settings.profile.return_value=profile
+            with TestClient(app,base_url='https://km.example.test:3030') as client:
+                state,_,_=self.registry.create_oidc_transaction()
+                client.cookies.set(routes.TRANSACTION_COOKIE,hashlib.sha256(state.encode()).hexdigest(),path='/oidc/')
+                with patch.object(routes,'_oidc_settings',return_value=settings),self.assertLogs(routes.logger,level='INFO') as logs:
+                    if failure=='projection':
+                        with patch.object(control.ControlRegistry,'project_central_identity',side_effect=control.ControlAuthorizationError('PRIVATE-EXCEPTION')):
+                            response=client.get('/oidc/callback',params=dict(code='PRIVATE-CODE',state=state),follow_redirects=False)
+                    elif failure=='unknown':
+                        with patch('src.central_identity.snapshot',side_effect=AccessDenied('PRIVATE-EXCEPTION')):
+                            response=client.get('/oidc/callback',params=dict(code='PRIVATE-CODE',state=state),follow_redirects=False)
+                    else:response=client.get('/oidc/callback',params=dict(code='PRIVATE-CODE',state=state),follow_redirects=False)
+                self.assertEqual(response.status_code,401)
+                self.assertEqual(response.json()['detail'],'KM_CENTRAL_ACCESS_DENIED')
+                self.assertNotIn(routes.CONTROL_COOKIE,response.cookies)
+                audit='\n'.join(logs.output)
+                expected={'profile':'KM_SUBJECT_AUTHORITY_UNAVAILABLE','central':'KM_CENTRAL_ACCESS_DENIED',
+                          'projection':'ControlAuthorizationError','unknown':'KM_IDENTITY_VALIDATION_FAILED'}[failure]
+                self.assertIn('reason='+expected,audit)
+                self.assertIn('step=central_projection' if failure=='projection' else 'step=central_access_validation',audit)
+                self.assertLess(audit.index('step=profile_claims'),audit.index('result=FAIL'))
+                self.assertIn('csit_roles:list' if failure=='profile' else 'csit_roles:str',audit)
+                for secret in ['PRIVATE-TOKEN','PRIVATE-CODE','PRIVATE-CLAIM-VALUE','PRIVATE-EXCEPTION',self.who.subject,self.who.account]:
+                    self.assertNotIn(secret,audit)
 
     def test_control_me_authority_failure_during_response_fails_closed(self):
         from src import control_auth_routes as routes

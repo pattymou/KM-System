@@ -209,18 +209,28 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
         logger.info("oidc_e2e trace=%s step=id_token_validation result=PASS signature=PASS issuer=PASS audience=PASS nonce=PASS expiry=PASS jwks=PASS", trace)
         stage = "identity_mapping"
         profile = settings.profile(claims)
-        from .central_identity import snapshot
-        authority = snapshot(settings.issuer, str(claims['sub']), profile)
-        user = registry.project_central_identity(authority)
-        # Only field presence is logged; neither tokens nor claim values enter logs.
+        # Record structure before any rejecting authority check. Never record
+        # tokens, subject/account values, profile values or exception messages.
         logger.info("oidc_e2e trace=%s step=profile_claims present=%s", trace,
                     ",".join(sorted(field for field, value in profile.items() if value is not None)))
+        logger.info("oidc_e2e trace=%s step=profile_types types=%s", trace,
+                    ",".join(f"{field}:{type(value).__name__}" for field,value in sorted(profile.items()) if value is not None))
+        from .central_identity import snapshot
+        stage = "central_access_validation"
+        authority = snapshot(settings.issuer, str(claims['sub']), profile)
+        stage = "central_projection"
+        user = registry.project_central_identity(authority)
         claim_names = [key for key in claims if isinstance(key, str) and len(key) <= 128
                        and all(char.isalnum() or char in "_:/.-" for char in key)]
         logger.info("oidc_e2e trace=%s step=claim_names names=%s", trace, ",".join(sorted(claim_names)))
         logger.info("oidc_e2e trace=%s step=central_projection result=PASS",trace)
     except AccessDenied as exc:
-        logger.warning("oidc_e2e trace=%s step=%s result=FAIL",trace,stage)
+        reason=str(exc)
+        if reason not in {'KM_SUBJECT_AUTHORITY_UNAVAILABLE','KM_SOURCE_AUTHORITY_UNAVAILABLE',
+                          'KM_CENTRAL_ACCESS_DENIED','KM_DEV_ACCESS_DENIED','KM_DEV_ACCESS_POLICY_REQUIRED',
+                          'KM_DEPLOYMENT_POLICY_UNAVAILABLE','KM_DEPLOYMENT_POLICY_MISMATCH'}:
+            reason='KM_IDENTITY_VALIDATION_FAILED'
+        logger.warning("oidc_e2e trace=%s step=%s result=FAIL reason=%s",trace,stage,reason)
         if str(exc).startswith(('KM_DEV_ACCESS_','KM_DEPLOYMENT_POLICY_')):
             denied=str(exc)=='KM_DEV_ACCESS_DENIED'
             message=('此開發網站僅供已核准開發人員使用。中央 KM 使用資格不包含開發網站准入權。' if denied
@@ -230,8 +240,8 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
             _clear_km_cookies(response)
             return response
         raise HTTPException(401,'KM_CENTRAL_ACCESS_DENIED') from None
-    except (OIDCError,ControlError,ControlAuthenticationError):
-        logger.warning("oidc_e2e trace=%s step=%s result=FAIL",trace,stage)
+    except (OIDCError,ControlError,ControlAuthenticationError) as exc:
+        logger.warning("oidc_e2e trace=%s step=%s result=FAIL reason=%s",trace,stage,type(exc).__name__)
         raise HTTPException(401,'KM_CENTRAL_ACCESS_DENIED') from None
     response=RedirectResponse(url='/login.html',status_code=303,headers={'Referrer-Policy':'no-referrer','Cache-Control':'no-store'})
     _clear_km_cookies(response)
