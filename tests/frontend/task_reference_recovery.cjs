@@ -11,7 +11,7 @@ let browser,page;const results=[],errors=[],failed=[],consoleErrors=[];
  for(const zone of ['csit','wifi','mobile']){
   const context=await browser.newContext({timezoneId:zone==='wifi'?'America/Los_Angeles':'Asia/Taipei'});
   page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failed.push({path:new URL(r.url()).pathname,error:r.failure()?.errorText}));page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});
-  let auth=200,rejectPost=false,drop=false,acceptDropped=false;const tasks=new Map(),calls=[];
+  let auth=200,rejectPost=false,invalidPost=false,drop=false,acceptDropped=false;const tasks=new Map(),calls=[];
   await context.route('**/*',async route=>{
    const req=route.request(),u=new URL(req.url());
    if(['fonts.googleapis.com','fonts.gstatic.com'].includes(u.hostname))return route.fulfill({body:''});
@@ -28,6 +28,7 @@ let browser,page;const results=[],errors=[],failed=[],consoleErrors=[];
     else if(req.method()==='DELETE')data={closed:true};
     else if(req.method()==='POST'&&u.pathname.endsWith('/agent')){
      if(rejectPost){rejectPost=false;auth=401;return denied();}
+     if(invalidPost){invalidPost=false;return route.fulfill({status:422,json:{detail:'合成輸入驗證拒絕'}});}
      const body=req.postDataJSON();
      if(!drop||acceptDropped)tasks.set(body.request_id,{id:crypto.randomUUID(),body});
      if(drop){drop=false;return route.abort('connectionreset');}
@@ -57,6 +58,8 @@ let browser,page;const results=[],errors=[],failed=[],consoleErrors=[];
   assert.equal(posts(),0);auth=200;await go();assert.equal(await page.locator('#agent-question').inputValue(),'合成登入前跨文件問題');assert.equal(lookups(),0);
   await page.locator('#agent-new').click();rejectPost=true;await ask('合成送出瞬間到期問題');await page.waitForURL('**/login.html**');
   auth=200;await go();assert.equal(await page.locator('#agent-question').inputValue(),'合成送出瞬間到期問題');assert.equal(lookups(),0);assert.equal(tasks.size,0);
+  await page.locator('#agent-new').click();invalidPost=true;await ask('合成未受理422問題');await page.getByRole('alert').waitFor();assert(await page.locator('#agent-submit').isEnabled());
+  await page.reload();await page.locator('#agent-question').waitFor();assert.equal(await page.locator('#agent-question').inputValue(),'合成未受理422問題');assert.equal(lookups(),0);
   await page.locator('#agent-new').click();drop=true;await ask('合成未受理的跨文件問題');await page.getByRole('alert').waitFor();const before=posts();
   await page.reload();await page.getByText('任務尚未建立或參照已到期',{exact:false}).waitFor();
   assert.equal(posts(),before);assert.equal(await page.locator('#agent-question').inputValue(),'合成未受理的跨文件問題');assert(await page.locator('#agent-submit').isEnabled());
@@ -70,7 +73,7 @@ let browser,page;const results=[],errors=[],failed=[],consoleErrors=[];
   await context.close();
  }
  assert.deepStrictEqual(errors,[]);assert(failed.every(r=>r.error.includes('CONNECTION_RESET')||r.error.includes('ERR_ABORTED')));
- assert(consoleErrors.every(m=>/401|404|ERR_CONNECTION_RESET/.test(m)));
+ assert(consoleErrors.every(m=>/401|404|422|ERR_CONNECTION_RESET/.test(m)));
  fs.writeFileSync(path.join(out,'result.json'),JSON.stringify({results,errors,failed,consoleErrors,real_sessions:0,real_model_calls:0},null,2));
  await browser.close();console.log('PASS: targeted task-reference recovery in three zones and two browser timezones');
 })().catch(async e=>{console.error(e.stack);if(page&&!page.isClosed())await page.screenshot({path:path.join(out,'failure.png'),fullPage:true});await browser?.close();process.exitCode=1;});

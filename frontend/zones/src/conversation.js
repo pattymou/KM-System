@@ -25,7 +25,7 @@
       storage.set('km.chat.owner',owner);
       slot=PREFIX+owner+':'+(document.documentElement.dataset.zone||'wifi');
       record=storage.get(slot);if(!record||Date.now()-record.updated>TTL||!Array.isArray(record.turns))record=fresh();
-      for(const turn of record.turns)if(turn.status==='not_submitted')turn.error='登入到期時問題尚未受理，請確認輸入欄後按「送出問題」。';
+      for(const turn of record.turns)if(turn.status==='not_submitted')turn.error='問題尚未受理，請確認輸入欄後按「送出問題」。';
       // Old unscoped plaintext answers are never migrated into an authenticated conversation.
       try{for(const k of Object.keys(sessionStorage))if(k.includes('conversation.v1'))sessionStorage.removeItem(k);}catch(_){}
       persist();return record;
@@ -79,7 +79,7 @@
           await new Promise(r=>setTimeout(r,1500));
         }
         throw new Error('任務仍未完成；已保留任務參照，請重新整理確認。');
-      }catch(error){if(!valid(token))return;if(error.recovery==='missing_reference'||[404,410].includes(error.status)){offerRetry(turn);error.message=missingReference;}turn.error=error.message;if(error.terminal||[403,404,410].includes(error.status))turn.status='failed';persist();const el=document.querySelector('#agent-wait');if(el)el.outerHTML='<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>';}
+      }catch(error){if(!valid(token))return;if(error.recovery==='missing_reference'||[404,410].includes(error.status)){offerRetry(turn);error.message=missingReference;}else if(!turn.task_id&&error.status>=400&&error.status<500&&error.status!==408){turn.status='not_submitted';if(!record.draft)record.draft=turn.question;const input=document.querySelector('#agent-question');if(input&&!input.value)input.value=record.draft;}turn.error=error.message;if(error.terminal||[403,404,410].includes(error.status))turn.status='failed';persist();const el=document.querySelector('#agent-wait');if(el)el.outerHTML='<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>';}
       finally{clearInterval(timer);if(valid(token)){running=false;state.agentTask=null;const el=document.querySelector('#agent-submit');if(el)el.disabled=!!pending();}}
     }
     function persistRecord(){if(!record)return;const safe={...record,turns:record.turns.slice(-30).map(({value,error,...turn})=>turn)};storage.set(slot,safe);}
