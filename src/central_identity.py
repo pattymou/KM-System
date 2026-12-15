@@ -83,10 +83,20 @@ def instance_policy(principal):
     return (instance,),receipt
 
 
-def snapshot(issuer, subject, profile):
+def snapshot(issuer, subject, profile, *, complete_missing_km_claims=False):
     principal=Principal.from_verified_claims(issuer,subject,profile)
     from .csit_access import central_client
-    if not central_client().verify(principal): raise AccessDenied('KM_CENTRAL_ACCESS_DENIED')
+    client=central_client()
+    if complete_missing_km_claims and principal.km_role is None and principal.km_authorization_version is None:
+        if os.getenv('KM_DEPLOYMENT_KIND')!='dev':raise AccessDenied('KM_CENTRAL_ACCESS_DENIED')
+        # Only a fresh, verified OIDC callback may complete an entirely absent
+        # KM claim pair. Keep every signed identity/version field unchanged;
+        # verify() still compares them against fresh central authority below.
+        value=client.km_access(principal.subject)
+        profile={**profile,'km_role':value.get('kmRole'),
+                 'km_authorization_version':value.get('kmAuthorizationVersion')}
+        principal=Principal.from_verified_claims(issuer,subject,profile)
+    if not client.verify(principal): raise AccessDenied('KM_CENTRAL_ACCESS_DENIED')
     instances,receipt=instance_policy(principal)
     return dict(auth_source=AUTH_SOURCE,sub=user_id(principal),identity_issuer=issuer,
         identity_subject=subject,identity_profile={key:profile.get(key) for key in PROFILE_FIELDS},

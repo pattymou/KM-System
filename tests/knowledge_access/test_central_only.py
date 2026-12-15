@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import tempfile
 import unittest
+import uuid
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
@@ -298,6 +299,68 @@ class CentralOnlyTests(unittest.TestCase):
                 self.assertIn('csit_roles:list' if failure=='profile' else 'csit_roles:str',audit)
                 for secret in ['PRIVATE-TOKEN','PRIVATE-CODE','PRIVATE-CLAIM-VALUE','PRIVATE-EXCEPTION',self.who.subject,self.who.account]:
                     self.assertNotIn(secret,audit)
+
+    def test_missing_km_pair_is_completed_only_from_fresh_central_authority(self):
+        legacy={k:v for k,v in self.profile.items() if k not in {'km_role','km_authorization_version'}}
+        with self.assertRaises(AccessDenied):central.snapshot(self.who.issuer,self.who.subject,legacy)
+        with patch.dict(os.environ,{'KM_DEPLOYMENT_KIND':'production'}),patch.object(self.client,'km_access',wraps=self.client.km_access) as lookup:
+            with self.assertRaises(AccessDenied):central.snapshot(self.who.issuer,self.who.subject,legacy,complete_missing_km_claims=True)
+            lookup.assert_not_called()
+        claims=central.snapshot(self.who.issuer,self.who.subject,legacy,complete_missing_km_claims=True)
+        self.assertEqual(claims['role'],'user')
+        self.assertEqual(claims['identity_profile']['km_authorization_version'],7)
+        self.assertEqual(claims['identity_profile']['authorization_version'],legacy['authorization_version'])
+        self.assertNotIn('km_role',legacy) # never mutate the signed input
+        central.authorize(claims)
+        self.value={**self.state,'kmAuthorizationVersion':8}
+        with self.assertRaises(AccessDenied):central.authorize(claims)
+        with self.assertRaises(AccessDenied):central.principal_from_session({**claims,'identity_profile':legacy})
+        self.value={**self.state,'kmAccessStatus':'Disabled'}
+        with self.assertRaises(AccessDenied):central.authorize(claims)
+
+    def test_legacy_claim_completion_never_bypasses_identity_versions_or_eligibility(self):
+        legacy={k:v for k,v in self.profile.items() if k not in {'km_role','km_authorization_version'}}
+        for changes in [dict(kmAccessStatus=s) for s in ['Disabled','Pending','NotConfigured']]+[
+            dict(isActive=False),dict(account='other-account'),dict(department='other-department'),
+            dict(identityCategory='CsitStaff'),dict(securityVersion=3),dict(csitAuthorizationVersion=4),
+            dict(subject=str(uuid.uuid4())),dict(kmRole='Unsupported'),dict(kmAuthorizationVersion=None)]:
+            self.value={**self.state,**changes}
+            with self.subTest(changes=tuple(changes)),self.assertRaises(AccessDenied):
+                central.snapshot(self.who.issuer,self.who.subject,legacy,complete_missing_km_claims=True)
+        self.value=copy.deepcopy(self.state)
+        with patch.object(self.client,'get',side_effect=AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')),self.assertRaises(AccessDenied):
+            central.snapshot(self.who.issuer,self.who.subject,legacy,complete_missing_km_claims=True)
+        self.developers['developers']=[];self.write_policy()
+        with self.assertRaisesRegex(AccessDenied,'KM_DEV_ACCESS_DENIED'):
+            central.snapshot(self.who.issuer,self.who.subject,legacy,complete_missing_km_claims=True)
+
+    def test_verified_legacy_callback_enters_control_but_partial_null_or_stale_claims_deny(self):
+        from src import control_auth_routes as routes
+        app=FastAPI();app.include_router(routes.router);app.include_router(routes.oidc_router)
+        fields={k:k for k in self.profile}
+        legacy={k:str(v) if k.endswith('_version') else v for k,v in self.profile.items() if k not in {'km_role','km_authorization_version'}}
+        cases=[({},303),({'km_role':None,'km_authorization_version':None},401),
+               ({'km_role':'User'},401),({'km_authorization_version':'7'},401),
+               ({'km_role':'Admin','km_authorization_version':'7'},401),
+               ({'km_role':'User','km_authorization_version':'6'},401)]
+        for additions,expected in cases:
+            raw={**legacy,**additions,'sub':self.who.subject}
+            settings=Mock(issuer=self.who.issuer,client_auth_method='client_secret_basic',claim_mapping=fields)
+            settings.exchange_code.return_value={'id_token':'synthetic-only'}
+            settings.validate_id_token.return_value=raw
+            settings.profile.side_effect=lambda claims:{k:claims.get(v) for k,v in fields.items()}
+            with self.subTest(keys=tuple(additions)),TestClient(app,base_url='https://km.example.test:3030') as client:
+                state,_,_=self.registry.create_oidc_transaction()
+                client.cookies.set(routes.TRANSACTION_COOKIE,hashlib.sha256(state.encode()).hexdigest(),path='/oidc/')
+                with patch.object(routes,'_oidc_settings',return_value=settings):
+                    response=client.get('/oidc/callback',params=dict(code='synthetic-only',state=state),follow_redirects=False)
+                    self.assertEqual(response.status_code,expected)
+                    replay=client.get('/oidc/callback',params=dict(code='synthetic-only',state=state),follow_redirects=False)
+                    self.assertEqual(replay.status_code,401)
+                if expected==303:
+                    self.assertEqual(client.get('/api/auth/me').status_code,200)
+                    self.assertEqual(client.get('/api/auth/me').json()['entry_instance'],'da40')
+                else:self.assertNotIn(routes.CONTROL_COOKIE,response.cookies)
 
     def test_control_me_authority_failure_during_response_fails_closed(self):
         from src import control_auth_routes as routes

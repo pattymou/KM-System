@@ -217,7 +217,12 @@ async def oidc_callback(request: Request, code: str | None = None, state: str | 
                     ",".join(f"{field}:{type(value).__name__}" for field,value in sorted(profile.items()) if value is not None))
         from .central_identity import snapshot
         stage = "central_access_validation"
-        authority = snapshot(settings.issuer, str(claims['sub']), profile)
+        mapping=settings.claim_mapping
+        km_fields=('km_role','km_authorization_version')
+        missing_pair=(os.getenv('KM_DEPLOYMENT_KIND')=='dev' and isinstance(mapping,dict)
+                      and all(mapping.get(k) and mapping[k] not in claims and k not in claims for k in km_fields))
+        authority = snapshot(settings.issuer, str(claims['sub']), profile,
+                             complete_missing_km_claims=missing_pair)
         stage = "central_projection"
         user = registry.project_central_identity(authority)
         claim_names = [key for key in claims if isinstance(key, str) and len(key) <= 128
