@@ -408,7 +408,7 @@ def remap_locations(before: str, after: str, locations: list[dict]) -> list[dict
     return out
 
 
-def understand(text: str, semantic: dict | None = None, locations: list[dict] | None = None) -> dict:
+def understand(text: str, semantic: dict | None = None, locations: list[dict] | None = None, tables: list[dict] | None = None) -> dict:
     """Evidence-first technical view. No generation, unit conversion or guessed dates."""
     import re
     semantic=semantic if isinstance(semantic,dict) else {}
@@ -421,7 +421,7 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
         item=dict(item)
         for loc in locations:
             if loc.get('start',-1)<=item['start']<loc.get('end',-1):
-                item['location']={k:v for k,v in loc.items() if k not in {'start','end','quote'}};break
+                item.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
         section=next((s for s in reversed(sections) if s['evidence']['start']<=item['start']),None)
         item['section']=section['title'] if section else None
         item['section_id']=section['id'] if section else None
@@ -487,6 +487,11 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
             relations.append({**{k:rel[k] for k in ('source','predicate','target')},'evidence':anchor(proof),'status':'quoted_relation'})
     summary=semantic.get('summary')
     properties=technical_properties(text,observations)
+    from .document_tables import table_properties, table_cells, EXTRACTION_VERSION
+    table_rows,table_issues=table_properties(text,tables)
+    # Preserve structured rows separately as well as in the existing property
+    # contract. Consumers which do not understand tables remain compatible.
+    properties=(properties+table_rows)[:MAX_OBSERVATIONS]
     for row in properties:
         if original_length>len(text) or len(observations)>=MAX_OBSERVATIONS:row['entity']=None
         proof=anchor(row['evidence']);row['evidence']=proof
@@ -494,6 +499,7 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
             if loc.get('start',-1)<=proof['start']<loc.get('end',-1):
                 proof.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
     return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
+            'engineering_tables':{'extraction_version':EXTRACTION_VERSION,'records':table_rows,'cells':table_cells(text,tables),'issues':table_issues},
             'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
             'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
                         'page_locations_available':any('page' in x for x in locations)},
@@ -548,6 +554,9 @@ def chunk_understanding(analysis: dict, start: int, end: int, content: str = '')
             **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
             'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
             'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
+            'engineering_tables':{**{k:v for k,v in analysis.get('engineering_tables',{}).items() if k not in {'records','cells'}},
+                                  'records':[o for o in analysis.get('engineering_tables',{}).get('records',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
+                                  'cells':[o for o in analysis.get('engineering_tables',{}).get('cells',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end]},
             'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
             'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
 
@@ -573,7 +582,8 @@ def comparison(analyses: list[dict]) -> dict:
         measures.append({'metric':label,'unit':unit,'conditions':json.loads(conditions),'claims':claims,
                          'agreement':len({(c['operator'],c['value']) for c in claims})==1,
                          'comparison_status':'matching_explicit_conditions' if unit and json.loads(conditions) else 'conditions_or_unit_incomplete'})
-    return {'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'inferences':[],
+    from .document_tables import compare_tables
+    return {'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'engineering_comparisons':compare_tables(analyses),'inferences':[],
             'notes':['不同單位或條件分開列示，不換算、不推斷優劣或原因。','共同點與差異只使用目前已授權文件的原文證據。']}
 
 
@@ -583,6 +593,7 @@ def compile_document(analysis: dict, source: dict, source_digest: str | None = N
     return {'processing_version':'km-compile-1','generated_at':datetime.now(timezone.utc).isoformat(),
             'source':source,'source_dependencies':[source],'source_digest':source_digest,
             'summary_kind':'extractive_source_quotes','property_schema':'km-property-1',
+            'extraction_version':(analysis.get('engineering_tables') or {}).get('extraction_version'),
             'summary':[o['evidence'] for o in analysis['observations'][:6]],
             'topics':list(dict.fromkeys(s['title'] for s in analysis['sections']))[:20]}
 
@@ -613,6 +624,9 @@ def compiled_properties(annotation: dict, content: str, source: dict) -> list[di
         if not all(isinstance(row.get(k),str) for k in ('attribute','raw_value','value')):return None
         if row.get('entity') is not None and not isinstance(row['entity'],str):return None
         if row.get('unit') is not None and not isinstance(row['unit'],str):return None
+        if 'aliases' in row:
+            from .document_tables import aliases
+            if row['aliases']!=[a for a in aliases(row['attribute']) if a!=row.get('unit')]:return None
         if not all(isinstance(row.get(k),list) and all(isinstance(v,str) for v in row[k]) for k in ('conditions','models','versions')):return None
         proof=row.get('evidence')
         if not isinstance(proof,dict):return None

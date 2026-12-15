@@ -31,7 +31,7 @@ def extract_fact(question, passages):
     for index,p in enumerate(passages):
         if p.get('evidence_kind')!='document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:continue
         for row in property_records(p):
-            if not contains(question,row['entity']) or not contains(question,row['attribute']):continue
+            if not contains(question,row['entity']) or not any(contains(question,label) for label in row.get('aliases',[row['attribute']])):continue
             if UNSAFE.search(row['raw_value']) or re.search(r'\d.*[;；].*\d',row['raw_value']):return None
             if len(re.findall(r'[-+]?\d+(?:\.\d+)?',row['raw_value']))>1 and row['unit']:return None
             if row['conditions'] and not all(contains(question,c) for c in row['conditions']):return None
@@ -42,5 +42,10 @@ def extract_fact(question, passages):
     signatures={(r['evidence'].get('section'),literal(r['raw_value']),tuple(map(literal,r['conditions'])),tuple(map(literal,r['models'])),tuple(map(literal,r['versions']))) for r in matches}
     if len(signatures)!=1:return None
     first=matches[0]
+    display=first['raw_value']
+    if first.get('extraction_version') and first.get('unit'):
+        from ..document_tables import NUMBER
+        number=NUMBER.fullmatch(display)
+        if number and not number['unit']:display+=' '+first['unit']
     return dict(method=first['method'],entity=first['entity'],attribute=first['attribute'],candidates=matches,
-                answer=first['attribute']+'：'+first['raw_value']+'。[S'+str(first['index']+1)+']')
+                answer=first['attribute']+'：'+display+'。[S'+str(first['index']+1)+']')

@@ -84,7 +84,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         text = re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
         if re.match(r'^\s*#{1,6}\s',line) and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_. /-]{0,60}\s+)?(?:操作流程|測試參數|注意事項|文件事實|比較結果)',text):return False
-        return text not in {'結論','文件事實','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件'}
+        return text not in {'結論','文件事實','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
     lines=attached.splitlines();claims=[]
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?|(?<![A-Za-z0-9_])[A-Za-z_-]+\d+\.\d')
     for i,line in enumerate(lines):

@@ -20,11 +20,11 @@ class CompactAnswerTests(unittest.TestCase):
         self.assertEqual(result['summary']['claims'],2)
         self.assertEqual(result['summary']['claims_cited'],2)
         self.assertEqual(result['flagged'],[])
-        for label in ['文件事實','操作流程','測試參數','注意事項']:
+        for label in ['文件事實','操作流程','測試參數','注意事項','差異','無法確認事項']:
             self.assertEqual(grounding('## '+label+'\n'+answer,'',1,1,{'S1':'clear path 3 m'})['summary']['claims'],2)
 
     def test_heading_facts_bad_numbers_units_and_wrong_sources_still_fail(self):
-        for answer in ['## LOS距離13 m。[S1]','LOS距離3 m。[S2]','LOS距離3 s。[S1]','LOS直視距離尚有其他額外限制。']:
+        for answer in ['## LOS距離13 m。[S1]','LOS距離3 m。[S2]','LOS距離3 s。[S1]','LOS直視距離尚有其他額外限制。','## 差異為13 m。[S1]','## 無法確認事項：速度為13 Mbps。[S1]']:
             with self.subTest(answer=answer):
                 self.assertEqual(grounding(answer,'',1,1,{'S1':'clear path 3 m','S2':'other path 13 m'})['status'],'insufficient')
         self.assertEqual(grounding('LOS距離3.0 m。 [S1]','',1,1,{'S1':'clear path 3 m'})['flagged'],[])

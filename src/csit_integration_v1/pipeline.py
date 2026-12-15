@@ -102,26 +102,73 @@ class Parser:
                         cells+=len(row)
                         if cells>self.settings.max_table_cells:raise IntegrationError("PARSER_LIMIT_EXCEEDED","Table cell limit exceeded")
                         rows.append(row)
-                    if rows:tables=[{"name":"CSV","headers":rows[0],"rows":rows[1:]}]
+                    if rows:
+                        tables=[{"name":"CSV","headers":rows[0],"rows":rows[1:],
+                                 'cell_sources':[[{'row':ri+1,'column':ci+1} for ci,_ in enumerate(row)] for ri,row in enumerate(rows)],
+                                 'location':{'format':'csv'}}]
+                        from src.document_tables import render_tables
+                        text,locations=render_tables(tables)
+                        return Extraction(text=text,tables=tables,locations=locations)
                 return Extraction(text=text,tables=tables)
             if suffix==".xlsx":
                 from openpyxl import load_workbook
+                from openpyxl.utils import get_column_letter
+                from openpyxl.worksheet.cell_range import CellRange
+                from xml.etree import ElementTree as ET
+                import posixpath
+                # Keep declared merges and physical cell references. Never fill
+                # arbitrary blank cells from a neighbouring test condition.
+                # The streaming reader omits merge metadata; read only those
+                # declarations from the already validated OOXML package.
+                merges={};ns={'m':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+                with zipfile.ZipFile(path) as archive:
+                    rels=ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
+                    targets={r.get('Id'):r.get('Target') for r in rels if r.get('TargetMode')!='External'}
+                    document=ET.fromstring(archive.read('xl/workbook.xml'))
+                    for node in document.findall('m:sheets/m:sheet',ns):
+                        target=targets.get(node.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'),'')
+                        member=target.lstrip('/') if target.startswith('/') else posixpath.normpath(posixpath.join('xl',target))
+                        if not member.startswith('xl/worksheets/'):continue
+                        with archive.open(member) as stream:
+                            ranges=[]
+                            for _,element in ET.iterparse(stream,events=('end',)):
+                                if element.tag=='{'+ns['m']+'}mergeCell':ranges.append(CellRange(element.attrib['ref']))
+                                element.clear()
+                            merges[node.get('name')]=ranges
                 book=load_workbook(path,read_only=True,data_only=True)
                 tables=[]
                 try:
                     for sheet in book:
                         if (sheet.max_row or 0)*(sheet.max_column or 0)>self.settings.max_table_cells:
                             raise IntegrationError("PARSER_LIMIT_EXCEEDED","Workbook dimension limit exceeded")
-                        rows=[[v.isoformat() if isinstance(v,datetime) else str(v) if v is not None else "" for v in row] for row in sheet.values]
-                        if rows:tables.append({"name":sheet.title,"headers":rows[0],"rows":rows[1:]})
+                        rows=[];sources=[]
+                        for ri,row in enumerate(sheet,1):
+                            values=[];refs=[]
+                            for ci,cell in enumerate(row,1):
+                                v=cell.value
+                                # A simple display precision is a source format,
+                                # not rounding chosen by the analysis engine.
+                                fmt=getattr(cell,'number_format','General')
+                                if isinstance(v,(int,float)) and not isinstance(v,bool) and re.fullmatch(r'0\.0+',fmt):
+                                    value=format(v,'.'+str(len(fmt)-2)+'f')
+                                else:value=v.isoformat() if isinstance(v,datetime) else str(v) if v is not None else ''
+                                values.append(value);refs.append({'sheet':sheet.title,'cell':get_column_letter(ci)+str(ri),'number_format':fmt,
+                                                                 'stored_value':v.isoformat() if isinstance(v,datetime) else str(v) if v is not None else ''})
+                            rows.append(values);sources.append(refs)
+                        for merged in merges.get(sheet.title,[]):
+                            if merged.max_row>len(rows) or merged.max_col>len(rows[0]):raise IntegrationError('PARSER_REJECTION','Merge outside worksheet dimensions')
+                            anchor=get_column_letter(merged.min_col)+str(merged.min_row)
+                            for ri in range(merged.min_row-1,merged.max_row):
+                                for ci in range(merged.min_col-1,merged.max_col):
+                                    rows[ri][ci]=rows[merged.min_row-1][merged.min_col-1]
+                                    sources[ri][ci].update(merge=str(merged),anchor=anchor)
+                        if rows:tables.append({"name":sheet.title,"headers":rows[0],"rows":rows[1:],
+                                               'cell_sources':sources,'location':{'sheet':sheet.title}})
                 finally:book.close()
-                parts=[];locations=[];offset=0
-                for table in tables:
-                    part=table['name']+'\n'+' | '.join(table['headers'])+'\n'+'\n'.join(' | '.join(r) for r in table['rows'])
-                    if parts:offset+=2
-                    locations.append({'start':offset,'end':offset+len(part),'kind':'excel_sheet','sheet':table['name']})
-                    parts.append(part);offset+=len(part)
-                return Extraction(text='\n\n'.join(parts),tables=tables,locations=locations)
+                from src.document_tables import render_tables
+                text,locations=render_tables(tables)
+                if len(text)>self.settings.max_text_chars:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Text parser size limit exceeded')
+                return Extraction(text=text,tables=tables,locations=locations)
             # Reuse existing PDF/DOCX MarkItDown/cleaning code; disable implicit LLM/OCR defaults.
             from src.converter import FileConverter
             class DeterministicConverter(FileConverter):
@@ -137,7 +184,63 @@ class Parser:
             for page,quote in getattr(converter,'page_texts',[]):
                 if quote and text.count(quote)==1:
                     start=text.index(quote);locations.append({'start':start,'end':start+len(quote),'kind':'pdf_page','page':page})
-            return Extraction(text=text,locations=locations)
+            tables=[]
+            if suffix=='.docx':
+                from xml.etree import ElementTree as ET
+                ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+                with zipfile.ZipFile(path) as archive:document=ET.fromstring(archive.read('word/document.xml'))
+                count=0
+                for ti,table in enumerate(document.findall('.//w:tbl',ns)):
+                    rows=[];sources=[]
+                    for ri,row in enumerate(table.findall('w:tr',ns)):
+                        values=[];refs=[]
+                        for ci,cell in enumerate(row.findall('w:tc',ns)):
+                            value='\n'.join(''.join(n.text or '' for n in paragraph.findall('.//w:t',ns)) for paragraph in cell.findall('w:p',ns))
+                            span=cell.find('w:tcPr/w:gridSpan',ns);span=int(span.get('{'+ns['w']+'}val','1')) if span is not None else 1
+                            if not 1<=span<=self.settings.max_table_cells:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Table span limit exceeded')
+                            vertical=cell.find('w:tcPr/w:vMerge',ns)
+                            ref={'part':'word/document.xml','table':ti+1,'row':ri+1,'cell':ci+1,'grid_span':span}
+                            if vertical is not None:ref['vertical_merge']=vertical.get('{'+ns['w']+'}val','continue')
+                            # A continuation with no source text stays unknown.
+                            values.extend([value]*span);refs.extend([ref]*span);count+=span
+                            if count>self.settings.max_table_cells:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Table cell limit exceeded')
+                        rows.append(values);sources.append(refs)
+                    if len(rows)>=2:tables.append({'name':'word-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
+                                                   'cell_sources':sources,'location':{'part':'word/document.xml'}})
+            if suffix=='.pdf':
+                # Geometric ruled tables only. Whitespace/prose is not a table.
+                import pdfplumber
+                cells=0
+                with pdfplumber.open(path) as pdf:
+                    for page_no,page in enumerate(pdf.pages,1):
+                        for ti,table in enumerate(page.find_tables()):
+                            rows=table.extract();cells+=sum(len(r) for r in rows)
+                            if cells>self.settings.max_table_cells:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Table cell limit exceeded')
+                            if len(rows)<2 or max((len(r) for r in rows),default=0)<2 or sum(any(v and str(v).strip() for v in r) for r in rows)<2:continue
+                            rows=[[str(v or '') for v in r] for r in rows]
+                            anchors={tuple(cell):(ri,ci,rows[ri][ci]) for ri,row in enumerate(table.rows) for ci,cell in enumerate(row.cells) if cell}
+                            xs=sorted({v for box in anchors for v in (box[0],box[2])});ys=sorted({v for box in anchors for v in (box[1],box[3])})
+                            sources=[]
+                            for ri,row in enumerate(table.rows):
+                                refs=[]
+                                for ci,cell in enumerate(row.cells):
+                                    ref={'page':page_no,'bbox':list(cell) if cell else None}
+                                    # Fill only a single geometrically declared
+                                    # spanning cell, never a blank numeric result.
+                                    if cell is None and len(xs)==len(row.cells)+1 and len(ys)==len(rows)+1:
+                                        owners=[(box,owner) for box,owner in anchors.items() if box[0]<=xs[ci] and box[2]>=xs[ci+1] and box[1]<=ys[ri] and box[3]>=ys[ri+1]]
+                                        if len(owners)==1:
+                                            box,(ar,ac,value)=owners[0];rows[ri][ci]=value
+                                            ref.update(bbox=list(box),anchor={'row':ar+1,'column':ac+1})
+                                    refs.append(ref)
+                                sources.append(refs)
+                            tables.append({'name':'page-'+str(page_no)+'-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
+                                           'location':{'page':page_no,'bbox':list(table.bbox)},'cell_sources':sources})
+            if tables:
+                from src.document_tables import render_tables
+                text,table_locations=render_tables(tables,text);locations+=table_locations
+                if len(text)>self.settings.max_text_chars:raise IntegrationError('PARSER_LIMIT_EXCEEDED','Text parser size limit exceeded')
+            return Extraction(text=text,locations=locations,tables=tables)
         except IntegrationError:raise
         except (ImportError,ModuleNotFoundError):
             raise IntegrationError("UNSUPPORTED_DOCUMENT_FORMAT","Parser dependency unavailable") from None
@@ -167,6 +270,19 @@ def normalize(extraction,job,rules):
         data["text"]="\n\n".join(t["name"]+"\n"+" | ".join(str(x) for x in t["headers"])+"\n"+"\n".join(" | ".join(str(x) for x in r) for r in t["rows"]) for t in extraction.tables if t["name"] not in recognized_tables)
     from src.document_intelligence import remap_locations
     data['locations']=remap_locations(extraction.text,data['text'],extraction.locations)
+    # Table rows may repeat; remap by the normalization transform itself rather
+    # than searching for an allegedly unique cell quotation.
+    leading=len('\n'.join(x.rstrip() for x in extraction.text.replace('\r\n','\n').split('\n')))-len('\n'.join(x.rstrip() for x in extraction.text.replace('\r\n','\n').split('\n')).lstrip())
+    if not recognized_tables:
+        for table in data['tables']:
+            for span in table.get('row_spans',[]):
+                a,b=span['start'],span['end']
+                prefix='\n'.join(x.rstrip() for x in extraction.text[:a].replace('\r\n','\n').split('\n'))
+                quote='\n'.join(x.rstrip() for x in extraction.text[a:b].replace('\r\n','\n').split('\n'))
+                span['start']=max(0,len(prefix)-leading);span['end']=span['start']+len(quote)
+    else:
+        # Recognized timestamped numeric tables were removed from readable text.
+        data['tables']=[{k:v for k,v in t.items() if k!='row_spans'} for t in data['tables']]
     try:
         result=Extraction.model_validate(data)
         keys={x.key for x in result.entities}
@@ -279,13 +395,14 @@ class Pipeline:
 def enrich_extraction(extraction, semantic=None, job=None):
     """Project quoted observations into the existing source-version graph model."""
     from src.document_intelligence import understand
-    analysis=understand(extraction.text,semantic,extraction.locations)
+    structured=[t for t in extraction.tables if t.get('row_spans')]
+    analysis=understand(extraction.text,semantic,extraction.locations,tables=structured or None)
     if job is not None:
         from src.document_intelligence import compile_document
         ref={'document_id':str(job.get('document_id') or job.get('document_file_id')),'version':int(job.get('version') or 1),'source_type':job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'),'source_entity_id':str(job['source_entity_id']) if job.get('source_entity_id') else None}
         analysis['compiled']=compile_document(analysis,ref,job.get('expected_sha256') or job.get('content_sha256'))
     entities=list(extraction.entities);relations=list(extraction.relations);keys={e.key for e in entities}
-    if not analysis['observations'] and not analysis['sections']:
+    if not analysis['observations'] and not analysis['sections'] and not analysis.get('engineering_tables',{}).get('records'):
         return extraction.model_copy(update={'intelligence':analysis})
     prefix='understanding:'
     while any(k.startswith(prefix) for k in keys):prefix='_'+prefix
@@ -302,4 +419,9 @@ def enrich_extraction(extraction, semantic=None, job=None):
         a=prefix+'quoted:'+str(index)+':source';b=prefix+'quoted:'+str(index)+':target'
         entities.extend([Entity(key=a,kind='TechnicalEntity',name=rel['source'][:1024],evidence=rel['evidence']),Entity(key=b,kind='TechnicalEntity',name=rel['target'][:1024],evidence=rel['evidence'])])
         relations.append(Relation(source=a,target=b,kind=rel['predicate'][:64],evidence=rel['evidence']))
+    for index,prop in enumerate(analysis.get('engineering_tables',{}).get('records',[])):
+        key=prefix+'property:'+str(index)
+        proof={**prop['evidence'],'property':{k:v for k,v in prop.items() if k!='evidence'}}
+        entities.append(Entity(key=key,kind='EngineeringProperty',name=(prop['attribute']+': '+prop['raw_value'])[:1024],evidence=proof))
+        relations.append(Relation(source=root,target=key,kind='HAS_PROPERTY',evidence=proof))
     return extraction.model_copy(update={'intelligence':analysis,'entities':entities,'relations':relations})
