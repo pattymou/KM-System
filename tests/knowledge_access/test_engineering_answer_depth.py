@@ -135,6 +135,18 @@ class EngineeringAnswerTests(unittest.TestCase):
         self.assertIn('補量測。[S1]',result['answer_main'])
         self.assertEqual(result['grounding']['status'],'source_referenced')
 
+    def test_corrected_draft_uses_the_same_fail_closed_prose_filter(self):
+        self.hit['chunk']['content']='850 Mbps，620 Mbps。'
+        self.model.side_effect=['量測結果 230 Mbps。[S1]',
+            '## 測試結果與限制\n數值推導：850 - 620 = 230 Mbps [S1]']
+        result=self.answer('比較兩產品差異')
+        self.assertEqual(self.model.call_count,2)
+        self.assertEqual(result['citation_repair']['status'],'corrected')
+        self.assertEqual(result['citation_repair']['removed_segments'],1)
+        self.assertNotIn('測試結果與限制',result['answer_main'])
+        self.assertEqual(result['grounding']['status'],'source_referenced')
+        self.assertEqual(result['grounding']['summary']['derivations_verified'],1)
+
     def test_prompt_separates_facts_derivations_hypotheses_and_preserves_general_mode(self):
         agent=ZoneAgent(None,None)
         source=agent._messages('WiFi','排查原因',[],[])[0]['content']

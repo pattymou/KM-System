@@ -37,7 +37,7 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
 7. 回答最後另起一行，以「追問：」開頭，列出最多三個相關的追問，用「｜」分隔；沒有就省略這一行。
-8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。保留完整的原始數值比較表與逐格引用；本題指標有同單位數值時，必須列差值，並對可作線性比較的指標列相對百分比及基準；有門檻及規格方向時，必須列各對象的門檻餘裕及相對門檻百分比，不能只列 PASS/FAIL。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
+8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。保留完整的原始數值比較表與逐格引用；本題指標有同單位數值時，必須列差值，並對可作線性比較的指標列相對百分比及基準；有門檻及規格方向時，必須列各對象的門檻餘裕及相對門檻百分比，不能只列 PASS/FAIL。推導結果只列於公式與明示工程判斷，不重複放進表格冒充原始數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 NOTHING = "在這個專區的資料裡找不到相關內容。"
 NOTHING_PREFIX = "在這個專區的資料裡找不到"   # the model may name the topic inside the sentence
 NOTHING_ONLY_CHARS = 120
@@ -393,26 +393,32 @@ class ZoneAgent:
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
         # remaining answer passes the unchanged source/value checks.
-        main,followups=split_followups(reply)
-        uncited={x['text'].strip() for x in checked['flagged'] if x['kind']=='no_source'}
-        lines=main.splitlines()
-        kept=[];removed=0
-        for line in lines:
-            if not line.lstrip().startswith('|') and not DERIVATION_LABEL.match(line):
-                for unsupported in sorted(uncited,key=len,reverse=True):
-                    if line.strip()==unsupported:
-                        line='';removed+=1;break
-                    if unsupported.endswith(('。','！','？')):
-                        index=line.find(unsupported)
-                        if index>=0 and (index==0 or line[index-1] in '。！？'):
-                            line=line[:index]+line[index+len(unsupported):];removed+=1
-            kept.append(line)
-        if removed:
-            candidate='\n'.join(kept).strip()
-            verified=citation_check(candidate,passages)
-            if verified['status']=='source_referenced' and verified['summary']['claims_cited']:
-                if followups:candidate+='\n追問：'+'｜'.join(followups)
-                return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
+        def prune(draft, report):
+            main,followups=split_followups(draft)
+            uncited={x['text'].strip() for x in report['flagged'] if x['kind']=='no_source'}
+            lines=main.splitlines()
+            kept=[];removed=0
+            for line in lines:
+                if not line.lstrip().startswith('|') and not DERIVATION_LABEL.match(line):
+                    for unsupported in sorted(uncited,key=len,reverse=True):
+                        if line.strip()==unsupported:
+                            line='';removed+=1;break
+                        if unsupported.endswith(('。','！','？')):
+                            index=line.find(unsupported)
+                            if index>=0 and (index==0 or line[index-1] in '。！？'):
+                                line=line[:index]+line[index+len(unsupported):];removed+=1
+                kept.append(line)
+            if removed:
+                candidate='\n'.join(kept).strip()
+                verified=citation_check(candidate,passages)
+                if verified['status']=='source_referenced' and verified['summary']['claims_cited']:
+                    if followups:candidate+='\n追問：'+'｜'.join(followups)
+                    return candidate,removed,verified
+            return None
+        pruned=prune(reply,checked)
+        if pruned:
+            candidate,removed,verified=pruned
+            return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
                   '每個事實句、比較表的每個資料儲存格各自附引用，不借用相鄰格或下一段的引用。'
                   '逐句核對引用原文，原始數值、正負號、單位及版本照抄原文，不翻譯或改寫計數單位。'
@@ -437,6 +443,10 @@ class ZoneAgent:
         candidate=re.sub(r'^\s*MODE:SOURCES\s*','',candidate or '')
         final=citation_check(candidate,passages)
         diagnostic['candidate']=final
+        pruned=prune(candidate,final)
+        if pruned:
+            candidate,removed,final=pruned
+            diagnostic.update(removed_segments=removed,final=final)
         if candidate.strip() and final['status']=='source_referenced' and not final['flagged']:
             diagnostic['status']='corrected';return candidate,diagnostic
         diagnostic['status']='rejected';return reply,diagnostic
