@@ -69,6 +69,9 @@ class EngineeringGroundingTests(unittest.TestCase):
             self.assertEqual(self.check(header+'\n檢查 MCS。[S1]',source)['status'],'source_referenced')
         for header in ('Chariot 與 UNKNOWN-X9 的主要差異如下：','850 Mbps 的比較結果如下：'):
             self.assertEqual(self.check(header+'\n檢查 MCS。[S1]',source)['status'],'insufficient')
+        for header in ('### 1. 原始文件事實','## 一、工程推測與建議'):
+            self.assertEqual(self.check(header+'\n檢查 MCS。[S1]',source)['status'],'source_referenced')
+        self.assertEqual(self.check('### 1. 已量測 850 Mbps\n檢查 MCS。[S1]',source)['status'],'insufficient')
 
 
 class EngineeringAnswerTests(unittest.TestCase):

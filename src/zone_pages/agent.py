@@ -128,7 +128,8 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     def factual_line(line):
         # Exclude structural labels only; headings containing assertions still count.
         text = REF.sub('', line).strip()
-        text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)]\s+|、\s*))', '', text)
+        for _ in range(3):
+            text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)]\s+|、\s*)|[一二三四五六七八九十]+、\s*)', '', text)
         text = re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
         intro=re.fullmatch(r'([A-Za-z0-9_. /、與和及-]+?)(?:的)?(?:主要)?(?:差異|比較結果)如下',text)
         if intro and not re.search(r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)*(?![A-Za-z0-9_.])',intro[1]):
@@ -136,7 +137,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
         if re.match(r'^\s*#{1,6}\s',line) and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_. /-]{0,60}\s+)?(?:操作流程|測試參數|注意事項|文件事實|比較結果)',text):return False
-        return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測／待驗證','建議排查順序','工程判斷','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
+        return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
     lines=attached.splitlines();claims=[]
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?|(?<![A-Za-z0-9_])[A-Za-z_-]+\d+\.\d')
     for i,line in enumerate(lines):
