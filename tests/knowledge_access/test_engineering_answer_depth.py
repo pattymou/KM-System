@@ -63,6 +63,13 @@ class EngineeringGroundingTests(unittest.TestCase):
         self.assertEqual(result['status'],'source_referenced')
         self.assertEqual(result['summary']['derivations_verified'],0)
 
+    def test_structural_intros_with_known_identifiers_are_not_measurement_claims(self):
+        source={'S1':'Chariot 與 iPerf3，TCP 吞吐量；檢查 MCS。'}
+        for header in ('Chariot 與 iPerf3 的主要差異如下：','建議排查順序：'):
+            self.assertEqual(self.check(header+'\n檢查 MCS。[S1]',source)['status'],'source_referenced')
+        for header in ('Chariot 與 UNKNOWN-X9 的主要差異如下：','850 Mbps 的比較結果如下：'):
+            self.assertEqual(self.check(header+'\n檢查 MCS。[S1]',source)['status'],'insufficient')
+
 
 class EngineeringAnswerTests(unittest.TestCase):
     setUp=_rag.RagTests.setUp
@@ -84,7 +91,9 @@ class EngineeringAnswerTests(unittest.TestCase):
         agent=ZoneAgent(None,None)
         source=agent._messages('WiFi','排查原因',[],[])[0]['content']
         for marker in ('原始文件事實','數值推導','工程推測／待驗證','未提供門檻','簡單問題不套用','逐格引用'):
-            self.assertIn(marker,source)
+            self.assertIn(marker if marker!='未提供門檻' else '沒有本題指標的量測、門檻',source)
+        self.assertIn('開頭結論、文件不足或無法判定',source)
+        self.assertIn('相對門檻百分比',source)
         general=agent._messages('WiFi','公開技術概念',[],[],allow_general=True)[0]['content']
         self.assertIn('一般公開技術問題可依下方模式規則回答',general)
         self.assertIn('MODE:GENERAL',general)
