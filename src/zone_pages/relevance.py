@@ -17,11 +17,15 @@ def tokens(text):
     return list(dict.fromkeys(latin)),chinese
 
 
+def model_identifiers(query):
+    return [v for v in re.findall(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+',str(query).casefold())
+            if any(c.isdigit() for c in v)]
+
+
 def identifiers_match(query, content, title=''):
     # Model/document identifiers constrain generic words and query rewrites.
     # Comparisons can retrieve one document per requested identifier.
-    identifiers=[v for v in re.findall(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+',str(query).casefold())
-                 if any(c.isdigit() for c in v)]
+    identifiers=model_identifiers(query)
     text=(str(title)+' '+str(content)).casefold()
     return not identifiers or any(re.search(r'(?<![a-z0-9])'+re.escape(v)+r'(?![a-z0-9])',text)
                                   for v in identifiers)

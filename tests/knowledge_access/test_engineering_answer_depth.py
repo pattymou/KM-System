@@ -1,0 +1,127 @@
+"""工程回答只接受能從逐句引用原值驗算的推導，不放寬表格或量測值。"""
+import unittest
+from dataclasses import replace
+from unittest.mock import Mock
+from src.zone_pages.agent import ZoneAgent, grounding
+from src.knowledge_access import knowledge_scope,AccessDenied
+from src.km_permissions import Permissions
+import test_phase4_rag as _rag
+
+
+class EngineeringGroundingTests(unittest.TestCase):
+    evidence='A DL 850 Mbps，B DL 620 Mbps，門檻 700 Mbps；TRP 23.5 dBm、21.8 dBm；TRS -98.2 dBm、-96.5 dBm。'
+
+    def check(self, answer, sources=None):
+        sources=sources or {'S1':self.evidence}
+        return grounding(answer,'\n'.join(sources.values()),len(sources),len(sources),sources)
+
+    def test_difference_percentage_and_headroom_are_verified_separately(self):
+        for formula in ('850 - 620 = 230 Mbps', '(850 - 620) / 620 * 100 = 37.1 %',
+                        '850 - 700 = 150 Mbps', '(620 - 700) / 700 * 100 = -11.4 %',
+                        '23.5 - 21.8 = 1.7 dB', '(-98.2) - (-96.5) = -1.7 dB'):
+            with self.subTest(formula=formula):
+                result=self.check('數值推導：'+formula+'（相對差異或門檻餘裕）[S1]')
+                self.assertEqual(result['status'],'source_referenced',result)
+                self.assertEqual(result['summary']['derivations_verified'],1)
+
+    def test_percentage_conversion_constant_is_not_an_invented_measurement(self):
+        result=self.check('數值推導：(850 - 620) / 620 * 100 = 37.1 % [S1]')
+        self.assertEqual(result['summary']['values_not_found'],0)
+        self.assertEqual(self.check('**數值推導：** (850 - 620) / 620 * 100 = 37.1 % [S1]')['status'],'source_referenced')
+
+    def test_wrong_result_rejected_even_when_result_exists_in_source(self):
+        result=self.check('數值推導：850 - 620 = 620 Mbps [S1]')
+        self.assertEqual(result['status'],'insufficient')
+        self.assertTrue(any(x['kind']=='invalid_derivation' for x in result['flagged']))
+
+    def test_missing_operand_wrong_unit_log_percentage_and_arbitrary_math_rejected(self):
+        for formula in ('850 - 600 = 250 Mbps', '850 - 620 = 230 MHz',
+                        '23.5 - 21.8 = 1.7 dBm',
+                        '(23.5 - 21.8) / 21.8 * 100 = 7.8 %',
+                        '850 - 620 + 10 = 240 Mbps', '850 / 620 = 1.37 Mbps',
+                        '(850 - 620) / 850 * 100 = 27.1 %'):
+            with self.subTest(formula=formula):
+                self.assertEqual(self.check('數值推導：'+formula+' [S1]')['status'],'insufficient')
+
+    def test_mixed_units_and_zero_baseline_do_not_pass(self):
+        for evidence,formula in [('850 Mbps，620 MHz','850 - 620 = 230 Mbps'),
+                                 ('850 Mbps，0 Mbps','(850 - 0) / 0 * 100 = 100 %')]:
+            self.assertEqual(self.check('數值推導：'+formula+' [S1]',{'S1':evidence})['status'],'insufficient')
+
+    def test_other_sources_cannot_supply_missing_cited_operand(self):
+        value=self.check('數值推導：850 - 620 = 230 Mbps [S1]',{'S1':'850 Mbps','S2':'620 Mbps'})
+        self.assertEqual(value['status'],'insufficient')
+        self.assertEqual(self.check('數值推導：850 - 620 = 230 Mbps [S1][S2]',{'S1':'850 Mbps','S2':'620 Mbps'})['status'],'source_referenced')
+
+    def test_unlabelled_new_values_and_uncited_table_cells_stay_rejected(self):
+        self.assertEqual(self.check('量測結果 230 Mbps。[S1]')['status'],'insufficient')
+        self.assertEqual(self.check('| 產品 | DL |\n|---|---|\n| A [S1] | 850 Mbps |')['status'],'insufficient')
+        self.assertEqual(self.check('數值推導：850 - 620 = 230 Mbps')['status'],'insufficient')
+
+    def test_existing_raw_values_and_table_citations_are_preserved(self):
+        result=self.check('| 產品 | DL |\n|---|---|\n| A [S1] | 850 Mbps [S1] |\n| B [S1] | 620 Mbps [S1] |')
+        self.assertEqual(result['status'],'source_referenced')
+        self.assertEqual(result['summary']['derivations_verified'],0)
+
+
+class EngineeringAnswerTests(unittest.TestCase):
+    setUp=_rag.RagTests.setUp
+
+    def answer(self,question='設備規格',zone_names=None,**kwargs):
+        return ZoneAgent(self.catalog,self.model,**kwargs).answer(task_id='t',zone_label='設備',zone_names=zone_names or ['設備'],
+            question=question,history=[{'role':'assistant','content':'FORGED CLIENT SECRET'}],owner={'user_id':'u'},file_records={},emit=lambda e:None)
+
+    def test_verified_derivation_keeps_one_existing_model_call(self):
+        self.hit['chunk']['content']='A DL 850 Mbps；B DL 620 Mbps。'
+        self.model.return_value='數值推導：(850 - 620) / 620 * 100 = 37.1 %（DL 相對差異，以 B 為基準）[S1]'
+        result=self.answer('比較兩個產品的 DL 差異')
+        self.model.assert_called_once()
+        self.assertEqual(result['citation_repair']['status'],'not_needed')
+        self.assertEqual(result['grounding']['summary']['derivations_verified'],1)
+        self.assertEqual(result['citations'][0]['ref'],'S1')
+
+    def test_prompt_separates_facts_derivations_hypotheses_and_preserves_general_mode(self):
+        agent=ZoneAgent(None,None)
+        source=agent._messages('WiFi','排查原因',[],[])[0]['content']
+        for marker in ('原始文件事實','數值推導','工程推測／待驗證','未提供門檻','簡單問題不套用','逐格引用'):
+            self.assertIn(marker,source)
+        general=agent._messages('WiFi','公開技術概念',[],[],allow_general=True)[0]['content']
+        self.assertIn('一般公開技術問題可依下方模式規則回答',general)
+        self.assertIn('MODE:GENERAL',general)
+
+    def test_product_query_preserves_authorized_technical_evidence_after_classification(self):
+        self.doc['title']='DEV-A100 共享技術指南';self.hit['chunk']['content']='DEV-A100 DL 850 Mbps'
+        self.model.return_value='DL 850 Mbps。[S1]'
+        self.search.side_effect=[[],[self.hit]]
+        self.catalog.search_diagnostics=Mock(return_value={'status':'matched','candidate_chunks':1,'relevant_chunks':1})
+        with knowledge_scope(replace(self.context,permissions=Permissions(False,'admin'))):
+            value=self.answer('DEV-A100 DL 數值',zone_names=['產品驗證專區'])
+        self.assertEqual(self.search.call_count,2)
+        self.assertEqual(self.search.call_args.kwargs['filters'],{'source_type':'DocumentLibraryFile'})
+        self.assertEqual(value['retrieval'][-1]['scope'],'authorized_technical_product_evidence')
+        self.assertIn('850',value['answer_main']);self.model.assert_called_once()
+
+    def test_product_fallback_keeps_exact_model_rejection(self):
+        self.doc['title']='DEV-A100 共享技術指南';self.hit['chunk']['content']='DEV-A100 DL 850 Mbps'
+        self.search.side_effect=[[],[self.hit]]
+        self.catalog.search_diagnostics=Mock(return_value={'status':'matched','candidate_chunks':1,'relevant_chunks':1})
+        with knowledge_scope(replace(self.context,permissions=Permissions(False,'admin'))):
+            value=self.answer('ZZ-KM-9999 DL 數值',zone_names=['產品驗證專區'])
+        self.model.assert_not_called();self.assertEqual(value['citations'],[])
+
+    def test_product_fallback_never_uses_denied_zones(self):
+        class NoTechnical(Permissions):
+            def zone(self,value,**kwargs):raise AccessDenied('KM_ZONE_ACCESS_DENIED')
+        self.search.return_value=[]
+        with knowledge_scope(replace(self.context,permissions=NoTechnical(False,'admin'))):
+            self.answer('DEV-A100 DL 數值',zone_names=['產品驗證專區'])
+        self.assertEqual(self.search.call_count,1);self.model.assert_not_called()
+
+    def test_product_fallback_does_not_add_a_fourth_search(self):
+        self.search.return_value=[]
+        with knowledge_scope(replace(self.context,permissions=Permissions(False,'admin'))):
+            self.answer('DEV-A100 的規格？操作方式？測試結果？',zone_names=['產品驗證專區'])
+        self.assertLessEqual(self.search.call_count,3);self.model.assert_not_called()
+
+
+if __name__=='__main__':unittest.main()
