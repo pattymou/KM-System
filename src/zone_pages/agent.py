@@ -125,22 +125,26 @@ def _verified_derivation(text, source_pairs):
 @measured('grounding')
 def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None) -> dict[str, Any]:
     attached = re.sub(r'([。！？.!?])\s*((?:\[S\d+\][ \t]*)+)',r'\2\1',answer)
-    def factual_line(line):
-        # Exclude structural labels only; headings containing assertions still count.
+    def label(line):
         text = REF.sub('', line).strip()
         for _ in range(3):
             text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)]\s+|、\s*)|[一二三四五六七八九十]+、\s*)', '', text)
-        text = re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
+        return re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
+    def factual_line(line):
+        # Exclude structural labels only; headings containing assertions still count.
+        text=label(line)
         intro=re.fullmatch(r'([A-Za-z0-9_. /、與和及-]+?)(?:的)?(?:主要)?(?:差異|比較結果)如下',text)
         if intro and not re.search(r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)*(?![A-Za-z0-9_.])',intro[1]):
             names=re.findall(r'[A-Za-z][A-Za-z0-9_.-]*',intro[1])
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
         if re.match(r'^\s*#{1,6}\s',line) and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_. /-]{0,60}\s+)?(?:操作流程|測試參數|注意事項|文件事實|比較結果)',text):return False
-        return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
-    lines=attached.splitlines();claims=[]
+        return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','綜合判斷','適用情境','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
+    lines=attached.splitlines();claims=[];analysis_claims=[];analysis=False
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?|(?<![A-Za-z0-9_])[A-Za-z_-]+\d+\.\d')
     for i,line in enumerate(lines):
+        if label(line) in {'數值推導','工程判斷','綜合判斷','綜合分析／推論','工程推測及建議','工程推測與建議'}:analysis=True
+        elif label(line) in {'文件事實','原始文件事實'}:analysis=False
         table=line.lstrip().startswith('|')
         header=table and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]) and '-' in lines[i+1]
         if header and not quantity.search(REF.sub('',line)):continue
@@ -152,7 +156,8 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         for part in parts:
             for claim in re.split(r'(?<=[。！？])(?!\[S)',part):
                 text=REF.sub('',claim).strip()
-                if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):claims.append(claim)
+                if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
+                    claims.append(claim);analysis_claims.append(analysis and not table)
     valid=lambda ln:[n for n in REF.findall(ln) if (('S'+n in sources) if sources is not None else 1<=int(n)<=n_sources)]
     cited = [ln for ln in claims if valid(ln)]
     unsupported=[ln for ln in claims if not valid(ln)]
@@ -167,14 +172,29 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         try:return str(Decimal(v).normalize())
         except InvalidOperation:return v
     versions=re.compile(r'(?<![A-Za-z0-9_.])(?:[A-Za-z][A-Za-z0-9_-]*)?\d+(?:\.\d+)+(?:[-_][A-Za-z0-9_]+)*(?![A-Za-z0-9_.])')
-    missing=[];values=[];derived=0;bad_derivations=[]
+    # A later, explicitly labelled engineering judgment may reuse an already
+    # verified result with the SAME cited inputs. It never becomes a raw value.
+    proofs=[]
     for claim in claims:
+        hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
+        proof=_verified_derivation(REF.sub('',claim),{(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)})
+        if proof:proofs.append((frozenset(valid(claim)),plain(proof['result']),proof['unit']))
+    missing=[];values=[];derived=0;bad_derivations=[]
+    for claim,analysis_claim in zip(claims,analysis_claims):
         text=REF.sub('',re.sub(r'^\s*\d+(?:[.)]\s+|、\s*)','',claim))
         hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
         for token in versions.findall(text):
             if (re.search(r'[A-Za-z]',token) or token.count('.')>1) and token not in versions.findall(hay):missing.append(token)
         available={plain(n) for n in numeric.findall(hay)}
         pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}
+        if analysis_claim and not re.search(r'實測|量測(?:值|結果|為)|原文(?:記載|數值)|文件記載',text):
+            from decimal import Decimal
+            for refs,value,suffix in proofs:
+                if not refs or not refs<=set(valid(claim)):continue
+                available.add(value);pairs.add((value,suffix))
+                magnitude=plain(str(abs(Decimal(value))))
+                if Decimal(value)<0 and re.search(r'(?:低於|不足|短缺|未達|缺口)[^。；\n]{0,30}(?<![\d.])'+re.escape(magnitude)+r'(?![\d.])\s*'+re.escape(suffix),text):
+                    available.add(magnitude);pairs.add((magnitude,suffix))
         calculation=_verified_derivation(text,pairs)
         if calculation:
             derived+=1
@@ -370,6 +390,29 @@ class ZoneAgent:
         checked=citation_check(reply,passages)
         diagnostic={'status':'not_needed','attempted':False,'initial':checked}
         if checked['status']!='insufficient':return reply,diagnostic
+        # Drop unverifiable standalone prose instead of inventing a citation.
+        # Keep every table and formula, and accept pruning only if the complete
+        # remaining answer passes the unchanged source/value checks.
+        main,followups=split_followups(reply)
+        uncited={x['text'].strip() for x in checked['flagged'] if x['kind']=='no_source'}
+        lines=main.splitlines()
+        kept=[];removed=0
+        for line in lines:
+            if not line.lstrip().startswith('|') and not DERIVATION_LABEL.match(line):
+                for unsupported in sorted(uncited,key=len,reverse=True):
+                    if line.strip()==unsupported:
+                        line='';removed+=1;break
+                    if unsupported.endswith(('。','！','？')):
+                        index=line.find(unsupported)
+                        if index>=0 and (index==0 or line[index-1] in '。！？'):
+                            line=line[:index]+line[index+len(unsupported):];removed+=1
+            kept.append(line)
+        if removed:
+            candidate='\n'.join(kept).strip()
+            verified=citation_check(candidate,passages)
+            if verified['status']=='source_referenced' and verified['summary']['claims_cited']:
+                if followups:candidate+='\n追問：'+'｜'.join(followups)
+                return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
                   '每個事實句、比較表的每個資料儲存格各自附引用，不借用相鄰格或下一段的引用。'
                   '逐句核對引用原文，原始數值、正負號、單位及版本照抄原文，不翻譯或改寫計數單位。'

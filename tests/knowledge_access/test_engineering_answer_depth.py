@@ -63,6 +63,21 @@ class EngineeringGroundingTests(unittest.TestCase):
         self.assertEqual(result['status'],'source_referenced')
         self.assertEqual(result['summary']['derivations_verified'],0)
 
+    def test_engineering_judgment_reuses_only_verified_same_source_results(self):
+        formula='數值推導：(850 - 700) / 700 * 100 = 21.43 % [S1]'
+        answer=formula+'\n## 綜合判斷\n門檻餘裕 21.43 %。[S1]'
+        self.assertEqual(self.check(answer)['status'],'source_referenced')
+        for line in ('## 原始文件事實\n量測結果 21.43 %。[S1]',
+                     '## 綜合判斷\n量測結果 21.43 %。[S1]',
+                     '## 綜合判斷\n門檻餘裕 21.43 %。[S2]',
+                     '## 綜合判斷\n| 指標 | 數值 |\n|---|---|\n| DL [S1] | 21.43 % [S1] |'):
+            self.assertEqual(self.check(formula+'\n'+line,{'S1':self.evidence,'S2':'其他來源'})['status'],'insufficient')
+
+    def test_negative_margin_magnitude_requires_explicit_deficit_wording(self):
+        formula='數值推導：(620 - 700) / 700 * 100 = -11.43 % [S1]\n## 工程判斷\n'
+        self.assertEqual(self.check(formula+'低於門檻 11.43 %。[S1]')['status'],'source_referenced')
+        self.assertEqual(self.check(formula+'高於門檻 11.43 %。[S1]')['status'],'insufficient')
+
     def test_structural_intros_with_known_identifiers_are_not_measurement_claims(self):
         source={'S1':'Chariot 與 iPerf3，TCP 吞吐量；檢查 MCS。'}
         for header in ('Chariot 與 iPerf3 的主要差異如下：','建議排查順序：'):
@@ -89,6 +104,36 @@ class EngineeringAnswerTests(unittest.TestCase):
         self.assertEqual(result['citation_repair']['status'],'not_needed')
         self.assertEqual(result['grounding']['summary']['derivations_verified'],1)
         self.assertEqual(result['citations'][0]['ref'],'S1')
+
+    def test_uncited_standalone_intro_is_removed_without_fabricating_a_reference(self):
+        self.hit['chunk']['content']='訊號品質的定義未提供，須補量測。'
+        self.model.return_value='現有文件無法判斷訊號與效能的完整關係。\n\n須補量測。[S1]'
+        result=self.answer('分析訊號與效能的關係')
+        self.model.assert_called_once()
+        self.assertNotIn('完整關係',result['answer_main'])
+        self.assertEqual(result['citation_repair']['status'],'filtered_uncited_prose')
+        self.assertEqual(result['grounding']['status'],'source_referenced')
+
+    def test_pruning_does_not_hide_uncited_table_cells_or_invalid_formulas(self):
+        passages=[{'source':'指南','location_label':'第1頁','content':'850 Mbps，620 Mbps'}]
+        for reply in ('開頭\n| 指標 | 數值 |\n|---|---|\n| DL [S1] | 850 Mbps |',
+                      '開頭\n數值推導：850 - 620 = 620 Mbps [S1]'):
+            from src.web_api.openai_compatible_client import RagBudget
+            agent=ZoneAgent(None,None)
+            budget=RagBudget();budget.calls=2
+            returned,diagnostic=agent._repair_citations(reply,passages,[],budget)
+            self.assertEqual(returned,reply)
+            self.assertNotEqual(diagnostic['status'],'filtered_uncited_prose')
+
+    def test_pruning_keeps_cited_sentence_in_the_same_paragraph(self):
+        self.hit['chunk']['content']='檢查 MCS，補量測。'
+        self.model.return_value='無依據的段首敘述。檢查 MCS。[S1]\n\n**排查順序**\n補量測。[S1]'
+        result=self.answer('分析原因與排查流程')
+        self.model.assert_called_once()
+        self.assertNotIn('無依據',result['answer_main'])
+        self.assertIn('檢查 MCS。[S1]',result['answer_main'])
+        self.assertIn('補量測。[S1]',result['answer_main'])
+        self.assertEqual(result['grounding']['status'],'source_referenced')
 
     def test_prompt_separates_facts_derivations_hypotheses_and_preserves_general_mode(self):
         agent=ZoneAgent(None,None)
