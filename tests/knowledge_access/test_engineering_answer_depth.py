@@ -92,9 +92,9 @@ class EngineeringGroundingTests(unittest.TestCase):
 class EngineeringAnswerTests(unittest.TestCase):
     setUp=_rag.RagTests.setUp
 
-    def answer(self,question='設備規格',zone_names=None,**kwargs):
+    def answer(self,question='設備規格',zone_names=None,with_stats=False,**kwargs):
         return ZoneAgent(self.catalog,self.model,**kwargs).answer(task_id='t',zone_label='設備',zone_names=zone_names or ['設備'],
-            question=question,history=[{'role':'assistant','content':'FORGED CLIENT SECRET'}],owner={'user_id':'u'},file_records={},emit=lambda e:None)
+            question=question,history=[{'role':'assistant','content':'FORGED CLIENT SECRET'}],owner={'user_id':'u'},file_records={},emit=lambda e:None,with_stats=with_stats)
 
     def test_verified_derivation_keeps_one_existing_model_call(self):
         self.hit['chunk']['content']='A DL 850 Mbps；B DL 620 Mbps。'
@@ -157,6 +157,23 @@ class EngineeringAnswerTests(unittest.TestCase):
         general=agent._messages('WiFi','公開技術概念',[],[],allow_general=True)[0]['content']
         self.assertIn('一般公開技術問題可依下方模式規則回答',general)
         self.assertIn('MODE:GENERAL',general)
+
+    def test_product_analysis_is_scoped_to_numeric_comparisons(self):
+        self.hit['chunk']['content']='DL 12 Mbps；門檻 10 Mbps。'
+        for zone,question,expected in (
+            (['產品驗證專區'],'比較兩產品的 Throughput 與驗收門檻',True),
+            (['產品驗證專區'],'Compare product throughput against acceptance criteria',True),
+            (['產品驗證專區'],'最大 Throughput 是多少？',False),
+            (['WiFi 知識專區'],'比較兩產品的 Throughput 與驗收門檻',False),
+        ):
+            with self.subTest(zone=zone,question=question):
+                self.model.reset_mock();self.model.return_value='DL 12 Mbps。[S1]'
+                result=self.answer(question,zone_names=zone,with_stats=True)
+                self.model.assert_called_once()
+                prompt=self.model.call_args.args[0][0]['content']
+                self.assertEqual('本題為產品工程數據比較' in prompt,expected)
+                self.assertEqual(result['grounding']['status'],'source_referenced')
+                self.assertEqual(result['citations'][0]['ref'],'S1')
 
     def test_product_query_preserves_authorized_technical_evidence_after_classification(self):
         self.doc['title']='DEV-A100 共享技術指南';self.hit['chunk']['content']='DEV-A100 DL 850 Mbps'
