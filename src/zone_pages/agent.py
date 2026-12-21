@@ -168,7 +168,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         for part in parts:
             for claim in re.split(r'(?<=[。！？])(?!\[S)',part):
                 text=REF.sub('',claim).strip()
-                if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
+                if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A','待填','□','☐'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
                     claims.append(claim);analysis_claims.append(analysis and not table)
     valid=lambda ln:[n for n in REF.findall(ln) if (('S'+n in sources) if sources is not None else 1<=int(n)<=n_sources)]
     cited = [ln for ln in claims if valid(ln)]
@@ -283,6 +283,8 @@ def continues_question(question, previous):
     if resets_context(question,previous):return False
     suggestions=previous.get('extension',{}).get('followups',[])
     return bool(FOLLOWUP.search(question.strip()) or
+                re.search(r'^(?:請|可否|能否|是否(?:可以|要(?:我)?)?)?\s*(?:再|幫我|替我|將其|把它)?\s*(?:整理|轉換|改寫|改用|製作|輸出|轉)[^。！？\n]{0,60}(?:成|格式|清單|表格)',question.strip()) or
+                re.search(r'^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reformat|convert|rewrite|summarize|format)\s+(?:it|this|that|these|the above)\b',question.strip(),re.I) or
                 (len(question)<=120 and re.search(r'呢[？?。\s]*$',question)) or
                 question_key(question) in {question_key(q) for q in suggestions} or
                 (str(previous.get('stop_reason','')).startswith('clarification') and len(question)<=80))

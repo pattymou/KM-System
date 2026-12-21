@@ -1,6 +1,7 @@
 """Shared continuation and citation-repair regressions; synthetic, never live acceptance."""
 import unittest
-from src.zone_pages.agent import ZoneAgent,TaskStore
+from unittest.mock import Mock
+from src.zone_pages.agent import ZoneAgent,TaskStore,continues_question,grounding
 from src.web_api.openai_compatible_client import RagBudget
 import test_phase4_rag as fixtures
 import test_citation_binding as binding
@@ -23,6 +24,34 @@ class ContinuationQueries(unittest.TestCase):
         for call in self.search.call_args_list:self.assertIn('OrionScope',call.args[0])
         self.assertLessEqual(len(result['query_plan']['queries']),3)
         self.assertTrue(all(len(q)<=2000 for q in result['query_plan']['queries']))
+
+    def test_format_request_is_a_continuation_without_a_named_format_map(self):
+        prior={'question':'OrionScope 操作流程','extension':{'followups':[]}}
+        for question in ['是否要我再整理成可直接填寫的欄位格式？','請轉成可以填寫的表格','Please convert this into a checklist']:
+            with self.subTest(question=question):self.assertTrue(continues_question(question,prior))
+        self.assertFalse(continues_question('改談別的主題',prior))
+        self.assertFalse(continues_question('請整理 NEW-482 的欄位格式',prior))
+        self.assertFalse(continues_question('請轉成表格',None))
+
+    def test_explicit_document_evidence_does_not_spend_a_classification_call(self):
+        from src.zone_pages.planning import query_plan
+        complete=Mock(side_effect=AssertionError('unnecessary classifier'))
+        for q in ['請區分文件依據與仍待量測的推論。','Please distinguish document evidence from inference.']:
+            self.assertIn('qdrant',query_plan(q,complete=complete)['tools'])
+        complete.assert_not_called()
+
+
+class TemplateCells(unittest.TestCase):
+    def test_empty_form_slots_are_not_document_facts(self):
+        answer='| 欄位 | 紀錄 | 確認 |\n|---|---|---|\n| Bias | 待填 | □ |\n| Bias | 1.8 V [S1] | ☐ |'
+        value=grounding(answer,'Bias: 1.8 V',1,1,{'S1':'Bias: 1.8 V'})
+        self.assertEqual(value['status'],'source_referenced')
+        self.assertEqual(value['summary']['claims'],1)
+
+    def test_actual_values_and_claims_still_require_their_own_reference(self):
+        for cell in ['TCP','1.8 V','待填 99 V','☑']:
+            with self.subTest(cell=cell):
+                self.assertEqual(grounding('| Bias | '+cell+' |','',1,1,{'S1':'Bias: 1.8 V'})['status'],'insufficient')
 
 
 class RepairCoherence(unittest.TestCase):
