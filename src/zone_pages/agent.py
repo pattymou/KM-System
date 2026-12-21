@@ -37,16 +37,17 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
 7. 回答最後另起一行，以「追問：」開頭，列出最多三個相關的追問，用「｜」分隔；沒有就省略這一行。
-8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。保留完整的原始數值比較表與逐格引用；本題指標有同單位數值時，必須列差值，並對可作線性比較的指標列相對百分比及基準；有門檻及規格方向時，必須列各對象的門檻餘裕及相對門檻百分比，不能只列 PASS/FAIL。推導結果只列於公式與明示工程判斷，不重複放進表格冒充原始數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
+8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。預設用「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」四段呈現；表格保留完整原始數值與逐格引用，並整合主要差異、適合比較的量化推導、驗收門檻及結果。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時仍須列各對象的門檻餘裕及相對門檻百分比，不能只列 PASS/FAIL。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一次回答完成分析，不只列數據或泛稱重測：
-- 依「原始文件事實」「數值推導」「工程推測及建議」分段；原始比較表維持逐格引用。表頭只用指標名稱，帶數值的驗收門檻放在有引用的資料列，避免無依據的數值表頭。
-- 數值推導列主要差異及各對象相對已知門檻的餘裕與百分比，沿原可驗算公式及逐句引用格式。不要再將推導結果重複做成原始數值表格。
+- 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
+- 只有系統另行標示使用者要求詳細推導時，才在表格後展開「數值推導」公式；仍須沿原可驗算公式、逐句引用格式及既有數值驗證規則。
 - 在「工程推測及建議」中明確標示「工程觀察與風險」「工程推論／待驗證」「追加驗證」「整體工程結論」。各標示和內容寫在同一段，每段附其事實基礎的引用；引用支持前提，不代表文件已證實該推論。
 - 工程觀察與風險須說明哪個結果應優先關注、差值及門檻餘裕對當前驗收的意義。沒有門檻、規格方向或重複量測時，分別說明無法判定合格、優劣或穩定性；不得由單點餘裕推定失效率、量產風險數值或自行訂定安全餘裕。
 - 工程推論以「已知前提 → 有限判斷 → 尚缺證據」呈現，針對本題結果，不羅列無依據的通用根因。分清原文已記載的測試條件與仍缺少的控制變因；不同指標的同時變化不代表因果。模擬樣本只能作模擬案例判讀，不作實機優劣或正式產品放行結論。
 - 追加驗證要具體連結本題未確認的判斷：指出要確認什麼、固定哪些已知或待控制的條件、補哪些觀測，以及結果如何支持或排除該判斷。依證據選少量優先項目，不能只寫「固定條件重測」；不捏造測試次數、設定值、規格或結果，也不把建議量測寫成已完成。
 - 追加驗證優先依據本題相同介面與情境的來源，不將限定於其他無線介面的排查項目直接套用。跨情境借鑑必須明示其來源、限制與適用性待確認，並與本題已有的方法分開；各項建議的測項及適用範圍均須有相應引用或明示為待驗證推論。對優先補測寫出不同可能觀測結果分別能支持、排除或仍無法排除什麼，用條件句，不填補未量測值。
 - 整體工程結論整合目前可判定的結果、不能作出的判斷與優先下一步，不重抄整張表或全部公式。保持簡潔，每項觀察或建議都要對應本題的證據或明示缺口。"""
+PRODUCT_ANALYSIS_DETAIL = """使用者明確要求詳細推導／計算方式／公式；在不降低引用與數值驗證標準的前提下，補列可驗證的數值推導公式、運算元、結果、單位與基準。只展開本題需要的公式，不捏造缺少的數值，也不把推導重複冒充原始量測。"""
 NOTHING = "在這個專區的資料裡找不到相關內容。"
 NOTHING_PREFIX = "在這個專區的資料裡找不到"   # the model may name the topic inside the sentence
 NOTHING_ONLY_CHARS = 120
@@ -370,7 +371,7 @@ class ZoneAgent:
         result['evidence_summary']['general_knowledge']=True
         return result
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False) -> list[dict]:
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False) -> list[dict]:
         context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}，{p.get('evidence_kind','document_fact')}）\n{passage_evidence(p)}" for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
@@ -382,6 +383,7 @@ class ZoneAgent:
                           {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
         if product_analysis:system+='\n'+PRODUCT_ANALYSIS
+        if product_analysis_detail and product_analysis:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
             system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
             system+='\n本題已通過公開技術檢查。若資料不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用文件引用、頁碼或聲稱已核實規範；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。資料足夠時第一行「MODE:SOURCES」，並依資料引用。'
@@ -666,9 +668,10 @@ class ZoneAgent:
             budget.check()
             public_fallback=bool(plan['general_allowed'] and not plan['mixed'])
             emit({'type':'tool','label':'分析'})
-            product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric']
-                              and bool(re.search(r'比較|差異|差距|分析|評估|風險|\b(?:compar\w*|versus|analysis|assess\w*)\b',asked,re.I)))
-            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis)
+            product_request=bool(re.search(r'比較|差異|差距|分析|評估|風險|公式|計算|推導|算式|詳細|展開|\b(?:compar\w*|versus|analysis|assess\w*|formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I))
+            product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and product_request)
+            product_analysis_detail=(product_analysis and bool(re.search(r'公式|計算方式|計算過程|推導|算式|詳細|展開|\b(?:formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I)))
+            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail)
             reply = self.complete(messages)
             if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):
                 general_generated=True
@@ -694,6 +697,17 @@ class ZoneAgent:
                       "analysis_eligible": passages[n - 1]["analysis_eligible"],"evidence_kind":passages[n-1].get("evidence_kind","document_fact"),"source_reference":passages[n-1].get("source_reference"),"source_dependencies":passages[n-1].get("source_dependencies",[])} for n in refs]
         if scope and any(c["ref"] == "S1" for c in cited):   # numbers from the database: say first which kind of report, device and document they come from
             main = f"**依據：{scope}**\n\n{main}"
+        answer_refs = list(dict.fromkeys("S" + n for n in REF.findall(main)))
+        citation_refs = [c["ref"] for c in cited]
+        missing_citation_refs = [ref for ref in answer_refs if ref not in citation_refs]
+        unreferenced_citation_refs = [ref for ref in citation_refs if ref not in answer_refs]
+        citation_consistency = {
+            "status": "consistent" if not missing_citation_refs and not unreferenced_citation_refs else "inconsistent",
+            "answer_refs": answer_refs,
+            "citation_refs": citation_refs,
+            "missing_refs": missing_citation_refs,
+            "unreferenced_refs": unreferenced_citation_refs,
+        }
         emit({"type": "tool", "label": "檢查回答依據"})
         trace.append({"tool": "check_grounding"})
         text = "\n".join(passages[int(c["ref"][1:]) - 1]["content"] for c in cited)
@@ -708,7 +722,8 @@ class ZoneAgent:
                   'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_fact' if fact else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
                   "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
-                  "citation_warnings":["無法驗證引用 S"+n for n in invalid_refs],
+                  "citation_warnings":[*("無法驗證引用 S"+n for n in invalid_refs), *("回答引用與清單不一致："+ref for ref in missing_citation_refs)],
+                  "citation_consistency": citation_consistency,
                   "generation_status":"completed" if generated else "unavailable" if self.complete is None else "not_requested",
                   "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited}) if passages else evidence_state("not_applicable"),
                   "extension": {"related": "", "followups": followups},

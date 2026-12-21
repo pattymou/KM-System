@@ -2,7 +2,7 @@
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock
-from src.zone_pages.agent import ZoneAgent, grounding
+from src.zone_pages.agent import ZoneAgent, PRODUCT_ANALYSIS_DETAIL, grounding
 from src.knowledge_access import knowledge_scope,AccessDenied
 from src.km_permissions import Permissions
 import test_phase4_rag as _rag
@@ -174,6 +174,23 @@ class EngineeringAnswerTests(unittest.TestCase):
                 self.assertEqual('本題為產品工程數據比較' in prompt,expected)
                 self.assertEqual(result['grounding']['status'],'source_referenced')
                 self.assertEqual(result['citations'][0]['ref'],'S1')
+
+    def test_product_analysis_defaults_to_compact_structure_and_expands_only_on_request(self):
+        agent=ZoneAgent(None,None)
+        compact=agent._messages('產品驗證專區','比較 A100 與 B200 的 DL 差異',[],[],product_analysis=True)[0]['content']
+        self.assertIn('測試結果比較表',compact)
+        self.assertIn('預設不要逐條列完整數學公式',compact)
+        self.assertNotIn(PRODUCT_ANALYSIS_DETAIL,compact)
+        detailed=agent._messages('產品驗證專區','比較 A100 與 B200，請展開詳細計算公式',[],[],product_analysis=True,product_analysis_detail=True)[0]['content']
+        self.assertIn(PRODUCT_ANALYSIS_DETAIL,detailed)
+
+    def test_citation_consistency_matches_answer_references(self):
+        self.hit['chunk']['content']='A100 DL 850 Mbps；B200 DL 620 Mbps。'
+        self.model.return_value='A100 850 Mbps、B200 620 Mbps。[S1]'
+        result=self.answer('比較 A100 與 B200 的 DL 差異',zone_names=['產品驗證專區'])
+        self.assertEqual(result['citation_consistency']['status'],'consistent')
+        self.assertEqual(result['citation_consistency']['answer_refs'],['S1'])
+        self.assertEqual(result['citation_consistency']['citation_refs'],['S1'])
 
     def test_product_query_preserves_authorized_technical_evidence_after_classification(self):
         self.doc['title']='DEV-A100 共享技術指南';self.hit['chunk']['content']='DEV-A100 DL 850 Mbps'

@@ -299,6 +299,12 @@
     document.head.append(el);
   }
   const citationName=c=>c.original_file_name || c.source || c.title || '來源文件';
+  function answerCitationRefs(value) {
+    const answer=value.answer_main || value.answer || value.result || value.message || '';
+    const refs=[],pattern=/\[(S\d+)(?:・我的檔案)?\]/g;let match;
+    while((match=pattern.exec(answer)))if(!refs.includes(match[1]))refs.push(match[1]);
+    return refs;
+  }
   function citationGroups(value) {
     const groups=new Map();
     for(const c of value.citations || value.sources || []){
@@ -317,7 +323,7 @@
     for(const node of nodes){
       const text=node.textContent,pattern=/\[(S\d+)(?:・我的檔案)?\]/g;let match,last=0;const fragment=document.createDocumentFragment();
       while((match=pattern.exec(text))){fragment.append(text.slice(last,match.index));const c=refs.get(match[1]);
-        if(c){const button=document.createElement('button');button.type='button';button.className='qa-citation';button.textContent='['+match[1]+']';button.dataset.kmCitations=JSON.stringify([c]);button.title='查看 '+citationName(c);fragment.append(button);}else fragment.append(match[0]);last=pattern.lastIndex;
+        if(c){const button=document.createElement('button');button.type='button';button.className='qa-citation';button.textContent='['+match[1]+']';button.dataset.kmCitations=JSON.stringify([c]);button.title='查看 '+citationName(c);fragment.append(button);}else fragment.append('〔引用無法驗證：'+match[1]+'〕');last=pattern.lastIndex;
       }
       if(last){fragment.append(text.slice(last));node.replaceWith(fragment);}
     }
@@ -327,10 +333,10 @@
     answerStyle();
     const asks=[...new Set((value.extension?.followups || []).filter(q=>typeof q==='string'&&q.trim()).map(q=>q.trim()))].slice(0,3);
     const extension=asks.length?`<section class="qa-extension" aria-label="延伸知識"><strong>延伸知識</strong><div class="followups">${asks.map(q=>`<button type="button" class="followup" data-question="${esc(q)}">${esc(q.length>36?q.slice(0,36)+'…':q)}</button>`).join('')}</div></section>`:'';
-    const groups=citationGroups(value);
-    const references=groups.length?`<section class="qa-references" aria-label="參考文件"><strong>參考文件（${groups.length}）</strong><div class="qa-tags">${groups.map(group=>{const name=citationName(group[0]),type=/\.pdf$/i.test(name)?'PDF':/\.docx?$/i.test(name)?'Word':/\.(xlsx?|csv)$/i.test(name)?'Excel':'文件',icon=type==='Excel'?'▦':type==='Word'?'▤':'▧';return `<button type="button" data-km-citations="${esc(JSON.stringify(group))}" title="${esc(type+' · '+name)}"><span aria-label="${esc(type)}">${icon}</span> ${esc(name)}</button>`;}).join('')}</div></section>`:'';
+    const groups=citationGroups(value),listed=new Set((value.citations || value.sources || []).map(c=>c.ref).filter(Boolean)),missing=answerCitationRefs(value).filter(ref=>!listed.has(ref));
+    const references=groups.length?`<section class="qa-references" aria-label="參考文件"><strong>參考文件（${groups.length}）</strong><div class="qa-tags">${groups.map(group=>{const name=citationName(group[0]),refs=group.map(c=>c.ref).filter(Boolean).join('、'),type=/\.pdf$/i.test(name)?'PDF':/\.docx?$/i.test(name)?'Word':/\.(xlsx?|csv)$/i.test(name)?'Excel':'文件',icon=type==='Excel'?'▦':type==='Word'?'▤':'▧';return `<button type="button" data-km-citations="${esc(JSON.stringify(group))}" title="${esc(type+' · '+name)}"><span aria-label="${esc(type)}">${icon}</span> ${refs?`[${esc(refs)}] `:''}${esc(name)}</button>`;}).join('')}</div></section>`:'';
     const g=value.grounding,s=g?.summary || {},flags=(g?.flagged || []).filter(f=>f.kind!=='model_general_knowledge');
-    const warning=(g?.error||g?.status==='insufficient'||Number(s.claims)>Number(s.claims_cited||0)+Number(s.claims_tool_data||0)&&g?.status!=='model_general_knowledge'||flags.length||(value.citation_warnings || []).length)?'<p class="qa-warning" role="status">部分內容的證據或引用仍需核對，請查看詳細資訊。</p>':!g?'<p class="qa-warning" role="status">依據檢核未提供，請核對原文。</p>':'';
+    const warning=(missing.length?`<p class="qa-warning" role="status">引用編號與參考文件清單不一致：${esc(missing.join('、'))}，該引用未連結至可查看來源。</p>`:g?.error||g?.status==='insufficient'||Number(s.claims)>Number(s.claims_cited||0)+Number(s.claims_tool_data||0)&&g?.status!=='model_general_knowledge'||flags.length||(value.citation_warnings || []).length)?'<p class="qa-warning" role="status">部分內容的證據或引用仍需核對，請查看詳細資訊。</p>':!g?'<p class="qa-warning" role="status">依據檢核未提供，請核對原文。</p>':'';
     const trace=(value.trace || []).map(e=>`<li>${esc(e.label || e.tool || e.type)}${e.status?' · '+esc(e.status):''}</li>`).join('');
     const model=value.llm?.label?`<small class="qa-model">回答模型：${esc(value.llm.label)}</small>`:'';
     return '<div class="qa-support">'+extension+references+warning+`<details class="qa-details" aria-label="詳細資訊"><summary>詳細資訊</summary>${answerEvidence(value,true)}${groundingPanel(g)}${trace?`<details><summary>工具 Trace</summary><ul>${trace}</ul></details>`:''}</details>`+model+'</div>';
