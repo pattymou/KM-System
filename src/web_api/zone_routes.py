@@ -24,7 +24,7 @@ from ..knowledge_access import AccessDenied
 from ..csit_integration_v1.zones import PAGE_KEY, UNCLASSIFIED, ZONE_BY_ID, search_names
 from ..wifi8 import feedback, progress, userfiles
 from ..zone_pages import views
-from ..zone_pages.agent import TaskStore, ZoneAgent, FOLLOWUP
+from ..zone_pages.agent import TaskStore, ZoneAgent, continues_question
 from ..zone_pages.catalog import ZoneCatalog
 from ..zone_pages.digest import DigestService
 from ..zone_pages.stats import ReportStats
@@ -278,11 +278,10 @@ class AgentBody(BaseModel):
 
 
 def _previous_answer(store,body,owner,zone_label):
-    if not (FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:])):return None
     for turn in reversed(body.history[-6:]):
         if turn.role=='assistant' and turn.task_id:
             value=store.get(turn.task_id,owner=owner)
-            return value if value and value.get('_authority_zone')==zone_label and value.get('status')=='completed' else None
+            return value if value and value.get('_authority_zone')==zone_label and value.get('status')=='completed' and continues_question(body.question,value) else None
     return None
 
 
@@ -304,7 +303,7 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
         complete = custom if custom is not None else _complete()     # custom: the model the asker chose (already checked against the zone's policy)
         from ..zone_pages.conversation import history_context
         trusted=history_context(store,body,owner,zone_label) if body.conversation_id else []
-        previous=trusted[-1] if trusted and (FOLLOWUP.search(body.question.strip()) or any(t.continuation for t in body.history[-2:])) else None
+        previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else None
         if not body.conversation_id:previous=_previous_answer(store,body,owner,zone_label)
         agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete)
         result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
@@ -619,7 +618,7 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
             store=TaskStore(_redis())
             from ..zone_pages.conversation import history_context
             trusted=history_context(store,body,owner,label) if body.conversation_id else []
-            previous=trusted[-1] if trusted and FOLLOWUP.search(body.question.strip()) else _previous_answer(store,body,owner,label) if not body.conversation_id else None
+            previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else _previous_answer(store,body,owner,label) if not body.conversation_id else None
             complete=custom if custom is not None else _complete()
             result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
                 task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous,trusted_history=trusted)

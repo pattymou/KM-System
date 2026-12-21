@@ -5,7 +5,7 @@ import os
 import time
 import uuid
 from ..knowledge_access import AccessDenied, current_access, subject_stamp
-from .agent import RESULT_TTL, FOLLOWUP, grams
+from .agent import RESULT_TTL, continues_question, resets_context, grams
 
 
 def _digest(value):
@@ -74,7 +74,6 @@ def history_context(store, body, owner, zone):
     selected = []
     query = grams(body.question)
     ids = list(dict.fromkeys(t.task_id for t in body.history if t.role == 'assistant' and t.task_id))[-8:]
-    followup = bool(FOLLOWUP.search(body.question.strip()))
     remaining = 6000  # conservative UTF-8/character bound inside the existing model budget
     for task in reversed(ids):
         try:
@@ -90,6 +89,8 @@ def history_context(store, body, owner, zone):
         if value.get('conversation_id') != body.conversation_id:
             continue
         # Explicit topic changes do not pull unrelated old answers into the prompt.
+        if resets_context(body.question,value):continue
+        followup=continues_question(body.question,value)
         if not followup and not query.intersection(grams(value.get('question', ''))):
             continue
         if remaining < 300:

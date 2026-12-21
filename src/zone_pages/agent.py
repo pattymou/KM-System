@@ -256,6 +256,45 @@ def evidence_state(kind, answer=''):
 
 
 FOLLOWUP = re.compile(r'^(?:那|它|他|這|該|剛|前|再|還有|比較一下|what about|and |then )',re.I)
+
+
+def question_key(value):
+    return re.sub(r'[\W_]+','',str(value).casefold())
+
+
+def resets_context(question, previous):
+    if re.match(r'^\s*(?:換個|切換|改談|新主題|new topic|switch to)',question,re.I):return True
+    if str(previous.get('stop_reason','')).startswith('clarification'):return False
+    from .relevance import model_identifiers
+    current=set(model_identifiers(question))
+    prior=set(model_identifiers(previous.get('_retrieval_question') or previous.get('question','')))
+    return bool(current-prior and not re.search(r'比較|差異|差距|\b(?:compar\w*|versus|vs)\b',question,re.I))
+
+
+def continues_question(question, previous):
+    """Resolve only linguistic continuations or a server-issued suggestion.
+
+    An explicit new identifier resets scope unless comparison is requested.
+    Callers must reauthorize the server result before consuming its evidence.
+    """
+    if not previous:return False
+    if resets_context(question,previous):return False
+    suggestions=previous.get('extension',{}).get('followups',[])
+    return bool(FOLLOWUP.search(question.strip()) or
+                (len(question)<=120 and re.search(r'呢[？?。\s]*$',question)) or
+                question_key(question) in {question_key(q) for q in suggestions} or
+                (str(previous.get('stop_reason','')).startswith('clarification') and len(question)<=80))
+
+
+def novel_followups(questions, question, history):
+    seen={question_key(question),*(question_key(v.get('question','')) for v in history)}
+    selected=[]
+    for value in questions:
+        key=question_key(value)
+        if key and key not in seen:
+            selected.append(value);seen.add(key)
+    return selected[:3]
+
 NUMERIC = re.compile(r'平均|中位|最大|最小|百分位|成功率|通過率|數值|數據|通道|channel|統計|趨勢|吞吐|throughput|latency|benchmark|\bRCA\b',re.I)
 METADATA = re.compile(r'文件版本|目前版本|處理狀態|入庫狀態|處理進度|document version|ingestion status',re.I)
 DIRECT = re.compile(r'原文|逐字|直接引用|不要分析',re.I)
@@ -498,9 +537,10 @@ class ZoneAgent:
         history=trusted_history or []
         for value in history:revalidate_result(value)
         emit({'type':'tool','label':'辨識問題'})
-        previous=trusted_previous if trusted_previous and (FOLLOWUP.search(question) or (str(trusted_previous.get('stop_reason','')).startswith('clarification') and len(question)<=80)) else None
+        previous=trusted_previous if continues_question(question,trusted_previous) else None
         if previous:revalidate_result(previous)
-        asked=(previous['question'][:500]+'\n接續問題：'+question) if previous else question
+        # Retain a bounded resolved subject across more than two turns.
+        asked=((previous.get('_retrieval_question') or previous['question'])[:1000]+'\n接續問題：'+question) if previous else question
         plan=query_strategy(asked,numeric_available=with_stats,complete=self.planner_complete,now=self.wall_clock(),attachments=bool(file_records))
         from .time_context import time_context
         plan['time_context']=time_context(question,now=self.wall_clock(),previous=previous.get('time_context') if previous else None)
@@ -600,6 +640,8 @@ class ZoneAgent:
                 compiled_used+=1
         if previous:
             passages+=previous.get('_authority_passages',[])[:3]
+        # A repeated search must not assign multiple S numbers to the same passage.
+        passages=list({(p['revision_id'],json.dumps(p.get('source_reference'),sort_keys=True),p['content']):p for p in passages}.values())
         if plan['metadata'] and self.metadata_search is not None:
             budget.check()
             passages=executor.call('metadata',{},lambda:self.metadata_search([h['doc'] for h in hits]))+passages
@@ -715,7 +757,9 @@ class ZoneAgent:
         for hit in hits:
             access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
         access.revalidate()
+        followups=novel_followups(followups,question,history+([previous] if previous else []))
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
+                  '_retrieval_question':asked[:2000],
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
                   '_authority_passages':passages[:PASSAGES], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
                   'fact_extraction':fact,'citation_repair':citation_repair,

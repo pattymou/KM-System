@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "data_policy": "僅引用既有 DEV 文件；題目及驗收條件不載入正式回答邏輯。真人與離線結果分開。",
+  "scenarios": [
+    {"id":"single_document","priority":"P0","tests":["test_generic_properties"],"zone":"equipment","turns":["請整理 Chariot 的操作流程、測試參數及注意事項。"],"checks":["引用內容支持答案","不虛構設定"]},
+    {"id":"paraphrase","priority":"P0","tests":["test_core_engine.RetrievalRelevanceTests"],"zone":"wifi","turns":["Wi-Fi Multi-Link Operation 與 MLO 的基本原理是什麼？"],"checks":["縮寫與全稱找到相關證據","不靠通用領域詞誤配"]},
+    {"id":"numeric_table","priority":"P0","tests":["test_citation_binding"],"zone":"verification","turns":["請列出 DEV-A100 的 DL、UL Throughput、TRP、TRS 與文件來源。"],"checks":["數值及單位正確","逐格引用有效"]},
+    {"id":"product_comparison","priority":"P0","tests":["test_engineering_answer_depth","test_engineering_query_regressions.EngineeringRelevanceTests"],"zone":"verification","turns":["比較 DEV-A100 與 DEV-B200 的工程數據及 DL 700 Mbps 驗收結果。"],"checks":["原始來源依當前權限可讀","精簡四段","不預設列完整公式"]},
+    {"id":"cross_document","priority":"P1","tests":["test_graph_answer"],"zone":"verification","turns":["整合已授權產品報告與相關技術指南，說明測試結果能支持哪些工程判斷。"],"checks":["推論與事實分開","指南適用範圍正確"]},
+    {"id":"missing_partial","priority":"P0","tests":["test_engineering_query_regressions.EngineeringAgentTests","test_core_engine.CoreEngineTests","test_core_engine.GeneralSourceFallbackTests"],"zone":"verification","turns":["ZZ-KM-9999 的實測結果是什麼？"],"checks":["沒有產品證據時拒絕編造","部分證據說明缺口","一般知識依原政策標示"]},
+    {"id":"zone_scope","priority":"P0","tests":["test_phase2_retrieval","test_phase2_browse.BrowseTests.test_catalogue_counts_and_facets_exclude_foreign_and_relabelled_sources","test_phase2_browse.BrowseTests.test_same_source_in_two_existing_indexes_counts_once_but_both_are_searchable","test_phase2_browse.BrowseTests.test_search_applies_selected_sources_and_classification_before_retrieval"],"zone":"mobile","turns":["請整理 NR 訊號品質指南，並比較可授權的跨專區測試方法。"],"checks":["跨專區仍驗權","拒絕時不透露來源中繼資訊"]},
+    {"id":"multi_turn","priority":"P1","tests":["test_generic_dialogue.DialogueTests.test_third_turn_preserves_resolved_subject","test_generic_dialogue.DialogueTests.test_ellipsis_without_prefix_resolves_previous_subject"],"zone":"equipment","turns":["請整理 Chariot 的操作流程。","測試限制呢？","那如何驗證？"],"checks":["第三輪保留主詞","每輪重驗 ACL"]},
+    {"id":"extension","priority":"P2","tests":["test_generic_dialogue.DialogueTests.test_extension_and_manual_question_use_the_same_retrieval_context","test_generic_dialogue.DialogueTests.test_followups_do_not_repeat_current_or_previous_questions"],"zone":"equipment","turns":["請整理 iPerf3 測試方法。","點擊伺服器實際回傳的延伸問題，再手動輸入相同問題比較。"],"checks":["手動與點擊使用相同上下文","延伸問題有新增價值"]},
+    {"id":"topic_switch","priority":"P1","tests":["test_generic_dialogue.DialogueTests.test_new_explicit_identifier_drops_previous_passages","test_conversation_stability"],"zone":"verification","turns":["請整理 DEV-A100 測試結果。","那 ZZ-KM-9999 的結果呢？"],"checks":["新產品不沿用舊產品數值","無證據正確拒答"]},
+    {"id":"user_acl","priority":"P0","tests":["test_access.AccessTests"],"zone":"verification","turns":["分別由既有合法同部門及不同部門測試身分查詢同一份產品報告。"],"checks":["身分來源與部門由權威決定","拒絕不透露文件存在"]},
+    {"id":"revocation","priority":"P0","tests":["test_phase4_rag.RagTests","test_phase4_rag.SourceCitationTests"],"zone":"verification","turns":["以既有撤權測試流程重查先前問題及原始引用；本工具不變更真實權限。"],"checks":["撤權後答案及原文不可取得","無未授權內容進模型"]},
+    {"id":"citation_identity","priority":"P0","tests":["test_citation_binding","test_engineering_answer_depth"],"zone":"verification","turns":["請比較兩份目前可讀的產品原始文件，逐項標示來源。"],"checks":["每個 S 編號存在","原文可開啟且內容相符","文件 ID 與版本一致"]}
+  ],
+  "holdout": [
+    {"id":"holdout_wording","zone":"equipment","turns":["請從 iPerf3 文件指出流量測試有哪些限制。","哪些條件需要保持一致呢？"],"checks":["不重複前答","引用支持建議前提"]},
+    {"id":"holdout_switch","zone":"mobile","turns":["NR 訊號品質測試應觀察哪些指標？","改談 Wi-Fi MLO 的運作原理。"],"checks":["新主題不帶舊量測","跨專區僅依授權證據"]}
+  ]
+}
