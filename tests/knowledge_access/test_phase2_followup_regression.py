@@ -42,6 +42,15 @@ class ContinuationQueries(unittest.TestCase):
             self.assertIn('qdrant',query_plan(q,complete=complete)['tools'])
         complete.assert_not_called()
 
+    def test_current_english_question_wins_over_resolved_chinese_context(self):
+        agent=ZoneAgent(None,None)
+        for current,english in [('What limitations still apply?',True),
+                                ('Please distinguish document facts from inference.',True),
+                                ('請用文件說明 What-if 條件。',False),('OrionScope',False)]:
+            with self.subTest(current=current):
+                messages=agent._messages('設備','OrionScope 操作流程\n接續問題：'+current,[],[],response_question=current)
+                self.assertEqual('Response language: English' in messages[0]['content'],english)
+
 
 class TemplateCells(unittest.TestCase):
     def test_empty_form_slots_are_not_document_facts(self):

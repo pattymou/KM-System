@@ -37,7 +37,7 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
 7. 回答最後另起一行，以「追問：」開頭，列出最多三個相關的追問，用「｜」分隔；沒有就省略這一行。
-引用格式補充：同一段的每一句（包含工程推測、前提、結論與證據缺口）各自在句號前附引用，不以段末引用支持前面已結束的句子。工程推測的標示、引用支持的已知前提與有限判斷寫在同一句，並明示仍待驗證；不能因缺少實測就省略使用者要求的有限推論，也不能將推論冒充文件原文。避免另起無引用的斷言小標；將其與有引用的說明合併，保留必要的四段結構。待填表格的建議性質與文件未提供設定的限制，也合併為有依據的一句說明。
+引用格式補充：同一段的每一句（包含工程推測、前提、結論與證據缺口）各自在句號前附引用，不以段末引用支持前面已結束的句子。工程推測的標示、引用支持的已知前提與有限判斷寫在同一句，並明示仍待驗證；不能因缺少實測就省略使用者要求的有限推論，也不能將推論冒充文件原文。避免另起無引用的斷言小標；將其與有引用的說明合併，保留必要的四段結構。待填表格的建議性質與文件未提供設定的限制，也合併為有依據的一句說明。沒有可驗算公式時，省略數值推導段落，以一般文字及引用說明證據缺口；「數值推導：」只能用於完整數字公式，不可接「無法計算」等敘述。提問中的條件只作待確認假設，不是文件事實；需要討論時和有引用的文件限制合併說明，不獨立照抄為已驗證事實。
 8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。預設用「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」四段呈現；表格保留完整原始數值與逐格引用，並整合主要差異、適合比較的量化推導、驗收門檻及結果。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時列出來源已提供的門檻餘裕與判定；相對門檻百分比等原文沒有的新推導，只有具備下列可驗算公式或後端計算證據時才可列出，不得冒充原始文件數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一次回答完成分析，不只列數據或泛稱重測：
 - 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
@@ -415,7 +415,7 @@ class ZoneAgent:
         result['evidence_summary']['general_knowledge']=True
         return result
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False) -> list[dict]:
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None) -> list[dict]:
         context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}，{p.get('evidence_kind','document_fact')}）\n{passage_evidence(p)}" for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
@@ -426,6 +426,11 @@ class ZoneAgent:
             turns.extend([{'role':'user','content':value['_context_question']},
                           {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
+        # The current question, rather than Chinese sources/resolved history,
+        # controls clear English requests; unspecified/mixed requests keep the default.
+        language_question=question if response_question is None else response_question
+        if not re.search(r'[一-鿿]',language_question) and re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can)\b',language_question,re.I):
+            system+='\nResponse language: English. Answer the current question in English even when the sources and prior turns are Chinese; preserve source identifiers and units.'
         if product_analysis:system+='\n'+PRODUCT_ANALYSIS
         if product_analysis_detail and product_analysis:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
@@ -483,6 +488,7 @@ class ZoneAgent:
             candidate,removed,verified=pruned
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
+                  '沒有可驗算公式時，刪除數值推導標籤，以有引用的一般文字說明缺口，不把無法計算寫成公式。使用者描述的狀態僅是待確認假設，不獨立改寫為無引用或已由文件證實的事實。'
                   '仍須回答原問題；已標為待驗證且具有可引用前提的有限推論，應逐句補足其前提引用及限制，不能一律刪成文件不足。無可引用前提的推論仍須移除。'
                   '保留原草稿的產出形式；待填表格須保留欄位與空白紀錄格，不能改成流程摘要或只列已知設定。有內容的資料格逐格引用，未提供的設定與紀錄仍用「—」，不補造或預填結果。'
                   '保留可核對的前提與結論；移除無依據前提後，不得留下找不到指涉的「上述／因此／這是」等結論，應完整改寫為證據缺口。'
@@ -737,7 +743,7 @@ class ZoneAgent:
             product_request=bool(re.search(r'比較|差異|差距|分析|評估|風險|公式|計算|推導|算式|詳細|展開|\b(?:compar\w*|versus|analysis|assess\w*|formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I))
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and product_request)
             product_analysis_detail=(product_analysis and bool(re.search(r'公式|計算方式|計算過程|推導|算式|詳細|展開|\b(?:formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I)))
-            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail)
+            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
             reply = self.complete(messages)
             if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):
                 general_generated=True
