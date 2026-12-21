@@ -192,7 +192,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
         proof=_verified_derivation(REF.sub('',claim),{(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)})
         if proof:proofs.append((frozenset(valid(claim)),plain(proof['result']),proof['unit']))
-    missing=[];values=[];derived=0;bad_derivations=[]
+    missing=[];values=[];derived=0;bad_derivations=[];bad_comparisons=[]
     for claim,analysis_claim in zip(claims,analysis_claims):
         text=REF.sub('',re.sub(r'^\s*\d+(?:[.)]\s+|、\s*)','',claim))
         hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
@@ -216,16 +216,33 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             pairs.add((plain(calculation['result']),calculation['unit']))
         elif DERIVATION_LABEL.match(text):
             bad_derivations.append(text)
+        # A citation proves the operands, not a generated ordering claim.
+        # Keep collective metric judgments conservative; validate only explicit
+        # adjacent quantities, without guessing implied operands or spec direction.
+        if pairs and re.search(r'、|[/／]|\band\b',text,re.I) and re.search(r'(?:均|皆|都|\ball\b|\bboth\b)\s*(?:高於|低於|大於|小於|較高|較低|higher|lower|above|below)',text,re.I):
+            bad_comparisons.append(text)
+        quantities=list(unit.finditer(text))
+        for left,right in zip(quantities,quantities[1:]):
+            middle=text[left.end():right.start()]
+            order=re.fullmatch(r'\s*[,，]?\s*(?:(?:is|was|are|were)\s+)?(不高於|不低於|高於|低於|大於|小於|not higher than|not lower than|higher than|lower than|above|below)\s*(?:[A-Za-z][A-Za-z0-9_-]*\s*)?',middle,re.I)
+            if not order:continue
+            from decimal import Decimal,InvalidOperation
+            try:a,b=Decimal(left[1]),Decimal(right[1])
+            except InvalidOperation:
+                bad_comparisons.append(text);continue
+            op=order[1].lower()
+            expected=a<=b if op in {'不高於','not higher than'} else a>=b if op in {'不低於','not lower than'} else a>b if op in {'高於','大於','higher than','above'} else a<b
+            if normalize_unit(left[2])!=normalize_unit(right[2]) or not expected:bad_comparisons.append(text)
         for number in numeric.findall(text):
             values.append(number)
             if plain(number) not in available:missing.append(number)
         for number,suffix in unit.findall(text):
             if (plain(number),normalize_unit(suffix)) not in pairs:missing.extend([number,number+' '+suffix])
     missing=list(dict.fromkeys(missing))
-    return {"status":"insufficient" if unsupported or missing or bad_derivations else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
+    return {"status":"insufficient" if unsupported or missing or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
                         "values_verified": sum(1 for v in values if v not in missing), "values_not_found": sum(1 for v in values if v in missing),
                         "similarity_enabled": False, "derivations_verified":derived, "sources": {"wfa": n_sources, "current": n_current, "total": n_sources}},
-            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]}
+            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]+[{"kind":"unverified_comparison","text":v} for v in list(dict.fromkeys(bad_comparisons))[:10]]}
 
 
 def passage_evidence(passage):
@@ -488,6 +505,7 @@ class ZoneAgent:
             candidate,removed,verified=pruned
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
+                  '數值高低須逐指標核對帶正負號的原值與相同單位，不將混合指標概括成均高於或均低於；無法逐值確認時只列原值及限制，不推定規格方向或優劣。'
                   '沒有可驗算公式時，刪除數值推導標籤，以有引用的一般文字說明缺口，不把無法計算寫成公式。使用者描述的狀態僅是待確認假設，不獨立改寫為無引用或已由文件證實的事實。'
                   '仍須回答原問題；已標為待驗證且具有可引用前提的有限推論，應逐句補足其前提引用及限制，不能一律刪成文件不足。無可引用前提的推論仍須移除。'
                   '保留原草稿的產出形式；待填表格須保留欄位與空白紀錄格，不能改成流程摘要或只列已知設定。有內容的資料格逐格引用，未提供的設定與紀錄仍用「—」，不補造或預填結果。'

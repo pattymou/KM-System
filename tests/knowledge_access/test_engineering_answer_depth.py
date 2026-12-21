@@ -63,6 +63,21 @@ class EngineeringGroundingTests(unittest.TestCase):
         self.assertEqual(result['status'],'source_referenced')
         self.assertEqual(result['summary']['derivations_verified'],0)
 
+    def test_signed_inline_comparisons_follow_numeric_order(self):
+        sources={'S1':'Orion -4 dBm；Nova -2 dBm；Bias 1.2 V。'}
+        for text,expected in [('Orion -4 dBm 低於 Nova -2 dBm。[S1]','source_referenced'),
+                              ('Orion -4 dBm 高於 Nova -2 dBm。[S1]','insufficient'),
+                              ('Orion -4 dBm is lower than Nova -2 dBm。[S1]','source_referenced'),
+                              ('Orion -4 dBm 不低於 Nova -2 dBm。[S1]','insufficient'),
+                              ('Orion -4 dBm 高於 Bias 1.2 V。[S1]','insufficient')]:
+            with self.subTest(text=text):self.assertEqual(self.check(text,sources)['status'],expected)
+
+    def test_collective_metric_order_needs_individual_comparisons(self):
+        for text in ['Orion 的 DL、UL、Bias 均高於 Nova。[S1]',
+                     'DL and UL are both higher than the other device.[S1]']:
+            with self.subTest(text=text):
+                self.assertEqual(self.check(text)['status'],'insufficient')
+
     def test_engineering_judgment_reuses_only_verified_same_source_results(self):
         formula='數值推導：(850 - 700) / 700 * 100 = 21.43 % [S1]'
         answer=formula+'\n## 綜合判斷\n門檻餘裕 21.43 %。[S1]'
