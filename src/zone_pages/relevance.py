@@ -32,7 +32,12 @@ def identifiers_match(query, content, title=''):
 
 
 def relevance(query, content, title='', semantic_score=None):
-    latin,han=tokens(query);text=(str(title)+' '+str(content)).casefold();words=re.findall(r'[a-z]+',text)
+    # Generated PDF locations identify evidence but are not its subject matter.
+    # A request for a "table" or "source" must not match an unrelated passage
+    # solely through page-*-table-* or asset://pdf/source-* metadata.
+    latin,han=tokens(query)
+    text=re.sub(r'asset://pdf/\S+|\bpage-\d+-table-\d+\b',' ',str(title)+' '+str(content),flags=re.I).casefold()
+    words=re.findall(r'[a-z]+',text)
     acronyms={''.join(words[i:i+n][j][0] for j in range(n)) for n in (2,3,4,5) for i in range(max(0,len(words)-n+1))}
     matched=lambda t:bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',text)) or t in acronyms
     anchors=[t for t in latin if t not in DOMAINS and not re.fullmatch(r'(?:wi-?fi|wlan|lte|nr|pon|docsis)[0-9.]*',t)]

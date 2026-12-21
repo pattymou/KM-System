@@ -185,6 +185,16 @@ class RetrievalRelevanceTests(unittest.TestCase):
         self.assertFalse(relevance('XYZ 原理','WiFi Speedtest')['accepted'])
         self.assertTrue(relevance('Handover 基本原理','5G Handover mobility')['accepted'])
 
+    def test_generated_table_locations_cannot_satisfy_a_question_subject(self):
+        query='Can I reuse a table for OrionScope and NovaTool?'
+        self.assertFalse(relevance(query,'page-9-table-12\nUnrelated antenna calibration',semantic_score=.99)['accepted'])
+        self.assertTrue(relevance(query,'OrionScope and NovaTool comparison table')['accepted'])
+
+    def test_generated_pdf_asset_paths_are_not_evidence_anchors(self):
+        query='OrionScope source evidence'
+        self.assertFalse(relevance(query,'asset://pdf/source-synthetic/pages/page-001.png\nUnrelated facts',semantic_score=.99)['accepted'])
+        self.assertTrue(relevance(query,'OrionScope source evidence is documented')['accepted'])
+
     def test_source_denial_does_not_reveal_restricted_document_presence(self):
         for key,g in list(self.grants.items()):self.grants[key]=replace(g,source_allows=False)
         with knowledge_scope(self.context(subject('RD-A'))):
