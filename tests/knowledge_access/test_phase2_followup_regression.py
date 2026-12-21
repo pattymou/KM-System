@@ -27,7 +27,7 @@ class ContinuationQueries(unittest.TestCase):
 
     def test_format_request_is_a_continuation_without_a_named_format_map(self):
         prior={'question':'OrionScope 操作流程','extension':{'followups':[]}}
-        for question in ['是否要我再整理成可直接填寫的欄位格式？','請轉成可以填寫的表格','Please convert this into a checklist']:
+        for question in ['是否需要整理成實際設定檢查表？','是否要我再整理成可直接填寫的欄位格式？','請轉成可以填寫的表格','Please convert this into a checklist']:
             with self.subTest(question=question):self.assertTrue(continues_question(question,prior))
         self.assertFalse(continues_question('改談別的主題',prior))
         self.assertFalse(continues_question('請整理 NEW-482 的欄位格式',prior))
