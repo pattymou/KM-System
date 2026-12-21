@@ -60,6 +60,15 @@ class RepairCoherence(unittest.TestCase):
     setUp=fixtures.RagTests.setUp
     run_answer=binding.RepairBinding.run_answer
 
+    def test_citation_repair_cannot_replace_a_form_with_a_summary(self):
+        self.hit['chunk']['content']='Mode: TCP'
+        first='| 欄位 | 設定 | 紀錄 |\n|---|---|---|\n| 模式 | TCP | — |'
+        result=self.run_answer([first,'模式 TCP。[S1]'])
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(result['answer_main'],first)
+        self.assertEqual(result['citation_repair']['status'],'rejected')
+        self.assertEqual(result['grounding']['status'],'insufficient')
+
     def test_pruned_premise_cannot_leave_an_orphaned_conclusion(self):
         first='未提供依據的因果前提。\n\n上述推論仍需驗證。[S1]'
         result=self.run_answer([first,'Bias: 1.8 V。[S1]文件缺少對照量測，無法確認原因。[S1]'])

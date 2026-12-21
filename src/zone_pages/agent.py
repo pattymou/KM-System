@@ -443,6 +443,7 @@ class ZoneAgent:
     def _repair_citations(self, reply, passages, messages, budget):
         """One optional correction, inside the existing model/time/input budgets."""
         from ..web_api.openai_compatible_client import RagBudgetExceeded
+        form_slot=re.compile(r'\|[ \t]*(?:—|待填|□|☐)[ \t]*(?=\|)')
         checked=citation_check(reply,passages)
         diagnostic={'status':'not_needed','attempted':False,'initial':checked}
         if checked['status']!='insufficient':return reply,diagnostic
@@ -483,6 +484,7 @@ class ZoneAgent:
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
                   '仍須回答原問題；已標為待驗證且具有可引用前提的有限推論，應逐句補足其前提引用及限制，不能一律刪成文件不足。無可引用前提的推論仍須移除。'
+                  '保留原草稿的產出形式；待填表格須保留欄位與空白紀錄格，不能改成流程摘要或只列已知設定。有內容的資料格逐格引用，未提供的設定與紀錄仍用「—」，不補造或預填結果。'
                   '保留可核對的前提與結論；移除無依據前提後，不得留下找不到指涉的「上述／因此／這是」等結論，應完整改寫為證據缺口。'
                   '表頭含數值或門檻也須在同格引用；可改用無數值欄名，將門檻放回已引用的資料格。'
                   '每個事實句、比較表的每個資料儲存格各自附引用，不借用相鄰格或下一段的引用。'
@@ -512,6 +514,9 @@ class ZoneAgent:
         if pruned:
             candidate,removed,final=pruned
             diagnostic.update(removed_segments=removed,final=final)
+        if form_slot.search(reply) and not form_slot.search(candidate):
+            diagnostic.update(status='rejected',reason='form_slots_removed')
+            return reply,diagnostic
         if candidate.strip() and final['status']=='source_referenced' and not final['flagged']:
             diagnostic['status']='corrected';return candidate,diagnostic
         diagnostic['status']='rejected';return reply,diagnostic
