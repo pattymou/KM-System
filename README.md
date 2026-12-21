@@ -1,5 +1,13 @@
 # KM 專案公開接手資訊
 
+## 長期接續入口（2026-12-21）
+
+目前為 Owner 六階段路線圖的第二階段，整體 PARTIAL。每次新聊天室、Codex、Gemini 或其他 AI 工作階段，先讀 [KM_ROADMAP.md](KM_ROADMAP.md)（方向／完成條件）、本機 `PROJECT_MEMORY.md`（架構／決策／歷史）及 [KM_QA_STATUS.md](KM_QA_STATUS.md)（目前版本／驗收／下一步），再遵守 [開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)。下方有日期的功能及 Phase 紀錄是歷史範圍，不代表目前驗收或 Runtime。
+
+完整專案記憶維持本機專用、不公開、不強制加入 Git。新 checkout 缺少該檔時，以本 README、上述兩份版控文件及權威規範建立本機記憶，至少記錄背景、原系統接續原則、架構／權限、Owner 決策、工作區／環境、發布約束及歷史索引；私有證據未取得就標記缺件，不從舊提交還原內部紀錄或猜測環境。公開文件只連結本機記憶，不能因此假定新 checkout 已具有完整私有歷史。
+
+本次三份長期文件整理為文件專用提交；文件 HEAD 與應用 Runtime 可合理不同，不需重新部署。正式資料庫以 Owner 本次確認的乾淨起點為準，舊快照移植提案僅保留追溯。
+
 ## 目前開發狀態（2026-12-04）
 
 接續既有 KM 架構、Shared Identity、CSIT 權威來源與既有資料庫。來源可驗證的舊圖譜、全域搜尋與匯出已適配共用來源 ACL；TestReport V2 支援既有註冊工作簿模板及標記式 PDF，跨庫寫入完成後原子切換應用可見版本。
