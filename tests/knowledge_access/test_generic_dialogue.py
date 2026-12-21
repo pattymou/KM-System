@@ -69,3 +69,17 @@ class DialogueTests(unittest.TestCase):
         self.model.reset_mock()
         with self.assertRaises(AccessDenied):self.ask('那限制呢',first)
         self.model.assert_not_called()
+
+    def test_followup_after_switch_excludes_older_product_thread(self):
+        from src.zone_pages.conversation import history_context
+        from src.web_api.zone_routes import AgentBody,Turn
+        import uuid
+        cid=str(uuid.uuid4());store=TaskStore(fixtures.Redis())
+        ids=[]
+        for name in ['ORION-47','ADC-902']:
+            value=self.ask(name+' 操作流程')
+            value.update(conversation_id=cid,question=name+' 操作流程',_retrieval_question=name+' 操作流程')
+            task=str(uuid.uuid4());store.save(task,value);ids.append(task)
+        body=AgentBody(question='那限制呢',conversation_id=cid,history=[Turn(role='assistant',task_id=t,content='') for t in ids])
+        context=history_context(store,body,{'user_id':'u'},'設備')
+        self.assertEqual([v['question'] for v in context],['ADC-902 操作流程'])

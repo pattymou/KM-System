@@ -88,6 +88,9 @@ def history_context(store, body, owner, zone):
             continue
         if value.get('conversation_id') != body.conversation_id:
             continue
+        # A pronoun applies to the current thread, not every older subject.
+        if selected and resets_context(selected[0].get('_retrieval_question') or selected[0].get('question',''),value):
+            break
         # Explicit topic changes do not pull unrelated old answers into the prompt.
         if resets_context(body.question,value):continue
         followup=continues_question(body.question,value)
