@@ -430,7 +430,7 @@ class ZoneAgent:
         # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
         if not re.search(r'[一-鿿]',language_question) and re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can)\b',language_question,re.I):
-            system+='\nResponse language: English. Answer the current question in English even when the sources and prior turns are Chinese; preserve source identifiers and units.'
+            system+='\nResponse language: English by default for this question; honor any language explicitly requested in the current question. Source and prior-turn languages do not determine the response language; preserve source identifiers and units.'
         if product_analysis:system+='\n'+PRODUCT_ANALYSIS
         if product_analysis_detail and product_analysis:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
