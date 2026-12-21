@@ -36,7 +36,9 @@ class ContinuationQueries(unittest.TestCase):
     def test_explicit_document_evidence_does_not_spend_a_classification_call(self):
         from src.zone_pages.planning import query_plan
         complete=Mock(side_effect=AssertionError('unnecessary classifier'))
-        for q in ['請區分文件依據與仍待量測的推論。','Please distinguish document evidence from inference.']:
+        for q in ['請區分文件依據與仍待量測的推論。','Please distinguish document evidence from inference.',
+                  '請把 OrionScope 文件事實和待驗證推論分開。',
+                  'Separate document facts from hypotheses for OrionScope.']:
             self.assertIn('qdrant',query_plan(q,complete=complete)['tools'])
         complete.assert_not_called()
 
