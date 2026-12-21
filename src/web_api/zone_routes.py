@@ -208,7 +208,7 @@ async def zone_document_download(zone: str,revision_id: str,request: Request):
     def download():
         from ..knowledge_access import current_access,AccessDenied
         from ..csit_access import authority_client
-        from ..csit_integration_v1.doclib_client import V2_DOWNLOAD_PATHS
+        from ..csit_integration_v1.source_paths import V2_DOWNLOAD_PATHS
         doc=_doc(names,revision_id);context=current_access()
         ref=context.references[(doc['_source_key'],doc['revision_id'])]
         context.require(doc['_source_key'],doc['revision_id'])

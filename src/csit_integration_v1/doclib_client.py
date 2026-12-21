@@ -5,6 +5,7 @@ from urllib.parse import quote
 import httpx
 from .client import CsitIntegrationClient, response_error
 from .errors import IntegrationError
+from .source_paths import V2_DOWNLOAD_PATHS
 
 DOWNLOAD_PATH="/api/integrations/km/v1/document-library/files/{id}/content"
 INGESTION_STATUS_PATH="/api/integrations/km/v1/document-library/ingestion-status"
@@ -24,12 +25,6 @@ EQUIPMENT_AGGREGATE_409_CODES={"feature_disabled","callback_id_conflict","stale_
 V1_DELETION_KINDS=("deletion",)
 V1_DELETION_SCOPE="csit.km.deletion-status.write"
 CORRELATION_PATH="/api/integrations/km/v2/test-report-correlations/{event_id}"
-# Authorised GET by source type; the payload downloadUrl is never followed.
-V2_DOWNLOAD_PATHS={"VerificationApplicationAttachment":"/api/integrations/km/v1/documents/{id}/versions/{version}/content",
-    "TestReport":"/api/integrations/km/v1/documents/{id}/versions/{version}/content",
-    "VendorFile":"/api/integrations/km/v1/vendor-files/{id}/content",
-    "EquipmentAttachment":"/api/integrations/km/v1/equipment-documents/{id}/content",
-    "DocumentLibraryFile":"/api/integrations/km/v1/document-library/files/{id}/content"}
 
 def conflict_detail(r):
     """Short, safe reason from a CSIT 409 body (only error / code / title / detail / message strings, 120 chars each), for the WARNING log."""
