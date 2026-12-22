@@ -600,9 +600,11 @@ class ZoneAgent:
         from ..keeper import routing
         plan['response_strategy']=response_strategy(question)
         definition=bool(re.search(r'定義|原理|概念|是什麼|\b(?:definition|principle|what is)\b',question,re.I))
-        prior_intent=previous.get('query_plan',{}).get('product_evidence_intent','none') if previous else 'none'
-        intent=routing.product_evidence_intent(question,product_context=not definition and (prior_intent!='none' or '產品驗證專區' in [zone_label,*zone_names]))
-        if intent=='none' and previous and not definition and plan['response_strategy']['mode'] in {'confirmation','limitations','followup','format'}:intent=prior_intent
+        product_zone='產品驗證專區' in [zone_label,*zone_names]
+        prior_intent=previous.get('query_plan',{}).get('product_evidence_intent') if previous else None
+        if prior_intent is None:prior_intent=routing.product_evidence_intent(previous['question'],product_context=product_zone) if previous else 'none'
+        intent=routing.product_evidence_intent(question,product_context=not definition and (prior_intent!='none' or product_zone))
+        if intent in {'none','data'} and prior_intent!='none' and previous and not definition and plan['response_strategy']['mode'] in {'confirmation','limitations','followup','format'}:intent=prior_intent
         plan['product_evidence_intent']=intent
         plan['requires_product_report']=intent=='formal_release'
         if previous and 'qdrant' in plan['tools']:

@@ -99,6 +99,19 @@ class ProductAttachmentTests(unittest.TestCase):
             r=agent.answer(task_id='new-topic',question='新的 WiFi 測試方法是什麼？',**args)
             self.assertNotIn('user_condition',[p.get('evidence_kind') for p in r.get('_authority_passages',[])])
 
+    def test_prior_runtime_cache_is_reclassified_without_losing_formal_followup_gate(self):
+        with knowledge_scope(self.attachment_scope()):
+            store=TaskStore(fixtures.Redis());self.model.return_value='ORION-X17 模擬 DL 42 Mbps。[S1]'
+            for initial,formal in [('比較 ORION-X17 與 NOVA-Y29 的 DL 測試結果',False),('確認 ORION-X17 是否可正式放行',True)]:
+                first=self.ask(initial);store.save(first['task_id'],first);first=store.get(first['task_id'])
+                first['query_plan'].pop('product_evidence_intent');first['query_plan']['requires_product_report']=True
+                self.model.reset_mock()
+                r=ZoneAgent(self.catalog,self.model).answer(task_id=str(uuid.uuid4()),zone_label='產品驗證專區',zone_names=['產品驗證專區'],
+                    question='所以這就能通過嗎？',history=[],owner={'user_id':'u'},file_records={},emit=lambda _:None,trusted_previous=first)
+                self.assertEqual(r['query_plan']['requires_product_report'],formal)
+                if formal:self.model.assert_not_called()
+                else:self.model.assert_called()
+
 
 class PartialCatalogTests(unittest.TestCase):
     def test_denied_attachment_is_filtered_but_authorized_related_part_still_answers(self):
