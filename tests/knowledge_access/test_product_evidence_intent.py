@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from src.keeper import routing
 from src.zone_pages import planning
-from src.zone_pages.agent import ZoneAgent,grounding,TaskStore
+from src.zone_pages.agent import ZoneAgent,grounding,TaskStore,citation_check
 from src.knowledge_access import knowledge_scope,AccessDenied
 from src.csit_access import ResourceRef
 from src.km_permissions import Permissions
@@ -20,6 +20,8 @@ class ProductIntentTests(unittest.TestCase):
                '確認 ORION-X17 是否可正式驗收及放行':'formal_release',
                '比較 ORION-X17 與 NOVA-Y29 的模擬 DL 數據':'comparison',
                '比較 ORION-X17 數值，不做正式放行':'comparison',
+               '比較 ORION-X17 數值，不推定正式驗收':'comparison',
+               '比較 ORION-X17 數值，不涉及正式產品放行':'comparison',
                '請說明正式驗收的概念':'none'}
         for q,intent in cases.items():
             with self.subTest(q=q):self.assertEqual(routing.product_evidence_intent(q),intent)
@@ -32,6 +34,15 @@ class ProductIntentTests(unittest.TestCase):
         self.assertEqual(len(values),1);self.assertIn('45 Mbps',values[0]);self.assertNotIn('99',values[0])
         self.assertEqual(planning.threshold_conditions('不要使用 45 Mbps 的門檻'),[])
         self.assertEqual(planning.threshold_conditions('產品數據 99 Mbps'),[])
+
+    def test_declared_threshold_cannot_be_promoted_to_measured_result(self):
+        passages=[{'content':'DL 42 Mbps。'},{'content':'假設 DL 門檻 45 Mbps。','evidence_kind':'user_condition'}]
+        self.assertEqual(citation_check('實測 DL 45 Mbps。[S2]',passages)['status'],'insufficient')
+        self.assertEqual(citation_check('本輪假設 DL 門檻 45 Mbps。[S2]',passages)['status'],'source_referenced')
+        bad='| 實測 DL |\n|---|\n|45 Mbps [S2]|'
+        good=bad.replace('實測 DL','本輪假設 DL 門檻')
+        self.assertEqual(citation_check(bad,passages)['status'],'insufficient')
+        self.assertEqual(citation_check(good,passages)['status'],'source_referenced')
 
 
 class ProductAttachmentTests(unittest.TestCase):
@@ -85,6 +96,20 @@ class ProductAttachmentTests(unittest.TestCase):
             with self.assertRaisesRegex(AccessDenied,'DEPARTMENT'):
                 self.ask('比較 ORION-X17 與 NOVA-Y29 的 DL 測試結果')
         self.model.assert_not_called()
+
+    def test_compound_question_reserves_existing_authorized_fallback_within_budget(self):
+        ref=ResourceRef(str(uuid.uuid4()),1,'DocumentLibraryFile',str(uuid.uuid4()))
+        ctx,client=fixture_context(subject(roles='CsitStaff'),{(ref.document_id,1,ref.source_type):policy(ref)})
+        self.addCleanup(client.close);ctx.register('guide','v1',ref)
+        doc={'_source_key':'guide','revision_id':'v1','title':'ORION-X17 技術指南','publisher':'文件庫','analysis_eligible':True}
+        hit={'doc':doc,'chunk':{'content':'ORION-X17 模擬 DL 42 Mbps。','location_label':'第1頁'},'score':1}
+        self.search.side_effect=lambda q,zones,**kw:[] if '產品驗證專區' in zones else [hit]
+        self.model.return_value='ORION-X17 模擬 DL 42 Mbps。[S1]'
+        with knowledge_scope(replace(ctx,permissions=Permissions(False,'user'))):
+            r=self.ask('比較 ORION-X17 與 NOVA-Y29 的 DL 測試結果；先列可確認部分，另一款不要補造。')
+        self.assertEqual(self.search.call_count,3);self.model.assert_called_once();self.assertTrue(r['citations'])
+        self.assertEqual(self.search.call_args.kwargs['filters'],{'source_type':'DocumentLibraryFile'})
+        self.assertIn('WiFi 知識專區',self.search.call_args.args[1])
 
     def test_new_threshold_replaces_prior_condition_and_new_topic_drops_it(self):
         with knowledge_scope(self.attachment_scope()):

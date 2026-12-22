@@ -60,8 +60,8 @@ def keyword_scores(question, zones):
 def product_evidence_intent(question, *, product_context=False):
     """Navigation and evidence purpose are separate from a formal release decision."""
     concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
-    formal_pattern=r'正式(?:產品)?驗收|(?:正式|產品|量產)?放行|驗收簽核|量產核准|formal acceptance|final acceptance|release approval|approve.{0,20}(?:release|production)'
-    formal=any(not re.search(r'(?:不做|不作|不判斷|不代表|不等於|不是|不涉及|不要求|無需|不要|不得作為|不得當作|不得用於|不能當作|without|not seeking|not a)\s*(?:進行|判定|做|a)?\s*$',question[max(0,m.start()-24):m.start()],re.I) for m in re.finditer(formal_pattern,question,re.I))
+    formal_pattern=r'正式(?:產品)?驗收|(?:正式)?(?:產品|量產)?放行|驗收簽核|量產核准|formal acceptance|final acceptance|release approval|approve.{0,20}(?:release|production)'
+    formal=any(not re.search(r'(?:不做|不作為|不作|不判斷|不判定|不推定|不代表|不等於|不是|不涉及|不要求|無需|不要|不得作為|不得當作|不得用於|不能當作|without|not seeking|not a)\s*(?:進行|判定|做|a)?\s*$',question[max(0,m.start()-24):m.start()],re.I) for m in re.finditer(formal_pattern,question,re.I))
     if formal and not concept:return 'formal_release'
     example=re.search(r'模擬|範例|示例|教學|synthetic|simulated|example|tutorial',question,re.I)
     real_request=re.search(r'實機|真實|正式(?:驗收|報告|放行|結果)|原始(?:測試)?報告|實測(?:結果|數據|報告)|放行|\brelease\b|(?:提供|查詢|調閱|show|list).{0,30}(?:實測|actual results)|(?:不要|不得|不能|without|not).{0,12}(?:模擬|範例|synthetic|simulated)',question,re.I)

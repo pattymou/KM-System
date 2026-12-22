@@ -254,6 +254,24 @@ def passage_evidence(passage):
     return text
 
 
+def input_condition_flags(answer, passages):
+    """A declared input cannot be presented as a document measurement."""
+    conditions={str(i) for i,p in enumerate(passages,1) if p.get('evidence_kind')=='user_condition'}
+    if not conditions:return []
+    flags=[];headers=[];lines=answer.splitlines()
+    for i,line in enumerate(lines):
+        table=line.lstrip().startswith('|')
+        cells=[c.strip() for c in line.strip().strip('|').split('|')] if table else [line]
+        if table and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]):headers=cells;continue
+        for col,cell in enumerate(cells):
+            for claim in re.split(r'(?<=[。！？])(?!\[S)',cell):
+                if not conditions.intersection(REF.findall(claim)) or not NUMBER.search(claim):continue
+                context=claim+' '+(headers[col] if table and col<len(headers) else '')
+                if DERIVATION_LABEL.match(claim) or re.search(r'假設|(?:本輪|使用者|指定).{0,16}(?:門檻|條件)|assum|(?:user|given).{0,20}(?:threshold|condition)',context,re.I):continue
+                flags.append({'kind':'input_condition_as_measurement','text':claim,'reasons':['條件僅可作明示的假設門檻，不能當成文件量測值']})
+    return flags
+
+
 def citation_check(reply, passages):
     main,_=split_followups(reply)
     sources={'S'+str(i):passage_evidence(p) for i,p in enumerate(passages,1)}
@@ -262,6 +280,8 @@ def citation_check(reply, passages):
     if invalid:
         checked['status']='insufficient'
         checked['flagged'] += [{'kind':'invalid_reference','value':'S'+n} for n in invalid]
+    condition_flags=input_condition_flags(main,passages)
+    if condition_flags:checked['status']='insufficient';checked['flagged']+=condition_flags
     return checked
 
 
@@ -448,7 +468,7 @@ class ZoneAgent:
             turns.extend([{'role':'user','content':value['_context_question']},
                           {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
-        system+='\n產品資料查詢、測試比較及指定門檻判定可依符合問題、已授權且可追溯的附件或其他證據回答，不要求全部是正式測試報告。只取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據須明示為模擬結果；技術指南只能稱指南，不能稱產品原始報告。指定門檻若只由使用者提供，明示為本輪假設條件、不是文件規格；只判斷數值是否達此條件，不推定正式驗收或放行。正式狀態必須有相應權威證據，不從數值或模擬 PASS 推定。'
+        system+='\n產品資料查詢、測試比較及指定門檻判定可依符合問題、已授權且可追溯的附件或其他證據回答，不要求全部是正式測試報告。只取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據須明示為模擬結果；技術指南只能稱指南，不能稱產品原始報告。指定門檻若只由使用者提供，明示為本輪假設條件、不是文件規格；引用此條件的數字句或表格欄名須標明假設／本輪門檻，不能以條件引用支持文件量測值。只判斷數值是否達此條件，不推定正式驗收或放行。正式狀態必須有相應權威證據，不從數值或模擬 PASS 推定。'
         # The current question, rather than Chinese sources/resolved history,
         # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
@@ -680,9 +700,15 @@ class ZoneAgent:
             return result
         trace = []
         rankings=[];retrieval=[]
+        from .relevance import identifiers_match,model_identifiers
+        from ..csit_integration_v1.zones import ZONE_BY_ID,search_names
+        # Keep the existing fallback inside the same search budget even when a
+        # compound question produces multiple product-zone query variants.
+        fallback_slot=bool(not plan['requires_product_report'] and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked) and access.permissions is not None)
+        queries=plan['queries'][:max(1,plan['max_searches']-1)] if fallback_slot else plan['queries']
         if 'qdrant' in plan['tools']:
             emit({'type':'tool','label':'搜尋專區文件'})
-            for query in plan['queries']:
+            for query in queries:
                 budget.check()
                 try:
                     found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode']))
@@ -694,8 +720,6 @@ class ZoneAgent:
                 retrieval.append(diagnostic)
             trace.append({'tool':'search_documents','status':retrieval[-1]['status'] if retrieval else 'not_run'})
         hits=fuse_hits(rankings)
-        from .relevance import identifiers_match,model_identifiers
-        from ..csit_integration_v1.zones import ZONE_BY_ID,search_names
         if (not hits and not plan['requires_product_report'] and 'qdrant' in plan['tools'] and not (consult and consult.get('passages'))
                 and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked)
                 and len(rankings)<plan['max_searches'] and access.permissions is not None
@@ -712,7 +736,8 @@ class ZoneAgent:
                     found=executor.call('qdrant',{'query':asked},lambda:self.catalog.search(asked,technical,top_k=PASSAGES,
                         include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],filters={'source_type':'DocumentLibraryFile'}))
                     rankings.append(found);hits=fuse_hits(rankings)
-                    retrieval.append({**self.catalog.search_diagnostics(),'scope':'authorized_technical_product_evidence'})
+                    diagnostic=self.catalog.search_diagnostics() if callable(getattr(self.catalog,'search_diagnostics',None)) else {'status':'matched' if found else 'no_visible_match'}
+                    retrieval.append({**diagnostic,'scope':'authorized_technical_product_evidence'})
                 except RuntimeError as exc:
                     if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
                     retrieval.append({'status':'source_unavailable','scope':'authorized_technical_product_evidence'})
@@ -895,6 +920,8 @@ class ZoneAgent:
                   "extension": {"related": "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}
+        condition_flags=input_condition_flags(main,passages)
+        if condition_flags:result['grounding']['status']='insufficient';result['grounding']['flagged']+=condition_flags
         if formal_evidence_missing and passages:
             result['answer_main']='目前證據不足以確認正式產品驗收或放行。以下僅列可追溯的既有資料原文；其中模擬內容只代表模擬結果，技術指南不是產品原始報告。\n\n'+result['answer_main']
             result['stop_reason']='formal_evidence_missing_partial_data'
