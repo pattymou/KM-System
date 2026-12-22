@@ -22,6 +22,8 @@ class ProductIntentTests(unittest.TestCase):
                '比較 ORION-X17 數值，不做正式放行':'comparison',
                '比較 ORION-X17 數值，不推定正式驗收':'comparison',
                '比較 ORION-X17 數值，不涉及正式產品放行':'comparison',
+               '比較 ORION-X17 數值，不作正式驗收或放行':'comparison',
+               '比較 ORION-X17 數值，不作正式驗收，但請確認是否可放行':'formal_release',
                '請說明正式驗收的概念':'none'}
         for q,intent in cases.items():
             with self.subTest(q=q):self.assertEqual(routing.product_evidence_intent(q),intent)
