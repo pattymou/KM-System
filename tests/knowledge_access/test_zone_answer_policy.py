@@ -93,6 +93,9 @@ class PolicyRagTests(unittest.TestCase):
         self.assertEqual(r['query_plan']['response_strategy']['mode'],'confirmation')
         self.assertEqual(self.model.call_args.args[0][-1]['content'].split('本輪問題：')[-1],q)
         self.assertNotIn('本題為產品工程數據比較',self.model.call_args.args[0][0]['content'])
+        for followup in ['只列目前還缺哪些資料，不要比較表。','請說明還需要補什麼','僅列出缺哪些證據']:
+            self.assertTrue(continues_question(followup,first),followup)
+        self.assertFalse(continues_question('請列出另一種工具的公開規格',first))
 
     def test_independent_question_drops_all_old_context(self):
         self.doc['title']='LEGACY-X17 資料';self.hit['chunk']['content']='LEGACY-X17 Power 23 dBm。'
@@ -109,7 +112,7 @@ class PolicyRagTests(unittest.TestCase):
         cid=str(uuid.uuid4());store=TaskStore(fixtures.Redis());ids=[]
         for q in ['AlphaScope 操作流程','BetaScope 操作流程']:
             r=self.ask(q,zone='設備');r['conversation_id']=cid;store.save(r['task_id'],r);ids.append(r['task_id'])
-        body=AgentBody(question='那限制呢？',conversation_id=cid,history=[Turn(role='assistant',task_id=t,content='') for t in ids])
+        body=AgentBody(question='只列目前還缺哪些資料，不要比較表。',conversation_id=cid,history=[Turn(role='assistant',task_id=t,content='') for t in ids])
         values=history_context(store,body,{'user_id':'u'},'設備')
         self.assertEqual(len(values),1);self.assertEqual(values[0]['question'],'BetaScope 操作流程')
         body=body.model_copy(update={'question':'請說明 AlphaScope 的獨立新問題'})

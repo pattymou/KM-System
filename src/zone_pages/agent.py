@@ -304,6 +304,7 @@ def continues_question(question, previous):
     if resets_context(question,previous):return False
     suggestions=previous.get('extension',{}).get('followups',[])
     return bool(FOLLOWUP.search(question.strip()) or
+                re.match(r'^\s*(?:(?:請|只|僅|幫我|列出?|說明|目前|現在|告訴我)\s*)*(?:還缺|缺哪些|缺什麼|還需要|需要補)',question) or
                 re.search(r'^(?:請|可否|能否|是否(?:可以|需要|要(?:我)?)?)?\s*(?:再|幫我|替我|將其|把它)?\s*(?:整理|轉換|改寫|改用|製作|輸出|轉)[^。！？\n]{0,60}(?:成|格式|清單|表格)',question.strip()) or
                 re.search(r'^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reformat|convert|rewrite|summarize|format)\s+(?:it|this|that|these|the above)\b',question.strip(),re.I) or
                 (len(question)<=120 and re.search(r'呢[？?。\s]*$',question)) or
