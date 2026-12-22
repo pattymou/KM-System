@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from types import SimpleNamespace
 from src.zone_pages.agent import ZoneAgent,TaskStore,continues_question
 from src.zone_pages.planning import response_strategy
-from src.keeper.routing import requires_product_report
+from src.keeper.routing import requires_product_report,product_evidence_intent
 from src.km_permissions import Permissions
 from src.knowledge_access import knowledge_scope,AccessDenied
 from src.csit_access import ResourceRef
@@ -27,11 +27,13 @@ class StrategyTests(unittest.TestCase):
         self.assertTrue(response_strategy('請展開計算公式')['formula_detail'])
 
     def test_product_evidence_is_not_a_teaching_example(self):
-        for q in ['請比較 ORION-X17 與 NOVA-Y29 的 DL 數值及驗收結果','請提供產品測試報告','用模擬數據確認 ORION-X17 能否正式驗收']:
+        for q in ['確認 ORION-X17 能否正式驗收','用模擬數據確認 ORION-X17 能否正式驗收']:
             self.assertTrue(requires_product_report(q),q)
         for q in ['請解讀指南中的模擬驗收範例','比較兩種測試方法','ORION-X17 Throughput 測試方法是什麼','From document evidence, explain a simulated example']:
             self.assertFalse(requires_product_report(q),q)
-        self.assertTrue(requires_product_report('不要用模擬資料判斷 ORION-X17 的驗收結果'))
+        self.assertFalse(requires_product_report('不要用模擬資料判斷 ORION-X17 的驗收結果'))
+        self.assertEqual(product_evidence_intent('請比較 ORION-X17 與 NOVA-Y29 的 DL 數值及驗收結果'),'comparison')
+        self.assertEqual(product_evidence_intent('請提供產品測試報告'),'data')
 
 
 class PolicyRagTests(unittest.TestCase):
@@ -50,9 +52,9 @@ class PolicyRagTests(unittest.TestCase):
     def test_technical_guide_cannot_be_product_report(self):
         self.hit['chunk']['content']='ORION-X17 所有數據均為模擬，DL 42 Mbps。'
         with knowledge_scope(replace(self.context,permissions=Permissions(False,'user'))):
-            r=self.ask('查 ORION-X17 的 DL 驗收結果',zone='產品驗證專區')
-        self.model.assert_not_called();self.assertEqual(r['stop_reason'],'original_product_report_required')
-        self.assertEqual(r['citations'],[])
+            r=self.ask('確認 ORION-X17 的 DL 是否可正式驗收',zone='產品驗證專區')
+        self.model.assert_not_called();self.assertEqual(r['stop_reason'],'formal_evidence_missing_partial_data')
+        self.assertTrue(r['citations']);self.assertIn('技術指南不是產品原始報告',r['answer_main'])
 
     def test_original_report_cross_zone_still_requires_source_authorization(self):
         ref=ResourceRef(str(uuid.uuid4()),1,'TestReport',str(uuid.uuid4()));who=subject(roles='CsitStaff')
@@ -65,10 +67,10 @@ class PolicyRagTests(unittest.TestCase):
             r=self.ask('跨專區查詢 ORION-X17 的 DL 驗收結果')
         self.assertEqual(r['answer_main'],'DL 42 Mbps。[S1]');self.assertTrue(r['citations'])
         self.assertIn('產品驗證專區',self.search.call_args.args[1])
-        self.model.reset_mock();hit['chunk']['content']='SYNTHETIC_TEST：simulated data，DL 42 Mbps。'
+        self.model.reset_mock();hit['chunk']['content']='ORION-X17 SYNTHETIC_TEST：simulated data，DL 42 Mbps。'
         with knowledge_scope(replace(ctx,permissions=Permissions(False,'user'))):
-            r=self.ask('查 ORION-X17 的 DL 驗收結果',zone='產品驗證專區')
-        self.model.assert_not_called();self.assertEqual(r['stop_reason'],'original_product_report_required')
+            r=self.ask('確認 ORION-X17 是否可正式放行',zone='產品驗證專區')
+        self.model.assert_not_called();self.assertEqual(r['stop_reason'],'formal_evidence_missing_partial_data')
 
     def test_cross_zone_does_not_expand_denied_zone(self):
         class Limited(Permissions):

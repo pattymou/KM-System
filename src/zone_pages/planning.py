@@ -36,6 +36,24 @@ def general_enabled():
     return os.getenv('KM_GENERAL_KNOWLEDGE_ENABLED','0').casefold() in {'1','true','yes','on'}
 
 
+def threshold_conditions(question):
+    """Only explicit numeric threshold operands, never user-supplied measurements."""
+    values=[]
+    quantity=r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*(?:[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])'
+    for clause in re.split(r'[，,。！？；;\n]',question):
+        if re.search(r'不要|不採用|不使用|不是|without|do not',clause,re.I):continue
+        for marker in re.finditer(r'門檻|threshold',clause,re.I):
+            operands=list(re.finditer(quantity,clause))
+            if not operands:continue
+            distance=lambda m:min(abs(m.start()-marker.end()),abs(m.end()-marker.start()))
+            operand=min(operands,key=distance)
+            if distance(operand)>24:continue
+            metrics=list(re.finditer(r'(?<![A-Za-z])(?:DL|UL|TRP|TRS|Throughput|Latency|Power)(?![A-Za-z])|延遲|吞吐量|功率',clause,re.I))
+            metric=min(metrics,key=lambda m:abs(m.start()-marker.start())).group() if metrics else ''
+            values.append('使用者指定的假設條件（非文件規格或實測）：'+metric+' 門檻 '+operand.group()+'。')
+    return list(dict.fromkeys(values))
+
+
 def response_strategy(question):
     """Presentation follows this turn, never the resolved retrieval question."""
     formulas=r'公式|算式|計算方式|計算過程|數值推導|推導過程|詳細推導|\b(?:formulas?|equations?|calculations?|derivations?)\b'

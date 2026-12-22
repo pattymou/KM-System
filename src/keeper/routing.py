@@ -57,21 +57,31 @@ def keyword_scores(question, zones):
     return sorted([(z, n) for z, n in ranked if n], key=lambda v: -v[1])
 
 
-def requires_product_report(question):
-    """Separate requested product evidence from an explicitly didactic example."""
+def product_evidence_intent(question, *, product_context=False):
+    """Navigation and evidence purpose are separate from a formal release decision."""
+    concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
+    formal_pattern=r'正式(?:產品)?驗收|(?:正式|產品|量產)?放行|驗收簽核|量產核准|formal acceptance|final acceptance|release approval|approve.{0,20}(?:release|production)'
+    formal=any(not re.search(r'(?:不做|不作|不判斷|不代表|不等於|不是|不涉及|不要求|無需|不要|不得作為|不得當作|不得用於|不能當作|without|not seeking|not a)\s*(?:進行|判定|做|a)?\s*$',question[max(0,m.start()-24):m.start()],re.I) for m in re.finditer(formal_pattern,question,re.I))
+    if formal and not concept:return 'formal_release'
     example=re.search(r'模擬|範例|示例|教學|synthetic|simulated|example|tutorial',question,re.I)
     real_request=re.search(r'實機|真實|正式(?:驗收|報告|放行|結果)|原始(?:測試)?報告|實測(?:結果|數據|報告)|放行|\brelease\b|(?:提供|查詢|調閱|show|list).{0,30}(?:實測|actual results)|(?:不要|不得|不能|without|not).{0,12}(?:模擬|範例|synthetic|simulated)',question,re.I)
-    if example and not real_request:return False
-    concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
-    if concept and not real_request and not re.search(r'驗收(?:結果|判定|門檻)|測試報告|量測結果|測試結果',question):return False
+    if example and not real_request and re.search(r'範例|示例|教學|指南|example|tutorial|guide',question,re.I):return 'none'
+    if concept and not real_request and not re.search(r'驗收(?:結果|判定|門檻)|測試報告|量測結果|測試結果',question):return 'none'
     from ..zone_pages.relevance import model_identifiers
-    product=bool(model_identifiers(question) or re.search(r'產品|機種|\b(?:product|device|DUT)\b',question,re.I))
-    validation=bool(re.search(r'驗收|門檻|合格|通過|實測|量測|測試結果|測試報告|數據|數值|吞吐|throughput|(?<![A-Za-z])(?:DL|UL|TRP|TRS)(?![A-Za-z])|acceptance|test results?|test reports?',question,re.I))
-    return bool(product and validation)
+    product=bool(product_context or model_identifiers(question) or re.search(r'產品|機種|測試報告|量測結果|\b(?:product|device|DUT|test report)\b',question,re.I))
+    validation=bool(re.search(r'驗收|門檻|合格|通過|實測|量測|測試結果|測試報告|數據|數值|吞吐|throughput|threshold|criteria|measurement|(?<![A-Za-z])(?:DL|UL|TRP|TRS)(?![A-Za-z])|acceptance|test results?|test reports?',question,re.I))
+    if not (product and validation):return 'none'
+    if re.search(r'門檻|threshold|criteria|依.{0,20}(?:判定|判斷)|達標',question,re.I):return 'threshold'
+    if re.search(r'比較|差異|\b(?:compar\w*|versus|vs)\b',question,re.I):return 'comparison'
+    return 'data'
 
 
-def _operation(question, rules):
-    if requires_product_report(question):return 'test_report'
+def requires_product_report(question):
+    return product_evidence_intent(question)=='formal_release'
+
+
+def _operation(question, rules, *, product_context=False):
+    if product_evidence_intent(question,product_context=product_context)!='none':return 'test_report'
     # A procedure is static knowledge; bare verbs such as 使用/操作 are not live status.
     if re.search(r'操作流程|操作步驟|操作方法|測試參數|注意事項|使用教學|使用方法|操作手冊|operating procedure|user manual',question,re.I) and not re.search(r'目前|現在|正在|有人.*使用|誰在用|保管人|custodian|in use|currently|預約|reservation',question,re.I):
         return 'equipment_reference' if re.search(r'設備|儀器|equipment|instrument',question,re.I) else 'test_method'
@@ -116,7 +126,7 @@ def _card(zone, reason):
 
 
 def route(question: str, complete: Callable | None, zones=None, stats=None, entity_zones=None,
-          *, allowed_zone_ids=None, external=False, now=None):
+          *, allowed_zone_ids=None, external=False, now=None, product_context=False):
     """Classify first, constrain by verified admission second. No document lookup for live operations."""
     config = _config()
     zones = zones if zones is not None else config['zones']
@@ -134,7 +144,7 @@ def route(question: str, complete: Callable | None, zones=None, stats=None, enti
             mode, trace['llm_ok'] = 'llm', True
         except Exception as exc:  # gateway and invalid model output share the deterministic fallback
             trace['llm_error'] = type(exc).__name__
-    operation = _operation(question, config['intent_rules'])
+    operation = _operation(question, config['intent_rules'],product_context=product_context)
     if operation == 'unknown' and data.get('operation') in caps:
         operation, trace['operation_source'] = data['operation'], 'model'
     cap = caps.get(operation, {})

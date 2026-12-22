@@ -438,7 +438,7 @@ class ZoneAgent:
         return result
 
     def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None) -> list[dict]:
-        context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}，{p.get('evidence_kind','document_fact')}）\n{passage_evidence(p)}" for i, p in enumerate(passages, 1))
+        context = "\n\n".join(f"[S{i}] {p['source']}（{p['location_label']}，{p.get('evidence_kind','document_fact')}，來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}，文件用途：{p.get('document_type') or '未標示'}）\n{passage_evidence(p)}" for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
         turns = []
@@ -448,6 +448,7 @@ class ZoneAgent:
             turns.extend([{'role':'user','content':value['_context_question']},
                           {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
+        system+='\n產品資料查詢、測試比較及指定門檻判定可依符合問題、已授權且可追溯的附件或其他證據回答，不要求全部是正式測試報告。只取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據須明示為模擬結果；技術指南只能稱指南，不能稱產品原始報告。指定門檻若只由使用者提供，明示為本輪假設條件、不是文件規格；只判斷數值是否達此條件，不推定正式驗收或放行。正式狀態必須有相應權威證據，不從數值或模擬 PASS 推定。'
         # The current question, rather than Chinese sources/resolved history,
         # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
@@ -599,7 +600,11 @@ class ZoneAgent:
         from ..keeper import routing
         plan['response_strategy']=response_strategy(question)
         definition=bool(re.search(r'定義|原理|概念|是什麼|\b(?:definition|principle|what is)\b',question,re.I))
-        plan['requires_product_report']=routing.requires_product_report(question) or bool(previous and previous.get('query_plan',{}).get('requires_product_report') and not definition)
+        prior_intent=previous.get('query_plan',{}).get('product_evidence_intent','none') if previous else 'none'
+        intent=routing.product_evidence_intent(question,product_context=not definition and (prior_intent!='none' or '產品驗證專區' in [zone_label,*zone_names]))
+        if intent=='none' and previous and not definition and plan['response_strategy']['mode'] in {'confirmation','limitations','followup','format'}:intent=prior_intent
+        plan['product_evidence_intent']=intent
+        plan['requires_product_report']=intent=='formal_release'
         if previous and 'qdrant' in plan['tools']:
             # Splitting/rewriting a continuation must not discard its subject.
             inherited=(previous.get('_retrieval_question') or previous['question'])[:1000]
@@ -613,8 +618,8 @@ class ZoneAgent:
         config=routing._config()
         current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
         if current and access.permissions is not None:
-            decision=routing.route(asked if plan['requires_product_report'] else question,None,
-                allowed_zone_ids=access.permissions.zones,external=access.permissions.external)
+            decision=routing.route(asked if intent!='none' else question,None,
+                allowed_zone_ids=access.permissions.zones,external=access.permissions.external,product_context=intent!='none')
             choices=decision['zones'] or decision['all_zones']
             cross=bool(re.search(r'跨專區|跨領域|跨文件|整合|cross[- ](?:zone|domain|document)|across',question,re.I) or (len(decision['zones'])>1 and any(z['id']==current for z in choices)))
             if cross and decision['understanding']['data_kind']=='static_knowledge':
@@ -633,7 +638,7 @@ class ZoneAgent:
                     access.permissions.zone(z['id'],data=False)
                     links.append('['+z['name']+']('+z['url']+'?q='+quote((asked if previous else question)[:routing.MAX_QUESTION])+'#/ai)')
                 text='此問題應由'+ '、'.join(links)+'處理。'+decision['capability']['limitation']
-                if plan['requires_product_report']:text+='產品實測及驗收須依可授權的原始測試報告，技術指南的模擬數據不能代替。'
+                if intent!='none':text+='產品數據可依相關、已授權且可追溯的資料回答；模擬結果須明確標示，正式驗收及放行另需相應原始證據。'
                 return self._simple(task_id,owner,question,plan,executor,text,'zone_guidance','zone_guidance',started,emit)
             elif decision['intent']=='denied':
                 return self._simple(task_id,owner,question,plan,executor,decision['answer'],'status','denied',started,emit)
@@ -664,7 +669,7 @@ class ZoneAgent:
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
         consult = executor.call('timescale',{'query':asked},lambda:self.stats.consult(asked, [])) if plan['numeric'] and self.stats is not None and self.complete is not None else None
-        if consult and consult['ask'] and plan['requires_product_report']:consult=None
+        if consult and consult['ask'] and intent!='none':consult=None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             result=self._ask(task_id,question,owner,consult['ask'],started,emit)
             result.update(_authority_zone=zone_label,query_plan=plan,time_context=plan['time_context'],tool_results=executor.events,_authority_passages=[])
@@ -772,17 +777,29 @@ class ZoneAgent:
                 trace.append({"tool": "query_test_data"})
                 passages = [{**p,'evidence_kind':'database_calculation'} for p in numbers] + passages
                 scope = numbers[0].get("scope")
+        formal_evidence_missing=False
         if plan['requires_product_report']:
             def original_report(p):
                 text=' '.join(str(p.get(k,'') or '') for k in ('source','original_file_name','content','compiled_summary'))
                 if re.search(r'DEV_SYNTHETIC_TEST|synthetic[_ -]?test|所有(?:數據|數值).{0,20}模擬|本(?:資料|報告).{0,12}(?:為|屬於)模擬|simulated data|synthetic data',text,re.I):return False
                 refs=p.get('source_dependencies') or [p.get('source_reference') or {}]
                 return bool(refs and all(r.get('source_type')=='TestReport' or (r.get('source_type') in {'DocumentLibraryFile','VerificationApplicationAttachment'} and p.get('document_type')=='TestReport') for r in refs))
-            passages=[p for p in passages if original_report(p)]
+            eligible=[p for p in passages if original_report(p)]
+            formal_evidence_missing=len(eligible)<len(passages)
             if not passages:
                 return self._simple(task_id,owner,question,plan,executor,
                     '目前獲授權範圍未取得可用於此項產品驗收的原始測試報告。技術指南或模擬樣本不能代替實測與正式驗收證據；請補充可授權的產品原始報告、測試條件及適用門檻。',
                     'insufficient_evidence','original_product_report_required',started,emit)
+        # A declared threshold is a calculation input, not a document measurement.
+        # Never use the rest of the user's question as numerical evidence.
+        from .planning import threshold_conditions
+        passages=[p for p in passages if p.get('evidence_kind')!='user_condition']
+        if passages and intent=='threshold':
+            conditions=threshold_conditions(question) or (threshold_conditions(previous.get('_retrieval_question',previous['question'])) if previous else [])
+            if conditions:
+                passages.append({'source':'本輪使用者指定門檻（非文件證據）','revision_id':'user-condition:'+task_id,
+                    'location_label':'本輪明示條件','publisher':'本輪使用者條件','analysis_eligible':False,
+                    'evidence_kind':'user_condition','source_reference':None,'content':'\n'.join(conditions)})
         if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
             result=self._general(task_id,owner,question,plan,executor,started,emit)
             result['retrieval']=retrieval
@@ -793,10 +810,11 @@ class ZoneAgent:
         elif not passages and any(v['status']=='below_relevance' for v in retrieval):
             main='目前獲授權範圍未取得足夠相關證據，未使用低相關文件產生答案。'
         from .facts import extract_fact
-        fact=extract_fact(asked,passages) if not history and not file_records and not consult and not plan['graph'] else None
+        fact=extract_fact(asked,passages) if intent!='threshold' and not history and not file_records and not consult and not plan['graph'] else None
         generated=False;general_generated=False;citation_repair=None
         invalid_refs=[]
-        direct_answer=plan['direct'] or self.complete is None or budget.calls>=2
+        direct_answer=plan['direct'] or self.complete is None or budget.calls>=2 or formal_evidence_missing
+        if formal_evidence_missing:fact=None
         if fact:
             access.revalidate()
             main=fact['answer'];n=fact['candidates'][0]['index']+1;p=passages[n-1]
@@ -855,7 +873,7 @@ class ZoneAgent:
         emit({"type": "tool", "label": "檢查回答依據"})
         trace.append({"tool": "check_grounding"})
         text = "\n".join(passages[int(c["ref"][1:]) - 1]["content"] for c in cited)
-        docs = [c for c in cited if c["publisher"] != "使用者上傳"]
+        docs = [c for c in cited if c["publisher"] not in {"使用者上傳","本輪使用者條件"}]
         for hit in hits:
             access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
         access.revalidate()
@@ -874,7 +892,11 @@ class ZoneAgent:
                   "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited}) if passages else evidence_state("not_applicable"),
                   "extension": {"related": "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
-        result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record')}
+        result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}
+        if formal_evidence_missing and passages:
+            result['answer_main']='目前證據不足以確認正式產品驗收或放行。以下僅列可追溯的既有資料原文；其中模擬內容只代表模擬結果，技術指南不是產品原始報告。\n\n'+result['answer_main']
+            result['stop_reason']='formal_evidence_missing_partial_data'
+            main=result['answer_main']
         if consult and consult.get("charts") and any(c["ref"] == "S1" for c in cited):     # the picture of the numbers the answer rests on, drawn by the page
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):
