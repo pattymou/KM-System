@@ -121,6 +121,8 @@ class ProductAttachmentTests(unittest.TestCase):
             r=agent.answer(task_id='new-limit',question='那依 43 Mbps 的 DL 門檻呢？',**args)
             conditions=[p['content'] for p in r['_authority_passages'] if p.get('evidence_kind')=='user_condition']
             self.assertEqual(len(conditions),1);self.assertIn('43 Mbps',conditions[0]);self.assertNotIn('45 Mbps',conditions[0])
+            r=agent.answer(task_id='clear-limit',question='那取消之前的假設門檻，只列文件數據。',**args)
+            self.assertNotIn('user_condition',[p.get('evidence_kind') for p in r.get('_authority_passages',[])])
             r=agent.answer(task_id='new-topic',question='新的 WiFi 測試方法是什麼？',**args)
             self.assertNotIn('user_condition',[p.get('evidence_kind') for p in r.get('_authority_passages',[])])
 

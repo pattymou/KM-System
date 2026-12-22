@@ -822,7 +822,8 @@ class ZoneAgent:
         from .planning import threshold_conditions
         passages=[p for p in passages if p.get('evidence_kind')!='user_condition']
         if passages and intent=='threshold':
-            conditions=threshold_conditions(question) or (threshold_conditions(previous.get('_retrieval_question',previous['question'])) if previous else [])
+            cleared=bool(re.search(r'(?:取消|忽略|不採用|不使用|不要使用|ignore|without).{0,30}(?:門檻|threshold)',question,re.I))
+            conditions=threshold_conditions(question) or (threshold_conditions(previous.get('_retrieval_question',previous['question'])) if previous and not cleared else [])
             if conditions:
                 passages.append({'source':'本輪使用者指定門檻（非文件證據）','revision_id':'user-condition:'+task_id,
                     'location_label':'本輪明示條件','publisher':'本輪使用者條件','analysis_eligible':False,
