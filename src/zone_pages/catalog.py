@@ -284,7 +284,10 @@ class ZoneCatalog:
                     doc=docs.get(source_key)
                     if doc is None or not compilation_visible(source_key,revision,payload):continue
                     current_access().register_payload(source_key,revision,payload,doc['source_type'])
-                    text=str(payload.get(text_key) or '').casefold()
+                    # Filename/title is searchable even when it is absent from
+                    # the passage. The doc is already inside the authorized,
+                    # current-generation candidate set above.
+                    text=(str(doc['title'])+' '+str(payload.get(text_key) or '')).casefold()
                     score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
                     if score:lexical.append((score,point))
                 lexical.sort(key=lambda v:(-v[0],str(v[1].id)))

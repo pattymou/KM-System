@@ -7,7 +7,11 @@ STOP_ZH={'什麼','哪些','如何','是否','有沒有','請問','說明','比�
 
 
 def tokens(text):
-    latin=[x for x in re.findall(r'[a-z][a-z0-9._/-]*',str(text).casefold()) if x not in STOP_EN]
+    # Keep numeric-leading technical names intact; a suffix such as "g" is
+    # neither the requested entity nor a valid anchor for "5G". Bare numbers
+    # remain values rather than new mandatory entity anchors.
+    latin=[x for x in re.findall(r'[a-z0-9][a-z0-9._/-]*',str(text).casefold())
+           if re.search(r'[a-z]',x) and x not in STOP_EN]
     han=re.findall(r'[一-鿿]{2,}',str(text))
     chinese=set()
     for seq in han:
@@ -18,8 +22,8 @@ def tokens(text):
 
 
 def model_identifiers(query):
-    return [v for v in re.findall(r'[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+',str(query).casefold())
-            if any(c.isdigit() for c in v)]
+    return [v for v in re.findall(r'(?<![a-z0-9])[a-z0-9]+(?:[-_][a-z0-9]+)+',str(query).casefold())
+            if any(c.isdigit() for c in v) and re.search(r'[a-z]',v)]
 
 
 def identifiers_match(query, content, title=''):
