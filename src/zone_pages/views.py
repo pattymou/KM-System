@@ -48,7 +48,8 @@ def overview(docs: list[dict], zone_label: str) -> dict[str, Any]:
 
 
 def _match(d: dict, query: str) -> bool:
-    haystack = " ".join([d["title"] or "", d.get("summary") or "", " ".join(d.get("keywords") or []), d["publisher"], d["document_role"]]).lower()
+    from .relevance import document_name
+    haystack = " ".join([document_name(d), d.get("summary") or "", " ".join(d.get("keywords") or []), d["publisher"], d["document_role"]]).lower()
     return all(term in haystack for term in query.lower().split())
 
 

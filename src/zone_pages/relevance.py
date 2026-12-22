@@ -6,6 +6,11 @@ DOMAINS={'wifi','wi-fi','wlan','5g','4g','6g','nr','lte','pon','docsis','802.11'
 STOP_ZH={'什麼','哪些','如何','是否','有沒有','請問','說明','比較','查詢','原理','基本','差異','運作','模式','相關','資料','文件','結果','目前'}
 
 
+def document_name(doc):
+    """Both names come from the already-authorized document metadata."""
+    return ' '.join(str(doc.get(key) or '') for key in ('title','original_file_name'))
+
+
 def tokens(text):
     # Keep numeric-leading technical names intact; a suffix such as "g" is
     # neither the requested entity nor a valid anchor for "5G". Bare numbers

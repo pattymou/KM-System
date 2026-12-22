@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from contextvars import ContextVar
-from .relevance import tokens, relevance
+from .relevance import tokens, relevance, document_name
 
 _search_diagnostics = ContextVar("km_search_diagnostics", default=None)
 import threading
@@ -287,7 +287,7 @@ class ZoneCatalog:
                     # Filename/title is searchable even when it is absent from
                     # the passage. The doc is already inside the authorized,
                     # current-generation candidate set above.
-                    text=(str(doc['title'])+' '+str(payload.get(text_key) or '')).casefold()
+                    text=(document_name(doc)+' '+str(payload.get(text_key) or '')).casefold()
                     score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
                     if score:lexical.append((score,point))
                 lexical.sort(key=lambda v:(-v[0],str(v[1].id)))
@@ -308,7 +308,7 @@ class ZoneCatalog:
             hits.extend(fused.values())
         candidate_count=len(hits)
         for hit in hits:
-            hit['relevance']=relevance(query,hit['chunk']['content'],hit['doc']['title'],hit.get('semantic_score'))
+            hit['relevance']=relevance(query,hit['chunk']['content'],document_name(hit['doc']),hit.get('semantic_score'))
         hits=[h for h in hits if h['relevance']['accepted']]
         hits.sort(key=lambda h:(h['relevance']['anchor_matches'],h['relevance']['lexical_matches'],h['score']),reverse=True)
         _search_diagnostics.set({'status':'matched' if hits else 'below_relevance' if candidate_count else 'no_match',

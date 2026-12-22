@@ -705,7 +705,7 @@ class ZoneAgent:
             return result
         trace = []
         rankings=[];retrieval=[]
-        from .relevance import identifiers_match,model_identifiers
+        from .relevance import identifiers_match,model_identifiers,document_name
         from ..csit_integration_v1.zones import ZONE_BY_ID,search_names
         # Keep the existing fallback inside the same search budget even when a
         # compound question produces multiple product-zone query variants.
@@ -746,7 +746,7 @@ class ZoneAgent:
                 except RuntimeError as exc:
                     if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
                     retrieval.append({'status':'source_unavailable','scope':'authorized_technical_product_evidence'})
-        matching=[h for h in hits if identifiers_match(asked,h['chunk']['content'],h['doc']['title'])]
+        matching=[h for h in hits if identifiers_match(asked,h['chunk']['content'],document_name(h['doc']))]
         if len(matching)!=len(hits):
             retrieval.append({'status':'below_relevance','candidate_chunks':len(hits),'relevant_chunks':len(matching)})
         hits=matching
