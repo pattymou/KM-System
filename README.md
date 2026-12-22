@@ -1,6 +1,6 @@
 # KM 專案公開接手資訊
 
-## 長期接續入口（2026-12-21）
+## 長期接續入口（2026-12-22）
 
 目前為 Owner 六階段路線圖的第二階段，整體 PARTIAL。僅在更換聊天室、AI、帳號或上下文遺失時，才完整讀取 [KM_ROADMAP.md](KM_ROADMAP.md)（方向／完成條件）、本機 `PROJECT_MEMORY.md`（架構／決策／歷史）及 [KM_QA_STATUS.md](KM_QA_STATUS.md)（目前版本／驗收／下一步），再遵守 [開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)。同一工作階段不反覆讀取三份管理文件；結束只增量更新有異動的相關文件，不重整歷史。下方有日期的功能及 Phase 紀錄是歷史範圍，不代表目前驗收或 Runtime。
 
