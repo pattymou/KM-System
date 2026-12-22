@@ -2,7 +2,7 @@
 
 ## 長期接續入口（2026-12-21）
 
-目前為 Owner 六階段路線圖的第二階段，整體 PARTIAL。每次新聊天室、Codex、Gemini 或其他 AI 工作階段，先讀 [KM_ROADMAP.md](KM_ROADMAP.md)（方向／完成條件）、本機 `PROJECT_MEMORY.md`（架構／決策／歷史）及 [KM_QA_STATUS.md](KM_QA_STATUS.md)（目前版本／驗收／下一步），再遵守 [開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)。下方有日期的功能及 Phase 紀錄是歷史範圍，不代表目前驗收或 Runtime。
+目前為 Owner 六階段路線圖的第二階段，整體 PARTIAL。僅在更換聊天室、AI、帳號或上下文遺失時，才完整讀取 [KM_ROADMAP.md](KM_ROADMAP.md)（方向／完成條件）、本機 `PROJECT_MEMORY.md`（架構／決策／歷史）及 [KM_QA_STATUS.md](KM_QA_STATUS.md)（目前版本／驗收／下一步），再遵守 [開發管理權威規範](docs/governance/KM_DEVELOPMENT_GOVERNANCE.md)。同一工作階段不反覆讀取三份管理文件；結束只增量更新有異動的相關文件，不重整歷史。下方有日期的功能及 Phase 紀錄是歷史範圍，不代表目前驗收或 Runtime。
 
 完整專案記憶維持本機專用、不公開、不強制加入 Git。新 checkout 缺少該檔時，以本 README、上述兩份版控文件及權威規範建立本機記憶，至少記錄背景、原系統接續原則、架構／權限、Owner 決策、工作區／環境、發布約束及歷史索引；私有證據未取得就標記缺件，不從舊提交還原內部紀錄或猜測環境。公開文件只連結本機記憶，不能因此假定新 checkout 已具有完整私有歷史。
 

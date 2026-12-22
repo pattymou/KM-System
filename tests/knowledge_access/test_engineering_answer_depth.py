@@ -93,6 +93,13 @@ class EngineeringGroundingTests(unittest.TestCase):
         self.assertEqual(self.check(formula+'低於門檻 11.43 %。[S1]')['status'],'source_referenced')
         self.assertEqual(self.check(formula+'高於門檻 11.43 %。[S1]')['status'],'insufficient')
 
+    def test_negative_round_margin_uses_numeric_equivalence_not_decimal_display(self):
+        formula='數值推導：620 - 700 = -80 Mbps [S1]\n## 工程判斷\n'
+        for shown in ['80','80.0','8e1']:
+            with self.subTest(shown=shown):
+                self.assertEqual(self.check(formula+'低於門檻 '+shown+' Mbps。[S1]')['status'],'source_referenced')
+                self.assertEqual(self.check(formula+'高於門檻 '+shown+' Mbps。[S1]')['status'],'insufficient')
+
     def test_structural_intros_with_known_identifiers_are_not_measurement_claims(self):
         source={'S1':'Chariot 與 iPerf3，TCP 吞吐量；檢查 MCS。'}
         for header in ('Chariot 與 iPerf3 的主要差異如下：','建議排查順序：'):
@@ -114,7 +121,7 @@ class EngineeringAnswerTests(unittest.TestCase):
     def test_verified_derivation_keeps_one_existing_model_call(self):
         self.hit['chunk']['content']='A DL 850 Mbps；B DL 620 Mbps。'
         self.model.return_value='數值推導：(850 - 620) / 620 * 100 = 37.1 %（DL 相對差異，以 B 為基準）[S1]'
-        result=self.answer('比較兩個產品的 DL 差異')
+        result=self.answer('用模擬數據比較兩個產品的 DL 差異，請展開計算公式')
         self.model.assert_called_once()
         self.assertEqual(result['citation_repair']['status'],'not_needed')
         self.assertEqual(result['grounding']['summary']['derivations_verified'],1)
@@ -176,10 +183,11 @@ class EngineeringAnswerTests(unittest.TestCase):
     def test_product_analysis_is_scoped_to_numeric_comparisons(self):
         self.hit['chunk']['content']='DL 12 Mbps；門檻 10 Mbps。'
         for zone,question,expected in (
-            (['產品驗證專區'],'比較兩產品的 Throughput 與驗收門檻',True),
-            (['產品驗證專區'],'Compare product throughput against acceptance criteria',True),
+            (['產品驗證專區'],'用模擬案例比較兩產品的 Throughput 與驗收門檻',False),
+            (['產品驗證專區'],'Compare example product throughput against acceptance criteria',False),
+            (['產品驗證專區'],'用模擬數據分析兩產品 Throughput 驗收風險',True),
             (['產品驗證專區'],'最大 Throughput 是多少？',False),
-            (['WiFi 知識專區'],'比較兩產品的 Throughput 與驗收門檻',False),
+            (['WiFi 知識專區'],'用模擬案例比較兩產品的 Throughput 與驗收門檻',False),
         ):
             with self.subTest(zone=zone,question=question):
                 self.model.reset_mock();self.model.return_value='DL 12 Mbps。[S1]'
@@ -207,13 +215,13 @@ class EngineeringAnswerTests(unittest.TestCase):
         self.assertEqual(result['citation_consistency']['answer_refs'],['S1'])
         self.assertEqual(result['citation_consistency']['citation_refs'],['S1'])
 
-    def test_product_query_preserves_authorized_technical_evidence_after_classification(self):
+    def test_explicit_cross_zone_guide_example_preserves_authorized_technical_evidence(self):
         self.doc['title']='DEV-A100 共享技術指南';self.hit['chunk']['content']='DEV-A100 DL 850 Mbps'
         self.model.return_value='DL 850 Mbps。[S1]'
         self.search.side_effect=[[],[self.hit]]
         self.catalog.search_diagnostics=Mock(return_value={'status':'matched','candidate_chunks':1,'relevant_chunks':1})
         with knowledge_scope(replace(self.context,permissions=Permissions(False,'admin'))):
-            value=self.answer('DEV-A100 DL 數值',zone_names=['產品驗證專區'])
+            value=self.answer('跨專區解讀 DEV-A100 指南中的模擬 DL 數值',zone_names=['產品驗證專區'])
         self.assertEqual(self.search.call_count,2)
         self.assertEqual(self.search.call_args.kwargs['filters'],{'source_type':'DocumentLibraryFile'})
         self.assertEqual(value['retrieval'][-1]['scope'],'authorized_technical_product_evidence')

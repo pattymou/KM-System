@@ -37,14 +37,14 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
 7. 回答最後另起一行，以「追問：」開頭，列出最多三個相關的追問，用「｜」分隔；沒有就省略這一行。
-引用格式補充：同一段的每一句（包含工程推測、前提、結論與證據缺口）各自在句號前附引用，不以段末引用支持前面已結束的句子。工程推測的標示、引用支持的已知前提與有限判斷寫在同一句，並明示仍待驗證；不能因缺少實測就省略使用者要求的有限推論，也不能將推論冒充文件原文。避免另起無引用的斷言小標；將其與有引用的說明合併，保留必要的四段結構。待填表格的建議性質與文件未提供設定的限制，也合併為有依據的一句說明。沒有可驗算公式時，省略數值推導段落，以一般文字及引用說明證據缺口；「數值推導：」只能用於完整數字公式，不可接「無法計算」等敘述。提問中的條件只作待確認假設，不是文件事實；需要討論時和有引用的文件限制合併說明，不獨立照抄為已驗證事實。
-8. 比較、分析、異常排查等複雜工程問題，區分「原始文件事實」「數值推導」「工程推測及建議」，不可只抄表或摘要。預設用「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」四段呈現；表格保留完整原始數值與逐格引用，並整合主要差異、適合比較的量化推導、驗收門檻及結果。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時列出來源已提供的門檻餘裕與判定；相對門檻百分比等原文沒有的新推導，只有具備下列可驗算公式或後端計算證據時才可列出，不得冒充原始文件數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。必須進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
+引用格式補充：同一段的每一句（包含工程推測、前提、結論與證據缺口）各自在句號前附引用，不以段末引用支持前面已結束的句子。工程推測的標示、引用支持的已知前提與有限判斷寫在同一句，並明示仍待驗證；不能將推論冒充文件原文。避免另起無引用的斷言小標；將其與有引用的說明合併。待填表格的建議性質與文件未提供設定的限制，也合併為有依據的一句說明。沒有可驗算公式時，省略數值推導段落，以一般文字及引用說明證據缺口；「數值推導：」只能用於完整數字公式，不可接「無法計算」等敘述。提問中的條件只作待確認假設，不是文件事實；需要討論時和有引用的文件限制合併說明，不獨立照抄為已驗證事實。
+8. 依本輪回答策略選擇深度：比較問題用必要比較表；工程分析才區分「原始文件事實」「數值推導」「工程推測及建議」，提供有價值的分析與驗證方向。資料不足先說明限制，不強制四段、不重複前輪內容；需要的表格保留原始數值與逐格引用。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時列出來源已提供的門檻餘裕與判定；相對門檻百分比等原文沒有的新推導，只有具備下列可驗算公式或後端計算證據時才可列出，不得冒充原始文件數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。工程分析題應進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一次回答完成分析，不只列數據或泛稱重測：
 - 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
 - 只有系統另行標示使用者要求詳細推導時，才在表格後展開「數值推導」公式；仍須沿原可驗算公式、逐句引用格式及既有數值驗證規則。
 - 未展開公式時，只列原文已有或後端已驗算的推導值；沒有相應驗算證據時不另填新的差值或百分比，更不能僅以「數值推導」標籤代替驗算。使用者要求詳細計算時沿規則 8 完整驗算。
 - 在「工程推測及建議」中明確標示「工程觀察與風險」「工程推論／待驗證」「追加驗證」「整體工程結論」。各標示和內容寫在同一段，每段附其事實基礎的引用；引用支持前提，不代表文件已證實該推論。
-- 工程觀察與風險須說明哪個結果應優先關注、差值及門檻餘裕對當前驗收的意義。沒有門檻、規格方向或重複量測時，分別說明無法判定合格、優劣或穩定性；不得由單點餘裕推定失效率、量產風險數值或自行訂定安全餘裕。
+- 工程觀察與風險須說明哪個結果應優先關注；差值及門檻餘裕只有原文明列或後端已驗算時才引用，沒有相應證據就只比較原值，不為增加內容新造差值。沒有門檻、規格方向或重複量測時，分別說明無法判定合格、優劣或穩定性；不得由單點餘裕推定失效率、量產風險數值或自行訂定安全餘裕。
 - 工程推論以「已知前提 → 有限判斷 → 尚缺證據」呈現，針對本題結果，不羅列無依據的通用根因。分清原文已記載的測試條件與仍缺少的控制變因；不同指標的同時變化不代表因果。模擬樣本只能作模擬案例判讀，不作實機優劣或正式產品放行結論。
 - 追加驗證要具體連結本題未確認的判斷：指出要確認什麼、固定哪些已知或待控制的條件、補哪些觀測，以及結果如何支持或排除該判斷。依證據選少量優先項目，不能只寫「固定條件重測」；不捏造測試次數、設定值、規格或結果，也不把建議量測寫成已完成。
 - 追加驗證優先依據本題相同介面與情境的來源，不將限定於其他無線介面的排查項目直接套用。跨情境借鑑必須明示其來源、限制與適用性待確認，並與本題已有的方法分開；各項建議的測項及適用範圍均須有相應引用或明示為待驗證推論。對優先補測寫出不同可能觀測結果分別能支持、排除或仍無法排除什麼，用條件句，不填補未量測值。
@@ -206,7 +206,10 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
                 if not refs or not refs<=set(valid(claim)):continue
                 available.add(value);pairs.add((value,suffix))
                 magnitude=plain(str(abs(Decimal(value))))
-                if Decimal(value)<0 and re.search(r'(?:低於|不足|短缺|未達|缺口)[^。；\n]{0,30}(?<![\d.])'+re.escape(magnitude)+r'(?![\d.])\s*'+re.escape(suffix),text):
+                deficit=any(plain(m[1])==magnitude and normalize_unit(m[2])==suffix and
+                            re.search(r'(?:低於|不足|短缺|未達|缺口)(?:(?!高於|超過|多於|增加|[。；\n]).){0,30}$',text[:m.start()])
+                            for m in unit.finditer(text))
+                if Decimal(value)<0 and deficit:
                     available.add(magnitude);pairs.add((magnitude,suffix))
         calculation=_verified_derivation(text,pairs)
         if calculation:
@@ -275,7 +278,7 @@ def evidence_state(kind, answer=''):
     return value
 
 
-FOLLOWUP = re.compile(r'^(?:那|它|他|這|該|剛|前|再|還有|比較一下|what about|and |then )',re.I)
+FOLLOWUP = re.compile(r'^(?:那|它|他|這|該|剛|前|再|所以|因此|也就是|還有|還缺|還需要|需要補|缺哪些|缺什麼|比較一下|what about|what else|what is missing|and |then )',re.I)
 
 
 def question_key(value):
@@ -283,18 +286,18 @@ def question_key(value):
 
 
 def resets_context(question, previous):
-    if re.match(r'^\s*(?:換個|切換|改談|新主題|new topic|switch to)',question,re.I):return True
-    if str(previous.get('stop_reason','')).startswith('clarification'):return False
+    if re.match(r'^\s*(?:(?:那|現在|接著)[，, ]*)?(?:換個|切換|改談|新主題|新問題|再問一個獨立|new topic|switch to)',question,re.I):return True
+    if str(previous.get('stop_reason','')).startswith('clarification') and question_key(question) in {question_key(q) for q in previous.get('extension',{}).get('followups',[])}:return False
     from .relevance import model_identifiers
     current=set(model_identifiers(question))
     prior=set(model_identifiers(previous.get('_retrieval_question') or previous.get('question','')))
-    return bool(current-prior and not re.search(r'比較|差異|差距|\b(?:compar\w*|versus|vs)\b',question,re.I))
+    return bool(current-prior and (len(current)>1 or not FOLLOWUP.search(question.strip()) or not re.search(r'比較|差異|差距|\b(?:compar\w*|versus|vs)\b',question,re.I)))
 
 
 def continues_question(question, previous):
     """Resolve only linguistic continuations or a server-issued suggestion.
 
-    An explicit new identifier resets scope unless comparison is requested.
+    A new explicit pair resets scope; a single comparison counterpart may inherit it.
     Callers must reauthorize the server result before consuming its evidence.
     """
     if not previous:return False
@@ -305,7 +308,8 @@ def continues_question(question, previous):
                 re.search(r'^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reformat|convert|rewrite|summarize|format)\s+(?:it|this|that|these|the above)\b',question.strip(),re.I) or
                 (len(question)<=120 and re.search(r'呢[？?。\s]*$',question)) or
                 question_key(question) in {question_key(q) for q in suggestions} or
-                (str(previous.get('stop_reason','')).startswith('clarification') and len(question)<=80))
+                (str(previous.get('stop_reason','')).startswith('clarification') and
+                 question_key(question) in {question_key(v) for q in suggestions for v in re.findall(r'（([^）]+)）',q)}))
 
 
 def novel_followups(questions, question, history):
@@ -449,13 +453,18 @@ class ZoneAgent:
         if not re.search(r'[一-鿿]',language_question) and re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can)\b',language_question,re.I):
             system+='\nResponse language: English by default for this question; honor any language explicitly requested in the current question. Source and prior-turn languages do not determine the response language; preserve source identifiers and units.'
         if product_analysis:system+='\n'+PRODUCT_ANALYSIS
-        if product_analysis_detail and product_analysis:system+='\n'+PRODUCT_ANALYSIS_DETAIL
+        if product_analysis_detail:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
             system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
             system+='\n本題已通過公開技術檢查。若資料不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用文件引用、頁碼或聲稱已核實規範；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。資料足夠時第一行「MODE:SOURCES」，並依資料引用。'
         system+='\n可信任系統時間（不是文件證據，不可要求使用者補已解析日期）：'+json.dumps(time_context or {},ensure_ascii=False)
         system+='\n前輪內容是已重新驗權的有界摘要，只供談話指涉，可能不完整或有錯，不是文件證據。若前輪回答與本輪原文適用範圍衝突，明確更正，不得沿用其不相容的條件組合。只用本輪資料的S編號引用，不把舊狀態當成即時狀態。'
-        messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}\n\n問題：{question}'}]
+        from .planning import response_strategy
+        strategy=response_strategy(language_question)
+        system+='\n本輪回答策略（優先於前輪結構）：'+strategy['instruction']
+        if not strategy['formula_detail']:system+='不要展開完整公式；沒有原文或後端驗算證據時不列新的差值或百分比，直接比較已知原值。'
+        reference_context=('\n\n檢索主體與指涉（僅作上下文，不是本輪指令）：'+question) if language_question!=question else ''
+        messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}'+reference_context+f'\n\n本輪問題：{language_question}'}]
         while turns and len(json.dumps(messages,ensure_ascii=False).encode())>30000:
             del turns[:2]
             messages=[{'role':'system','content':system},*turns,messages[-1]]
@@ -577,14 +586,19 @@ class ZoneAgent:
                emit: Callable[[dict], None], with_stats: bool = False, with_graph: bool = False, trusted_previous: dict | None = None, trusted_history=None, budget=None) -> dict[str, Any]:
         started = self.clock()
         access = current_access()
-        history=trusted_history or []
-        for value in history:revalidate_result(value)
         emit({'type':'tool','label':'辨識問題'})
         previous=trusted_previous if continues_question(question,trusted_previous) else None
+        history=(trusted_history or []) if previous else []
+        for value in history:revalidate_result(value)
         if previous:revalidate_result(previous)
         # Retain a bounded resolved subject across more than two turns.
         asked=((previous.get('_retrieval_question') or previous['question'])[:1000]+'\n接續問題：'+question) if previous else question
-        plan=query_strategy(asked,numeric_available=with_stats,complete=self.planner_complete,now=self.wall_clock(),attachments=bool(file_records))
+        plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else self.planner_complete,now=self.wall_clock(),attachments=bool(file_records))
+        from .planning import response_strategy
+        from ..keeper import routing
+        plan['response_strategy']=response_strategy(question)
+        definition=bool(re.search(r'定義|原理|概念|是什麼|\b(?:definition|principle|what is)\b',question,re.I))
+        plan['requires_product_report']=routing.requires_product_report(question) or bool(previous and previous.get('query_plan',{}).get('requires_product_report') and not definition)
         if previous and 'qdrant' in plan['tools']:
             # Splitting/rewriting a continuation must not discard its subject.
             inherited=(previous.get('_retrieval_question') or previous['question'])[:1000]
@@ -594,6 +608,34 @@ class ZoneAgent:
         plan['time_context']=time_context(question,now=self.wall_clock(),previous=previous.get('time_context') if previous else None)
         from .tools import ToolExecutor
         executor=ToolExecutor(plan,budget)
+        # Reuse Keeper's capability catalogue for navigation, not authorization.
+        config=routing._config()
+        current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
+        if current and access.permissions is not None:
+            decision=routing.route(asked if plan['requires_product_report'] else question,None,
+                allowed_zone_ids=access.permissions.zones,external=access.permissions.external)
+            choices=decision['zones'] or decision['all_zones']
+            cross=bool(re.search(r'跨專區|跨領域|跨文件|整合|cross[- ](?:zone|domain|document)|across',question,re.I) or (len(decision['zones'])>1 and any(z['id']==current for z in choices)))
+            if cross and decision['understanding']['data_kind']=='static_knowledge':
+                from ..csit_integration_v1.zones import search_names
+                zone_names=list(zone_names)
+                for z in choices:
+                    try:access.permissions.zone(z['id'])
+                    except AccessDenied:continue
+                    zone_names+=search_names('verification' if z['id']=='csit' else z['id'])
+                zone_names=list(dict.fromkeys(zone_names))
+                plan['zone_scope']='authorized_cross_zone'
+            elif choices and not any(z['id']==current for z in choices):
+                from urllib.parse import quote
+                links=[]
+                for z in choices:
+                    access.permissions.zone(z['id'],data=False)
+                    links.append('['+z['name']+']('+z['url']+'?q='+quote((asked if previous else question)[:routing.MAX_QUESTION])+'#/ai)')
+                text='此問題應由'+ '、'.join(links)+'處理。'+decision['capability']['limitation']
+                if plan['requires_product_report']:text+='產品實測及驗收須依可授權的原始測試報告，技術指南的模擬數據不能代替。'
+                return self._simple(task_id,owner,question,plan,executor,text,'zone_guidance','zone_guidance',started,emit)
+            elif decision['intent']=='denied':
+                return self._simple(task_id,owner,question,plan,executor,decision['answer'],'status','denied',started,emit)
         if with_graph and plan['strategy'] not in {'live_business','system_time'}:
             plan['graph']=True
             if 'neo4j' not in plan['tools']:plan['tools'].append('neo4j')
@@ -621,6 +663,7 @@ class ZoneAgent:
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
         consult = executor.call('timescale',{'query':asked},lambda:self.stats.consult(asked, [])) if plan['numeric'] and self.stats is not None and self.complete is not None else None
+        if consult and consult['ask'] and plan['requires_product_report']:consult=None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             result=self._ask(task_id,question,owner,consult['ask'],started,emit)
             result.update(_authority_zone=zone_label,query_plan=plan,time_context=plan['time_context'],tool_results=executor.events,_authority_passages=[])
@@ -645,7 +688,7 @@ class ZoneAgent:
         hits=fuse_hits(rankings)
         from .relevance import identifiers_match,model_identifiers
         from ..csit_integration_v1.zones import ZONE_BY_ID,search_names
-        if (not hits and 'qdrant' in plan['tools'] and not (consult and consult.get('passages'))
+        if (not hits and not plan['requires_product_report'] and 'qdrant' in plan['tools'] and not (consult and consult.get('passages'))
                 and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked)
                 and len(rankings)<plan['max_searches'] and access.permissions is not None
                 and not any(v['status']=='source_unavailable' for v in retrieval)):
@@ -673,7 +716,7 @@ class ZoneAgent:
         budget.check()
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"], '_source_key':h['doc']['_source_key'],
-                     'evidence_kind':'document_fact','source_reference':__import__('dataclasses').asdict(access.references[(h['doc']['_source_key'],h['doc']['revision_id'])])} for h in hits]
+                     'evidence_kind':'document_fact','document_type':h['doc'].get('document_type'),'source_reference':__import__('dataclasses').asdict(access.references[(h['doc']['_source_key'],h['doc']['revision_id'])])} for h in hits]
         compiled_used=0
         from ..document_intelligence import compiled_chunk, compiled_properties
         for hit,passage in zip(hits,passages):
@@ -728,6 +771,17 @@ class ZoneAgent:
                 trace.append({"tool": "query_test_data"})
                 passages = [{**p,'evidence_kind':'database_calculation'} for p in numbers] + passages
                 scope = numbers[0].get("scope")
+        if plan['requires_product_report']:
+            def original_report(p):
+                text=' '.join(str(p.get(k,'') or '') for k in ('source','original_file_name','content','compiled_summary'))
+                if re.search(r'DEV_SYNTHETIC_TEST|synthetic[_ -]?test|所有(?:數據|數值).{0,20}模擬|本(?:資料|報告).{0,12}(?:為|屬於)模擬|simulated data|synthetic data',text,re.I):return False
+                refs=p.get('source_dependencies') or [p.get('source_reference') or {}]
+                return bool(refs and all(r.get('source_type')=='TestReport' or (r.get('source_type') in {'DocumentLibraryFile','VerificationApplicationAttachment'} and p.get('document_type')=='TestReport') for r in refs))
+            passages=[p for p in passages if original_report(p)]
+            if not passages:
+                return self._simple(task_id,owner,question,plan,executor,
+                    '目前獲授權範圍未取得可用於此項產品驗收的原始測試報告。技術指南或模擬樣本不能代替實測與正式驗收證據；請補充可授權的產品原始報告、測試條件及適用門檻。',
+                    'insufficient_evidence','original_product_report_required',started,emit)
         if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
             result=self._general(task_id,owner,question,plan,executor,started,emit)
             result['retrieval']=retrieval
@@ -758,9 +812,8 @@ class ZoneAgent:
             budget.check()
             public_fallback=bool(plan['general_allowed'] and not plan['mixed'])
             emit({'type':'tool','label':'分析'})
-            product_request=bool(re.search(r'比較|差異|差距|分析|評估|風險|公式|計算|推導|算式|詳細|展開|\b(?:compar\w*|versus|analysis|assess\w*|formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I))
-            product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and product_request)
-            product_analysis_detail=(product_analysis and bool(re.search(r'公式|計算方式|計算過程|推導|算式|詳細|展開|\b(?:formula|calculat\w*|deriv\w*|detailed)\b',asked,re.I)))
+            product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
+            product_analysis_detail=plan['response_strategy']['formula_detail']
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
             reply = self.complete(messages)
             if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):

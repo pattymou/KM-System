@@ -5,7 +5,7 @@ import os
 import time
 import uuid
 from ..knowledge_access import AccessDenied, current_access, subject_stamp
-from .agent import RESULT_TTL, continues_question, resets_context, grams
+from .agent import RESULT_TTL, continues_question, resets_context
 
 
 def _digest(value):
@@ -72,7 +72,6 @@ class TaskReferences:
 def history_context(store, body, owner, zone):
     """Only server results enter context. A stale source is omitted, never trusted."""
     selected = []
-    query = grams(body.question)
     ids = list(dict.fromkeys(t.task_id for t in body.history if t.role == 'assistant' and t.task_id))[-8:]
     remaining = 6000  # conservative UTF-8/character bound inside the existing model budget
     for task in reversed(ids):
@@ -83,19 +82,19 @@ def history_context(store, body, owner, zone):
         except AccessDenied as exc:
             if any(x in str(exc) for x in ('SUBJECT', 'CENTRAL', 'SYSTEM_ACCESS')):
                 raise
-            continue
+            break
         if not value or value.get('_authority_zone') != zone or value.get('status') != 'completed':
             continue
         if value.get('conversation_id') != body.conversation_id:
             continue
         # A pronoun applies to the current thread, not every older subject.
-        if selected and resets_context(selected[0].get('_retrieval_question') or selected[0].get('question',''),value):
+        if selected and not continues_question(selected[-1].get('question',''),value):
             break
         # Explicit topic changes do not pull unrelated old answers into the prompt.
         if resets_context(body.question,value):continue
         followup=continues_question(body.question,value)
-        if not followup and not query.intersection(grams(value.get('question', ''))):
-            continue
+        if not followup:
+            break
         if remaining < 300:
             break
         question = value.get('question', '')[:500]

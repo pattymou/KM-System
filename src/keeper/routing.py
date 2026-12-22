@@ -57,10 +57,25 @@ def keyword_scores(question, zones):
     return sorted([(z, n) for z, n in ranked if n], key=lambda v: -v[1])
 
 
+def requires_product_report(question):
+    """Separate requested product evidence from an explicitly didactic example."""
+    example=re.search(r'模擬|範例|示例|教學|synthetic|simulated|example|tutorial',question,re.I)
+    real_request=re.search(r'實機|真實|正式(?:驗收|報告|放行|結果)|原始(?:測試)?報告|實測(?:結果|數據|報告)|放行|\brelease\b|(?:提供|查詢|調閱|show|list).{0,30}(?:實測|actual results)|(?:不要|不得|不能|without|not).{0,12}(?:模擬|範例|synthetic|simulated)',question,re.I)
+    if example and not real_request:return False
+    concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
+    if concept and not real_request and not re.search(r'驗收(?:結果|判定|門檻)|測試報告|量測結果|測試結果',question):return False
+    from ..zone_pages.relevance import model_identifiers
+    product=bool(model_identifiers(question) or re.search(r'產品|機種|\b(?:product|device|DUT)\b',question,re.I))
+    validation=bool(re.search(r'驗收|門檻|合格|通過|實測|量測|測試結果|測試報告|數據|數值|吞吐|throughput|(?<![A-Za-z])(?:DL|UL|TRP|TRS)(?![A-Za-z])|acceptance|test results?|test reports?',question,re.I))
+    return bool(product and validation)
+
+
 def _operation(question, rules):
+    if requires_product_report(question):return 'test_report'
     # A procedure is static knowledge; bare verbs such as 使用/操作 are not live status.
     if re.search(r'操作流程|操作步驟|操作方法|測試參數|注意事項|使用教學|使用方法|操作手冊|operating procedure|user manual',question,re.I) and not re.search(r'目前|現在|正在|有人.*使用|誰在用|保管人|custodian|in use|currently|預約|reservation',question,re.I):
-        return 'equipment_reference'
+        return 'equipment_reference' if re.search(r'設備|儀器|equipment|instrument',question,re.I) else 'test_method'
+    if re.search(r'模擬|範例|示例|教學|technical guide|synthetic|simulated|example|tutorial',question,re.I):return 'technical_knowledge'
     for rule in rules:
         matches = lambda key: re.search(rule[key], question, re.I) if rule.get(key) else None
         if matches('pattern') and (not rule.get('require') or matches('require')) and not matches('exclude'):

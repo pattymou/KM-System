@@ -33,7 +33,7 @@ class EngineeringAgentTests(unittest.TestCase):
         self.hit['chunk']['content']='WiFi MLO Throughput 5800 Mbps'
         planner=Mock(return_value=json.dumps({'category':'enterprise_knowledge','operation':'unknown','entity':'ZZ-KM-9999','query_rewrites':['WiFi MLO Throughput']}))
         self.model.return_value='WiFi MLO Throughput 5800 Mbps。[S1]'
-        value=self.answer('ZZ-KM-9999 Throughput數值',planner_complete=planner)
+        value=self.answer('ZZ-KM-9999 相關資訊',planner_complete=planner)
         self.assertGreater(self.search.call_count,1)
         self.model.assert_not_called()
         self.assertEqual(value['citations'],[])
@@ -43,7 +43,7 @@ class EngineeringAgentTests(unittest.TestCase):
         self.doc['title']='DEV-A100 產品報告'
         self.hit['chunk']['content']='DEV-A100 DL Throughput 850 Mbps'
         self.model.return_value='DL Throughput 850 Mbps。[S1]'
-        value=self.answer('DEV-A100 Throughput測試報告')
+        value=self.answer('解讀 DEV-A100 指南的模擬 Throughput 範例')
         self.assertTrue(value['citations'])
         self.model.assert_called()
 

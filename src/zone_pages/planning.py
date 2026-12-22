@@ -36,6 +36,34 @@ def general_enabled():
     return os.getenv('KM_GENERAL_KNOWLEDGE_ENABLED','0').casefold() in {'1','true','yes','on'}
 
 
+def response_strategy(question):
+    """Presentation follows this turn, never the resolved retrieval question."""
+    formulas=r'公式|算式|計算方式|計算過程|數值推導|推導過程|詳細推導|\b(?:formulas?|equations?|calculations?|derivations?)\b'
+    detail=any(not re.search(r'(?:不(?:用|要|需要|需)|無需|毋須|省略|without|no)\s*(?:展開|列出|詳細|完整|detailed|the|any)?\s*$',question[max(0,m.start()-24):m.start()],re.I) for m in re.finditer(formulas,question,re.I))
+    question=re.sub(r'(?:不要|不用|不需要|無需|毋須|without|no)\s*(?!省略|漏掉)[^，。；!?\n]{0,20}(?:比較表|工程分析|完整公式|comparison table|full analysis)',' ',question,flags=re.I)
+    if detail:mode='formula'
+    elif re.search(r'(?:轉|整理|改寫|輸出).{0,40}(?:成|格式|清單|表格)|\b(?:reformat|convert|checklist)\b',question,re.I):mode='format'
+    elif re.search(r'工程分析|原因|根因|排查|風險|改善|建議|分析|\b(?:analysis|analy[sz]e|root cause|troubleshoot|recommend|why)\b',question,re.I):mode='analysis'
+    elif re.search(r'比較|差異|差距|\b(?:compar\w*|versus|vs)\b',question,re.I):mode='comparison'
+    elif re.search(r'對嗎|是嗎|通過嗎|合格嗎|代表[^。！？]*嗎|(?:是否|是不是|能否|可否)(?!.*(?:提供|列出|查詢|整理))|\b(?:is that correct|does .* mean|can .* conclude)\b',question,re.I):mode='confirmation'
+    elif re.search(r'限制|不足|缺口|缺少|缺哪些|缺什麼|還缺|missing|limitations?|insufficient',question,re.I):mode='limitations'
+    elif re.search(r'多少|數值|數據|最大|最小|列出|\b(?:values?|how much|maximum|minimum)\b',question,re.I):mode='values'
+    elif re.match(r'\s*(?:那|它|這|該|還|再|what about|and |then )',question,re.I):mode='followup'
+    else:mode='explanation'
+    instructions={
+        'formula':'只展開本輪明確要求的計算，保留可驗算公式及逐句引用，不重做無關前輪分析。',
+        'format':'只輸出本輪要求的格式與必要限制，保留待填空槽，不重做前輪比較與工程分析。',
+        'analysis':'針對本輪工程問題提供必要事實、有限推論與可驗證建議；只有需要比較時才列表，不為湊結構重複內容。',
+        'comparison':'以精簡比較表及必要差異／限制回答；不自動加完整工程分析、改善計畫或數值推導。',
+        'limitations':'優先說明限制、尚缺資料及必要下一步，不重列前輪完整表格或分析。',
+        'confirmation':'先直接確認或否定，再給必要依據與限制；不重列前輪表格、公式或分析。',
+        'values':'只提供本輪需要的數值、單位、條件及引用；無資料先說明缺口，不擴寫工程分析。',
+        'followup':'只補充本輪追問的新內容，保留相關主詞與條件，不重述上一輪完整比較表、推導或工程分析。',
+        'explanation':'直接解釋本輪問題，必要時才補細節，不沿用前輪回答深度或強制四段結構。',
+    }
+    return {'mode':mode,'formula_detail':detail,'instruction':instructions[mode]}
+
+
 def public_question(question, zones):
     # Public technical eligibility is a server gate, never the classifier's assertion.
     if ENTERPRISE.search(question) or re.search(r'[A-Za-z]{2,}\d+[A-Za-z0-9]*[-_][A-Za-z0-9]+',question):return ''
