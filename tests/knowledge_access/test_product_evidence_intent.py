@@ -43,6 +43,10 @@ class ProductIntentTests(unittest.TestCase):
         good=bad.replace('實測 DL','本輪假設 DL 門檻')
         self.assertEqual(citation_check(bad,passages)['status'],'insufficient')
         self.assertEqual(citation_check(good,passages)['status'],'source_referenced')
+        bad='| 產品 | 本輪假設門檻判定 |\n|---|---|\n|ORION-X17|45 Mbps；未達本輪假設條件 [S2]|'
+        self.assertEqual(citation_check(bad,passages)['status'],'insufficient')
+        self.assertEqual(citation_check(bad.replace('[S2]','[S1][S2]'),passages)['status'],'source_referenced')
+        self.assertEqual(citation_check('未達本輪假設條件。[S2]',passages)['status'],'insufficient')
 
 
 class ProductAttachmentTests(unittest.TestCase):

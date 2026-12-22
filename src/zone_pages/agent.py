@@ -265,7 +265,12 @@ def input_condition_flags(answer, passages):
         if table and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]):headers=cells;continue
         for col,cell in enumerate(cells):
             for claim in re.split(r'(?<=[。！？])(?!\[S)',cell):
-                if not conditions.intersection(REF.findall(claim)) or not NUMBER.search(claim):continue
+                if not conditions.intersection(REF.findall(claim)):continue
+                refs=set(REF.findall(claim))
+                outcome=re.search(r'(?<!是否)(?<!能否)(?:未達|達到|達標|高於|低於|合格|通過|\b(?:PASS|FAIL|above|below|meets?)\b)',REF.sub('',claim),re.I)
+                if outcome and not refs-conditions and not re.search(r'是否|能否|無法判定|不能判定',claim):
+                    flags.append({'kind':'input_condition_without_data','text':claim,'reasons':['門檻比較結果須同時引用產品數值與假設條件，不能只引用門檻']})
+                if not NUMBER.search(claim):continue
                 context=claim+' '+(headers[col] if table and col<len(headers) else '')
                 if DERIVATION_LABEL.match(claim) or re.search(r'假設|(?:本輪|使用者|指定).{0,16}(?:門檻|條件)|assum|(?:user|given).{0,20}(?:threshold|condition)',context,re.I):continue
                 flags.append({'kind':'input_condition_as_measurement','text':claim,'reasons':['條件僅可作明示的假設門檻，不能當成文件量測值']})
@@ -468,7 +473,7 @@ class ZoneAgent:
             turns.extend([{'role':'user','content':value['_context_question']},
                           {'role':'assistant','content':REF.sub('',value['_context_answer'])}])
         system=SYSTEM.format(zone=zone_label)
-        system+='\n產品資料查詢、測試比較及指定門檻判定可依符合問題、已授權且可追溯的附件或其他證據回答，不要求全部是正式測試報告。只取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據須明示為模擬結果；技術指南只能稱指南，不能稱產品原始報告。指定門檻若只由使用者提供，明示為本輪假設條件、不是文件規格；引用此條件的數字句或表格欄名須標明假設／本輪門檻，不能以條件引用支持文件量測值。只判斷數值是否達此條件，不推定正式驗收或放行。正式狀態必須有相應權威證據，不從數值或模擬 PASS 推定。'
+        system+='\n產品資料查詢、測試比較及指定門檻判定可依符合問題、已授權且可追溯的附件或其他證據回答，不要求全部是正式測試報告。只取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據須明示為模擬結果；技術指南只能稱指南，不能稱產品原始報告。指定門檻若只由使用者提供，明示為本輪假設條件、不是文件規格；引用此條件的數字句或表格欄名須標明假設／本輪門檻，不能以條件引用支持文件量測值。達到／未達假設門檻的判定句及表格儲存格須同時引用產品數值來源與條件來源，不能借鄰格引用，也不能只引用門檻。只判斷數值是否達此條件，不推定正式驗收或放行。正式狀態必須有相應權威證據，不從數值或模擬 PASS 推定。'
         # The current question, rather than Chinese sources/resolved history,
         # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
