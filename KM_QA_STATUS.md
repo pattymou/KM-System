@@ -9,11 +9,11 @@
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
 | 前輪開始 HEAD／Remote SHA | `5cd294c884ad1a124204b9dd6a48e0493e8f2bab`；開始 Runtime 為 `740fbe90ad0351668cb8e2e0098aa774e2476483` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `3d324535ea2c8162e7b476e60270c34a82bf986f`；Runtime `5d721de8f50edf38f93f0bb48a53c4bd160e5217`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b`（含 P0 主修正 `c9e2a4fe` 與快取建議計數修補 `eb1ee344`）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `3ee35de41cd0b5ef60d6744327e5a4617f0b3c9e`；Runtime `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `be429621dc499856d9cbcb6258c4fbd2fb8f6c27`（含 P1 主瘦身 `40237a0d`、否定子句與語意規劃微調 `e1ea4c9d`、門檻判定格角色與行內差值微調 `be429621`）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | P0 功能退化修復與選擇性還原：區分實質安全／證據錯誤與非阻擋性格式／通用建議瑕疵、移除使用者門檻四字魔咒限制改為實質條件／實測角色判斷、修正 `incomplete`／`prune` 優先保留通過實質驗證之完整修訂稿、修正一般技術概念意圖避免單字誤觸發 `timescale`/`neo4j` 與鎖死一般知識模式 |
+| 本輪變更 | P1 Prompt 與共用規則瘦身：精簡 `SYSTEM`／`PRODUCT_ANALYSIS`／`_repair_citations` 重複條款、改為條件式注入統計／產品證據／公式／歷史規則、刪除死碼正則、`passage_evidence` 剝離 PDF 系統雜訊與重複摘要、限縮明確領域／型號問題之 `semantic_planner` 呼叫，並修正使用者條件否定子句與門檻判定格角色辨識 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,8 +29,8 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 18 套件 274/274 PASS、不可變候選映像 16 個 Web 適用套件 235/235 PASS（排除 2 個入庫專用 `v2_models` 套件，已於工作樹驗證），另以既有 Redis 退化原稿與保存錯值草稿離線回歸全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪 4 題真實模型／負向隔離複驗（共 5 次實體模型，於 `c9e2a4fe` 實測，並於最終 `eb1ee344` 完成部署後零模型驗證）：完整產品比較恢復完整工程改善建議（不再截斷為 407 字孤表），兩題一般技術概念均 1 次模型／0 企業引用，混合受限企業負向 100% 隔離；仍非 Owner 真人登入驗收 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 23 套件 **311/311 PASS**、不可變候選映像 17 個 Web 適用套件 **254/254 PASS**（排除 2 個入庫專用 `v2_models` 套件，已於工作樹驗證），另以 3 份既有保存答案快照離線重播全數通過且 3 類注入錯值／無效引用／無證據因果均攔截；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於已部署映像執行 4 題配對暨獨立未見題實測（同源比較、RSRP 概念、WiFi 排查、DEV-B200 量產證據未見題）：Prompt tokens 降 29%～45%、引用修訂模型耗時降 43%、明確領域與未見題均降至 1 次實體呼叫（`semantic_planner=not_needed`）；仍非 Owner 真人登入驗收 |
 | 真人登入 UI | PARTIAL（Owner 歷史回報） | 正確主機名稱的嚴格 TLS／匿名登入流程已 PASS；工具無既有合法登入 Session，最新完整真人問答／延伸／原文仍 NOT_RUN，不能再歸因網站憑證故障 |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
@@ -38,7 +38,27 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-23 P0 功能退化修復與選擇性還原（目前優先）
+## 2026-12-23 P1 Prompt 與共用規則瘦身（目前優先）
+
+證據 ID：`KM-QA-20261223-P1-PROMPT-SLIM`。接續 P0 成果，本輪僅針對 [agent.py](src/zone_pages/agent.py) 與 [planning.py](src/zone_pages/planning.py) 進行 Prompt 瘦身、條件式規則注入、證據去重與 `semantic_planner` 限縮；不做 P2 ACL 去重、不換模型、不新增模型分流、不重建 RAG 或索引，維持 90 秒／最多 2 次實體模型呼叫上限與所有既有實質安全 Gate。
+
+- **瘦身與共用規則整理（無針對特定產品或題目硬編碼）**：
+  1. **Prompt 去重與條件式注入**：精簡 `SYSTEM`（2,483 → 884 字，-64.4%）與 `PRODUCT_ANALYSIS`（986 → 335 字，-66.0%），合併重複條款；將「測試數據彙總／報告基本資料（`STATS_RULE`）」「產品證據與門檻（`PRODUCT_EVIDENCE_RULE`）」「公式格式（`DERIVATION_FORMULA_RULE`）」「前輪談話指涉聲明」改為僅於相應來源／策略／多輪存在時注入；一般文件系統 Prompt 3,463 → 1,178 字（-66.0%）、產品分析 4,450 → 1,689 字（-62.0%）、公開回退 3,660 → 1,295 字（-64.6%）。
+  2. **引用修訂回饋瘦身與死碼清除**：`_repair_citations()` 指示由 523 → 133 字（-74.6%），改為僅序列化 `_substantive_flags()` 實質待修項目；移除 `agent.py` 中 4 個無呼叫端之重複正則常數（`GRAPH_WORDS`、`NUMERIC`、`METADATA`、`DIRECT`）。
+  3. **證據與歷史去雜訊**：`passage_evidence()` 於截斷前剝離 PDF 系統產物標頭（`## PDF 頁面`、`頁面快照引用`、`頁面文字`）並過濾已出現於正文之重複 `compiled_summary` 行（3 份保存快照證據字元縮減 14.4%～18.4%，0 實質數據遺失）；歷史上下文改保留最近 3 輪已重驗權回合並收斂單則長度。
+  4. **限縮不必要 `semantic_planner` 與修補實測邊界**：明確領域關鍵字、中繼資料或具明確回答模式之型號查詢（且非即時設備／預約語境）直接略過 `semantic_planner`，保留模糊無領域複雜問題之語意規劃；另於實測收尾修補 `input_condition_flags()` 否定子句（「不是文件規格或實測結果」）與雙引用門檻判定格角色辨識，以及「目前模擬資料」誤觸發即時查詢提示之問題。
+
+| 驗證層級／案例 | 修前基線（`eb1ee344`／前輪） | 修後實測（P1 已部署映像） | Prompt Tokens／耗時／模型呼叫變化 |
+|---|---|---|---|
+| 離線針對性回歸＋3 份保存答案重播 | 工作樹 274/274、映像 235/235 | **PASS**：工作樹 23 套件 **311/311**、不可變映像 17 套件 **254/254**；3 份保存答案重播 `source_referenced`（0 實質旗標），注入錯值／`S999`／無證據因果全攔截 | 0 模型呼叫；證據去雜訊 -14.4%～-18.4% |
+| 產品比較＋工程改善建議（同題同源配對，`be429621`） | 74.09s／2 次模型；Call 1 `5,216` tok（23.84s）、Call 2 `6,705` tok（修訂 42.15s）、總 `15,421` tok | **PASS（保留比較結論、門檻判定與 6 項工程改善建議）**：59.76s（-19.3%）／2 次模型；`grounding: source_referenced`（14/14 事實、11/11 數值、0 旗標） | Prompt tokens Call 1 `5,216→3,290`（-36.9%）、Call 2 `6,705→4,741`（-29.3%）、總 `15,421→10,756`（-30.3%）；修訂模型 `42.15s→24.09s`（-42.8%）。備註：因原 PDF 數值表單位在欄頭不在行內，模型僅引表來源時仍嚴格攔截，保護性過濾該表以避免未驗算單位外洩 |
+| 一般技術概念 RSRP／RSRQ／SINR（同題配對，`40237a0d`） | 18.48s／1 次模型；Prompt `4,439` tok、總 `5,243` tok、`model_general_knowledge`、0 企業引用 | **PASS**：22.43s／1 次模型、`model_general_knowledge`、0 企業引用、813 字完整定義與關係 | Prompt tokens `4,439→2,449`（-44.8%）、總 `5,243→3,438`（-34.4%）；生成耗時差異屬輸出 989 vs 804 tokens 波動 |
+| 明確領域排查（WiFi 訊號正常但傳輸慢，`40237a0d`） | 歷史必觸發 `semantic_planner`（+4.65s、2 次模型） | **PASS**：`semantic_planner=not_needed`（0.64ms）、1 次模型、本地無模型 `filtered_uncited_prose`（3.99ms），完整 5 步驟排查＋2 追問 | Prompt `1,644` tok（總 `2,091`）、首次生成 9.32s、整體 **11.06s**、實體模型 **2→1 次** |
+| 獨立未見題（DEV-B200 上行與射頻量產驗證證據缺口，`e1ea4c9d`） | 修 `live_hint` 前 40.75s／2 次模型（`semantic_planner` 8.76s） | **PASS（完整 1,532 字回答）**：`semantic_planner=not_needed`（13.65ms）、`citation_repair=not_needed`（10.02ms）、21/21 事實、24/24 數值、0 旗標、4 引用、3 追問 | Prompt `3,211` tok（總 `4,487`）、首次生成 24.52s、整體 **29.35s**、實體模型 **1 次** |
+
+主 DEV 3030 沿既有 `Pipeline.deploy`／journal／rollback 與自然穩定窗口部署至 `READY`（最終功能／Runtime `be429621dc499856d9cbcb6258c4fbd2fb8f6c27`），health 200／restart 0、32 份 overlay 來源、13 份既掛載前端、政策／掛載／網路及 88 個非目標容器指紋通過。上述配對屬小樣本觀測，不能保證所有題目穩定降至單次呼叫；**第二階段仍為 PARTIAL**：尚待 Owner 真人登入 UI 複驗、完整跨帳號／角色／撤權矩陣、同部門產品原件正向驗收，以及後續視排程執行 P2（單請求 ACL 階段去重）。
+
+## 2026-12-23 P0 功能退化修復與選擇性還原（前輪保留）
 
 證據 ID：`KM-QA-20261223-P0-REGRESSION-FIX`。接續唯讀版本回溯分析結論，本輪只執行 P0 止血與選擇性還原，不執行 P1 全面規則瘦身、P2 ACL 去重或模型分流；維持 90 秒／最多 2 次模型預算、既有 ACL、索引與模型服務商不變。
 
