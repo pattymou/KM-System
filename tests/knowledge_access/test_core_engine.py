@@ -89,6 +89,19 @@ class CoreEngineTests(unittest.TestCase):
         self.assertEqual(out['grounding']['status'],'model_general_knowledge')
         self.assertIn('模型一般知識，未經KM文件驗證',out['answer_main'])
 
+    def test_general_concept_with_throughput_and_relation_does_not_force_numeric_or_graph(self):
+        planner=Mock(side_effect=AssertionError('general concept must not spend classifier call'))
+        plan=query_plan('SNR、MCS、BER 分別代表什麼？三者與訊號品質及吞吐量有什麼關係？',
+                        numeric_available=True,complete=planner,current_zone='mobile')
+        self.assertTrue(plan['general_allowed'])
+        self.assertFalse(plan['numeric']);self.assertFalse(plan['graph'])
+        self.assertNotIn('neo4j',plan['tools']);self.assertNotIn('timescale',plan['tools'])
+        planner.assert_not_called()
+        # Enterprise / measurement queries still stay strictly enterprise-scoped.
+        for q in ['公司平均吞吐量是多少','ORION-X17 的吞吐量測試數據','未授權部門的延遲統計']:
+            p=query_plan(q,numeric_available=True,current_zone='mobile')
+            self.assertFalse(p['general_allowed'],q)
+
     def test_mixed_request_general_prompt_contains_only_public_part(self):
         out=self.answer('5G Handover的基本原理？另外提供其他部門測試報告')
         self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')

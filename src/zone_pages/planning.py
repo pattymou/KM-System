@@ -95,8 +95,8 @@ GENERAL_DISTINCTION = re.compile(
     re.I,
 )
 GENERAL_CONCEPT = re.compile(
-    r'一般(?:技術|工程)?(?:原理|概念|知識)|技術原理|基本原理|原理|概念|差別|差異|區別|定義|運作方式|比較'
-    r'|\b(?:general\s+technical|principles?|concepts?|differences?|definitions?|meaning|compare|versus|vs)\b',
+    r'一般(?:技術|工程)?(?:原理|概念|知識)|技術原理|基本原理|原理|概念|定義|意義|意思|作用|差別|差異|區別|運作|比較|關係|是什麼|代表什麼|有何(?:不同|差別|差異|關係)|有什麼(?:不同|差別|差異|關係)'
+    r'|\b(?:general\s+technical|principles?|concepts?|differences?|definitions?|meaning|stand\s+for|what\s+(?:is|are|does)|how\s+does|relat(?:e|ion|ionship)|compare|versus|vs)\b',
     re.I,
 )
 
@@ -122,7 +122,7 @@ def public_question(question, zones, *, current_zone=None):
     core=_strip_enterprise_disclaimers(question)
     if not core:return ''
     if ENTERPRISE.search(core) or re.search(r'[A-Za-z]{2,}\d+[A-Za-z0-9]*[-_][A-Za-z0-9]+',core):return ''
-    if NUMERIC.search(core) and not re.search(r'原理|概念|差異|差別|區別|方法|理論|定義|meaning|principle|difference',core,re.I):return ''
+    if NUMERIC.search(core) and not GENERAL_CONCEPT.search(core):return ''
     known={str(k).casefold() for z in zones if z['id'] in {'wifi','mobile','broadband'} for k in z.get('keywords',[])}
     names=re.findall(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+',core)
     if any(n.casefold() not in known and n.replace('-','').casefold() not in known for n in names):return ''
@@ -152,7 +152,7 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     semantic={'state':'not_needed'};model={}
     document_detail=bool(re.search(r'多少|幾(?:秒|次|個|度)|是什麼|為何值|what is|操作流程|操作步驟|測試參數|注意事項|文件(?:依據|事實|證據)|依(?:據|照)[^。！？\n]{0,80}文件|引用(?:來源|文件)|document (?:evidence|facts)',question,re.I)) and not re.search(r'目前|現在|即時|預約|進度',question)
     # Numeric consult already uses one model call; keep its existing two-call total budget.
-    if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or DIRECT.search(question)):
+    if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or public or DIRECT.search(question)):
         try:
             from ..knowledge_access import current_access
             current_access().revalidate()

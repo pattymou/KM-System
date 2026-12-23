@@ -149,7 +149,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         refs=REF.findall(text)
         allowed=set().union(*(names.get('S'+n,set()) for n in refs)) if refs else set().union(*names.values()) if names else set()
         return name_key(text) in allowed
-    assertion=re.compile(r'為|是(?!否)|發生|故障|失效|失敗|成功|下降|增加|減少|改善|惡化|提高|降低|一致|不同|相同|存在|有效|無效|正常|異常|可用|不可用|缺少(?!的)|具有|包含|支援|支持(?!的)|(?:已|未)(?:通過|達到|完成)|超過|高於|低於|大於|小於|等於|達到|合格|必須|不得|無法|不能|可以|可(?:用於|作為|判定)|[=：:]|\b(?:is|are|was|were|has|have|supports?|requires?|must|cannot|passed|failed|increased|decreased|exceeds?|equals?)\b',re.I)
+    assertion=re.compile(r'為|是(?!否)|發生|故障|失效|失敗|成功|下降|惡化|存在|有效|無效|正常|異常|可用|不可用|具有|包含|支援|(?:已|未)(?:通過|達到|完成)|超過|高於|低於|大於|小於|等於|達到|合格|必須|不得|無法|不能|可(?:用於|作為|判定)|[=：:]|\b(?:is|are|was|were|has|have|supports?|requires?|must|cannot|passed|failed|increased|decreased|exceeds?|equals?)\b',re.I)
     def factual_line(line):
         # Exclude structural labels only; headings containing assertions still count.
         text=label(line)
@@ -164,7 +164,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             # quantity remains a claim even when Markdown calls it a heading.
             if not assertion.search(text) and (identity_label(line) or not quantity.search(text)):return False
         return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','綜合判斷','適用情境','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
-    lines=attached.splitlines();claims=[];analysis_claims=[];analysis=False;headers=[];bad_identities=[]
+    lines=attached.splitlines();claims=[];analysis_claims=[];table_claims=[];analysis=False;headers=[];bad_identities=[]
     identity_role=re.compile(r'^(?:(?:文件|資料|來源|技術|產品|設備)(?:名稱|標題|型號)?|名稱|型號|標題|document(?: name| title)?|file(?: name)?|source|title|model|technology|identifier)$',re.I)
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?|(?<![A-Za-z0-9_])[A-Za-z_-]+\d+\.\d')
     for i,line in enumerate(lines):
@@ -191,10 +191,10 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             for claim in re.split(r'(?<=[。！？])(?!\[S)',part):
                 text=REF.sub('',claim).strip()
                 if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A','待填','□','☐'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
-                    claims.append(claim);analysis_claims.append(analysis and not table)
+                    claims.append(claim);analysis_claims.append(analysis and not table);table_claims.append(table)
     valid=lambda ln:[n for n in REF.findall(ln) if (('S'+n in sources) if sources is not None else 1<=int(n)<=n_sources)]
     cited = [ln for ln in claims if valid(ln)]
-    unsupported=[ln for ln in claims if not valid(ln)]
+    unsupported=[(ln,is_tbl) for ln,is_tbl in zip(claims,table_claims) if not valid(ln)]
     # Preserve sign, exponent and complete dotted versions; values belong to their cited source.
     numeric=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])')
     # Closed-class English conjunctions/auxiliaries are grammar, never unit symbols.
@@ -273,7 +273,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     return {"status":"insufficient" if unsupported or missing or bad_identities or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
                         "values_verified": sum(1 for v in values if v not in missing), "values_not_found": sum(1 for v in values if v in missing),
                         "similarity_enabled": False, "derivations_verified":derived, "sources": {"wfa": n_sources, "current": n_current, "total": n_sources}},
-            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]+[{"kind":"source_identity_mismatch","text":v} for v in bad_identities[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]+[{"kind":"unverified_comparison","text":v} for v in list(dict.fromkeys(bad_comparisons))[:10]]}
+            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"],**({"cell":True} if is_tbl else {})} for v,is_tbl in unsupported[:10]]+[{"kind":"source_identity_mismatch","text":v} for v in bad_identities[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]+[{"kind":"unverified_comparison","text":v} for v in list(dict.fromkeys(bad_comparisons))[:10]]}
 
 
 def passage_evidence(passage):
@@ -300,9 +300,39 @@ def input_condition_flags(answer, passages):
                     flags.append({'kind':'input_condition_without_data','text':claim,'reasons':['門檻比較結果須同時引用產品數值與假設條件，不能只引用門檻']})
                 if not NUMBER.search(claim):continue
                 context=claim+' '+(headers[col] if table and col<len(headers) else '')
-                if DERIVATION_LABEL.match(claim) or re.search(r'假設|(?:本輪|使用者|指定).{0,16}(?:門檻|條件)|assum|(?:user|given).{0,20}(?:threshold|condition)',context,re.I):continue
-                flags.append({'kind':'input_condition_as_measurement','text':claim,'reasons':['條件僅可作明示的假設門檻，不能當成文件量測值']})
+                if DERIVATION_LABEL.match(claim):continue
+                threshold_role=bool(re.search(r'門檻|條件|假設|標準|基準|threshold|criteria|limit|condition|assum',context,re.I))
+                measured_claim=bool(re.search(r'(?<!並非)(?<!不是)(?<!非)(?:實測|量測(?:值|結果|為)|文件(?:規格|記載|原文))|(?<!not\s)(?:measured|documented|actual)\s+(?:value|result|spec)',context,re.I))
+                if threshold_role and not (measured_claim and not refs-conditions):continue
+                flags.append({'kind':'input_condition_as_measurement','text':claim,'reasons':['條件僅可作門檻或條件依據，不能當成文件實測數據']})
     return flags
+
+
+def _substantive_flags(report, answer=''):
+    """Separate substantive evidence/safety violations from non-blocking prose format notices."""
+    flagged=report.get('flagged') or []
+    if not flagged:return []
+    if not (report.get('summary') or {}).get('claims_cited'):
+        return list(flagged)
+    from .relevance import model_identifiers
+    quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?')
+    factual_risk=re.compile(r'因果|導致|造成|因為|由於|證實|實測|量測(?:值|結果|為)|文件(?:記載|明示|指出)|原始報告|報告顯示|已通過|未通過|不合格|合格|premise|caused|proved|measured',re.I)
+    advisory_or_direct=re.compile(r'^(?:建議|可先|後續可|應優先|只改善|僅改善|單純|不能保證|無法保證|無法僅憑|不代表|recommend|suggest|further|note\b)',re.I)
+    orphan_ref=re.compile(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)')
+    has_orphan_ref=bool(answer and orphan_ref.search(answer))
+    out=[]
+    for item in flagged:
+        if item.get('kind')!='no_source':
+            out.append(item);continue
+        if item.get('cell'):
+            out.append(item);continue
+        text=re.sub(r'^\s*(?:[-*+]\s+|\d+[.)、]\s*|\*\*)','',str(item.get('text') or '')).strip()
+        if quantity.search(text) or model_identifiers(text) or factual_risk.search(text) or has_orphan_ref:
+            out.append(item);continue
+        if advisory_or_direct.search(text) and len(text)<=120:
+            continue
+        out.append(item)
+    return out
 
 
 def source_identities(passages):
@@ -612,13 +642,13 @@ class ZoneAgent:
         logging.getLogger(__name__).info('citation_validation %s',json.dumps(
             {'task_id':task_id,'stage':'initial','status':checked['status'],'flag_counts':counts,
              'claims':checked['summary']['claims'],'values':checked['summary']['values']},ensure_ascii=False))
-        if checked['status']!='insufficient':return reply,diagnostic
+        if checked['status']!='insufficient' or not _substantive_flags(checked,reply):return reply,diagnostic
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
         # remaining answer passes the unchanged source/value checks.
         def prune(draft, report):
             main,followups=split_followups(draft)
-            uncited={x['text'].strip() for x in report['flagged'] if x['kind']=='no_source'}
+            uncited={x['text'].strip() for x in _substantive_flags(report,draft) if x['kind']=='no_source' and not x.get('cell')}
             lines=main.splitlines()
             kept=[];removed=0;removed_body=False
             for line in lines:
@@ -640,7 +670,7 @@ class ZoneAgent:
                 if removed_body and re.search(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)',candidate):
                     return None
                 verified=citation_check(candidate,passages)
-                if verified['status']=='source_referenced' and verified['summary']['claims_cited']:
+                if not _substantive_flags(verified,candidate) and verified['summary']['claims_cited']:
                     if followups:candidate+='\n追問：'+'｜'.join(followups)
                     return candidate,removed,verified
             return None
@@ -651,24 +681,40 @@ class ZoneAgent:
         main,followups=split_followups(reply)
         blocks=re.split(r'\n[ \t]*\n',main)
         reports=[citation_check(block,passages) for block in blocks]
-        bad=[i for i,report in enumerate(reports) if report['flagged']]
+        bad=[i for i,(block,report) in enumerate(zip(blocks,reports)) if _substantive_flags(report,block)]
         orphan=r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)'
         # Bound a local repair to one independently checked paragraph/table.
         # Everything outside that block remains byte-for-byte unchanged.
         local=(len(bad)==1 and len(blocks)>1 and
-               any(r['summary']['claims_cited'] and not r['flagged'] for r in reports) and
+               any(r['summary']['claims_cited'] and not _substantive_flags(r,b) for b,r in zip(blocks,reports)) and
                not any(re.search(orphan,block) for i,block in enumerate(blocks) if i not in bad) and
-               {f['kind'] for f in checked['flagged']}<={f['kind'] for f in reports[bad[0]]['flagged']})
-        def incomplete(reason):
+               {f['kind'] for f in _substantive_flags(checked,reply)}<={f['kind'] for f in _substantive_flags(reports[bad[0]],blocks[bad[0]])})
+        def safe_blocks(draft_text):
+            draft_main,_=split_followups(draft_text)
+            draft_blocks=re.split(r'\n[ \t]*\n',draft_main)
+            draft_reports=[citation_check(block,passages) for block in draft_blocks]
+            kept=[];pending_heading=None
+            for block,report in zip(draft_blocks,draft_reports):
+                if report['summary']['claims']==0 and not report['flagged'] and block.strip():
+                    pending_heading=block
+                    continue
+                if report['summary']['claims_cited'] and not _substantive_flags(report,block) and not re.search(orphan,block):
+                    if pending_heading:kept.append(pending_heading);pending_heading=None
+                    kept.append(block)
+                else:
+                    pending_heading=None
+            return kept
+        def incomplete(reason, repaired_draft=''):
             budget.check();current_access().revalidate()
-            # Preserve only independent, fully verified blocks. Never retain
-            # a conclusion whose removed premise is referred to elsewhere.
-            kept=[block for block,report in zip(blocks,reports)
-                  if report['status']=='source_referenced' and report['summary']['claims_cited']
-                  and not report['flagged'] and not re.search(orphan,block)]
+            # Preserve only independent, substantively verified blocks. Prefer
+            # the draft with more verified content, never leaking bad values.
+            candidates_kept=[safe_blocks(reply)]
+            if repaired_draft.strip() and not (form_slot.search(reply) and not form_slot.search(repaired_draft)):
+                candidates_kept.append(safe_blocks(repaired_draft))
+            kept=max(candidates_kept,key=lambda items:sum(len(x) for x in items))
             partial='### 部分回答／引用修訂受限\n\n'+'\n\n'.join(kept)
             verified=citation_check(partial,passages)
-            if kept and verified['status']=='source_referenced' and not verified['flagged']:
+            if kept and verified['summary']['claims_cited'] and not _substantive_flags(verified,partial):
                 return partial,{**diagnostic,'status':'verified_partial','reason':reason,'final':verified}
             diagnostic['status']=reason
             return '引用無法驗證；未能產生通過引用與數值驗證的答案，請縮小問題範圍後重試。',diagnostic
@@ -726,9 +772,9 @@ class ZoneAgent:
         if form_slot.search(reply) and not form_slot.search(candidate):
             diagnostic['reason']='form_slots_removed'
             return incomplete('rejected')
-        if candidate.strip() and final['status']=='source_referenced' and not final['flagged']:
+        if candidate.strip() and final['summary']['claims_cited'] and not _substantive_flags(final,candidate):
             diagnostic['status']='corrected';return candidate,diagnostic
-        return incomplete('rejected')
+        return incomplete('rejected',candidate)
 
 
     def _ask(self, task_id: str, question: str, owner: dict, ask: dict, started: float, emit: Callable[[dict], None]) -> dict[str, Any]:
@@ -1106,6 +1152,11 @@ class ZoneAgent:
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}
         condition_flags=input_condition_flags(main,passages)
         if condition_flags:result['grounding']['status']='insufficient';result['grounding']['flagged']+=condition_flags
+        if not general_generated and passages and result['grounding'].get('status')=='insufficient':
+            substantive=_substantive_flags(result['grounding'],main)
+            if not substantive and (result['grounding'].get('summary') or {}).get('claims_cited'):
+                result['grounding']['status']='source_referenced'
+                result['grounding']['flagged']=[]
         if formal_evidence_missing and passages:
             result['answer_main']='目前證據不足以確認正式產品驗收或放行。以下僅列可追溯的既有資料原文；其中模擬內容只代表模擬結果，技術指南不是產品原始報告。\n\n'+result['answer_main']
             result['stop_reason']='formal_evidence_missing_partial_data'

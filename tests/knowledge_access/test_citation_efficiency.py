@@ -20,7 +20,7 @@ class HeaderRoles(unittest.TestCase):
                 self.assertTrue(citation_check(text,[{'content':'Bias 1.8 V; Threshold 42 V'}])['flagged'])
 
     def test_bold_nominal_labels_are_structural_but_facts_are_not(self):
-        for label in ['追加驗證：','Further checks:','接線程序']:
+        for label in ['追加驗證：','Further checks:','接線程序','工程改善建議']:
             self.assertFalse(citation_check('**'+label+'**\n\nBias 1.8 V。[S1]',[{'content':'Bias 1.8 V'}])['flagged'])
         for label in ['Bias 99 V','設備已通過','Bias is valid']:
             self.assertTrue(citation_check('**'+label+'**\n\nBias 1.8 V。[S1]',[{'content':'Bias 1.8 V'}])['flagged'])
@@ -28,6 +28,8 @@ class HeaderRoles(unittest.TestCase):
     def test_threshold_without_product_data_is_still_invalid(self):
         passages=[{'content':'Bias 1.8 V'},{'content':'假設門檻 2 V','evidence_kind':'user_condition'}]
         self.assertTrue(citation_check('未達本輪假設門檻 2 V。[S2]',passages)['flagged'])
+        self.assertTrue(citation_check('實測 Bias 2 V。[S2]',passages)['flagged'])
+        self.assertFalse(citation_check('FAIL；Bias 為 1.8 V，低於 2 V 門檻。[S1][S2]',passages)['flagged'])
 
 
 class EfficientRepair(unittest.TestCase):
@@ -81,6 +83,30 @@ class EfficientRepair(unittest.TestCase):
         first='Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]'
         with patch.object(type(self.context),'revalidate',side_effect=AccessDenied('KM_SUBJECT_REVOKED')):
             with self.assertRaises(AccessDenied):self.run_answer([first])
+
+    def test_substantive_vs_advisory_and_direct_conclusion_retention(self):
+        r=self.run_answer(['不能保證單一調整即可達標。\n\nBias 為 1.8 V。[S1]\n\n**工程改善建議**\n\n建議先固定條件進行對照重測。'])
+        self.assertEqual(len(self.calls),1)
+        self.assertIn('不能保證單一調整即可達標',r['answer_main'])
+        self.assertIn('工程改善建議',r['answer_main'])
+        self.assertIn('建議先固定條件進行對照重測',r['answer_main'])
+        self.assertEqual(r['grounding']['status'],'source_referenced')
+        # Substantive ungrounded causal claim must still be pruned/blocked.
+        r_bad=self.run_answer(['Bias 為 1.8 V。[S1]\n\n高溫導致設備失效。'])
+        self.assertEqual(r_bad['citation_repair']['status'],'filtered_uncited_prose')
+        self.assertNotIn('高溫導致設備失效',r_bad['answer_main'])
+        r_bad2=self.run_answer(['高溫導致設備失效。\n\n因此 Bias 為 1.8 V。[S1]','高溫導致設備失效。\n\n因此 Bias 為 1.8 V。[S1]'])
+        self.assertEqual(len(self.calls),2)
+        self.assertNotIn('高溫導致設備失效',r_bad2['answer_main'])
+
+    def test_repaired_draft_passing_substantive_checks_is_preferred_over_partial_truncation(self):
+        first='Bias: 99 V。[S1]\n\n**工程改善建議**\n\n建議固定測試條件。'
+        repaired='Bias: 1.8 V。[S1]\n\n**工程改善建議**\n\n建議固定測試條件。\n\nChannels: 17 active channels。[S1]'
+        r=self.run_answer([first,repaired])
+        self.assertEqual(r['citation_repair']['status'],'corrected')
+        self.assertIn('1.8 V',r['answer_main'])
+        self.assertIn('工程改善建議',r['answer_main'])
+        self.assertNotIn('部分回答',r['answer_main'])
 
 
 class RepairWindow(unittest.TestCase):
