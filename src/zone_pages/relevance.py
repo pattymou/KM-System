@@ -3,7 +3,7 @@ import re
 
 STOP_EN={'the','and','or','vs','of','in','to','is','are','what','which','how','for','with','on','a','an','test','report','please','explain','compare','mode','modes','operation','operations','basic','principle','principles'}
 DOMAINS={'wifi','wi-fi','wlan','5g','4g','6g','nr','lte','pon','docsis','802.11'}
-STOP_ZH={'什麼','哪些','如何','是否','有沒有','請問','說明','比較','查詢','原理','基本','差異','運作','模式','相關','資料','文件','結果','目前'}
+STOP_ZH={'什麼','哪些','如何','是否','有沒有','請問','說明','比較','查詢','原理','基本','差異','差別','區別','運作','模式','相關','資料','文件','結果','目前','一般','不要','需要','沒有','對應','明確','區分','虛構','引用','提供','列出','整理','個案','事實'}
 
 
 def document_name(doc):
@@ -45,7 +45,7 @@ def relevance(query, content, title='', semantic_score=None):
     # A request for a "table" or "source" must not match an unrelated passage
     # solely through page-*-table-* or asset://pdf/source-* metadata.
     latin,han=tokens(query)
-    text=re.sub(r'asset://pdf/\S+|\bpage-\d+-table-\d+\b',' ',str(title)+' '+str(content),flags=re.I).casefold()
+    text=re.sub(r'asset://pdf/\S+|\bpage-\d+-table-\d+\b|頁面快照引用[:：]?|頁面文字[:：]?',' ',str(title)+' '+str(content),flags=re.I).casefold()
     words=re.findall(r'[a-z]+',text)
     acronyms={''.join(words[i:i+n][j][0] for j in range(n)) for n in (2,3,4,5) for i in range(max(0,len(words)-n+1))}
     matched=lambda t:bool(re.search(r'(?<![a-z0-9])'+re.escape(t)+r'(?![a-z0-9])',text)) or t in acronyms

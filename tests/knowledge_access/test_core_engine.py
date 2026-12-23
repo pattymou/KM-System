@@ -69,9 +69,25 @@ class CoreEngineTests(unittest.TestCase):
     def test_general_mode_can_be_disabled_and_never_bypasses_enterprise_queries(self):
         with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'0'}):
             out=self.answer('WiFi 7 MLO運作模式');self.assertNotIn('general_knowledge',out['query_plan']['tools']);self.assertEqual(out['generation_status'],'not_requested')
+            out2=ZoneAgent(self.catalog,self.model,wall_clock=lambda:NOW).answer(task_id='f2',zone_label='行動通訊知識專區',zone_names=['行動通訊知識專區'],
+                question='就一般技術原理說明調變方式的差別；不需要公司個案。沒有對應企業來源時不要虛構引用。',history=[],owner={},file_records={},emit=lambda e:None)
+            self.assertFalse(out2['query_plan']['general_allowed']);self.assertEqual(out2['generation_status'],'not_requested')
         for q in ['其他部門WiFi測試報告的數值','公司WiFi平均吞吐量','內部PON文件內容','WiFi設備目前使用狀態','預約明天下午']:
-            plan=query_plan(q);self.assertFalse(plan['general_allowed'],q)
+            plan=query_plan(q,current_zone='mobile');self.assertFalse(plan['general_allowed'],q);self.assertFalse(plan['general_only'],q)
         self.model.assert_not_called()
+
+    def test_explicit_general_principle_excludes_unrelated_enterprise_citations(self):
+        self.catalog.search.return_value=[{'doc':{'_source_key':'k','revision_id':'v1','title':'不相關指南','publisher':'文件庫','analysis_eligible':True},
+                                           'chunk':{'content':'不相關測試數值 10 dBm','location_label':'第1頁'},'score':1}]
+        self.model.return_value='一般調變原理說明，未涉及企業文件。[S1]'
+        out=ZoneAgent(self.catalog,self.model,wall_clock=lambda:NOW).answer(task_id='gen',zone_label='行動通訊知識專區',zone_names=['行動通訊知識專區'],
+            question='就一般技術原理說明相位調變與振幅調變有何差別；不需要公司個案。請明確區分一般知識與企業文件已驗證的事實，沒有對應企業來源時不要虛構引用。',
+            history=[],owner={},file_records={},emit=lambda e:None)
+        self.catalog.search.assert_not_called();self.model.assert_called_once()
+        self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+        self.assertEqual(out['citations'],[]);self.assertNotIn('[S1]',out['answer_main'])
+        self.assertEqual(out['grounding']['status'],'model_general_knowledge')
+        self.assertIn('模型一般知識，未經KM文件驗證',out['answer_main'])
 
     def test_mixed_request_general_prompt_contains_only_public_part(self):
         out=self.answer('5G Handover的基本原理？另外提供其他部門測試報告')
@@ -194,6 +210,7 @@ class RetrievalRelevanceTests(unittest.TestCase):
         query='OrionScope source evidence'
         self.assertFalse(relevance(query,'asset://pdf/source-synthetic/pages/page-001.png\nUnrelated facts',semantic_score=.99)['accepted'])
         self.assertTrue(relevance(query,'OrionScope source evidence is documented')['accepted'])
+        self.assertFalse(relevance('沒有對應來源時不要虛構引用','## PDF 頁面 1\n- 頁面快照引用：asset://pdf/source-x/pages/page-001.png\n- 頁面文字：完全不相關的射頻數據',semantic_score=.4)['accepted'])
 
     def test_source_denial_does_not_reveal_restricted_document_presence(self):
         for key,g in list(self.grants.items()):self.grants[key]=replace(g,source_allows=False)
@@ -216,6 +233,16 @@ class GeneralSourceFallbackTests(unittest.TestCase):
         self.assertEqual(out['citations'],[]);self.assertEqual(out['evidence_summary']['document_facts'],0)
         self.assertEqual(out['grounding']['status'],'model_general_knowledge');self.assertNotIn('[S1]',out['answer_main'])
         self.assertTrue(out['_authority_sources'])
+
+    def test_general_prose_header_in_public_fallback_drops_unrelated_citations(self):
+        self.hit['chunk']['content']='射頻測試文件提及天線功率，未說明極化差異。'
+        self.model.return_value='以下為**一般電磁學原理**，不是企業文件驗證結果。\n說明一般原理。[S1]'
+        with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'1'}):
+            out=ZoneAgent(self.catalog,self.model).answer(task_id='t2',zone_label='行動通訊知識專區',zone_names=['行動通訊知識專區'],
+                question='天線的線性極化與圓極化有何差別',history=[],owner={},file_records={},emit=lambda e:None)
+        self.model.assert_called_once();self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+        self.assertEqual(out['citations'],[]);self.assertNotIn('[S1]',out['answer_main'])
+        self.assertEqual(out['grounding']['status'],'model_general_knowledge')
 
     def test_mode_switch_off_rejects_cached_general_answer(self):
         value={'task_id':'t','owner':{},'status':'completed','answer_main':'unverified','evidence_summary':{'answer_kind':'general_knowledge'}}

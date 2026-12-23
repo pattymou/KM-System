@@ -83,6 +83,37 @@ class PolicyRagTests(unittest.TestCase):
         from src.csit_integration_v1.zones import search_names
         self.assertFalse(set(search_names('mobile')) & set(self.search.call_args.args[1]))
 
+    def test_english_existing_attachment_with_simulated_stays_in_equipment_zone(self):
+        self.doc['title']='SyntheticScope / DEV simulation'
+        self.hit['chunk']['content']='Connection: port 1 -> DUT. Caution: calibrate before sweep. Simulated measurements: 10, 11.'
+        self.model.return_value='Calibrate before sweep [S1]. Simulated numbers cannot establish a pass/fail verdict [S1].'
+        with knowledge_scope(replace(self.context,permissions=Permissions(False,'user'))):
+            r=self.ask('From the existing SyntheticScope attachment, which connection precautions are documented, and can its simulated numbers establish a verdict?',zone='設備儀器專區')
+            self.assertNotEqual(r['stop_reason'],'zone_guidance')
+            self.assertTrue(r['citations']);self.model.assert_called_once()
+            self.model.reset_mock()
+            r2=self.ask('From the existing SyntheticScope attachment, can its simulated values support a verdict?',zone='設備儀器專區')
+            self.assertNotEqual(r2['stop_reason'],'zone_guidance')
+            self.assertTrue(r2['citations']);self.model.assert_called_once()
+            self.model.reset_mock();self.search.reset_mock()
+            guide=self.ask('From the technical guide, explain a 5G NR simulated example',zone='設備儀器專區')
+            self.assertEqual(guide['stop_reason'],'zone_guidance')
+            self.assertEqual(guide['navigation']['zone_ids'],['mobile'])
+            self.search.assert_not_called();self.model.assert_not_called()
+
+    def test_cross_zone_negated_formal_acceptance_stays_authorized_cross_zone_synthesis(self):
+        self.doc['title']='SyntheticGuide 與 SyntheticMeter'
+        self.hit['chunk']['content']='5G NR guide and SyntheticMeter simulation setup.'
+        self.model.return_value='兩份文件列出用途與模擬條件。[S1]'
+        with knowledge_scope(replace(self.context,permissions=Permissions(False,'user'))):
+            r=self.ask('請跨專區整合《5G NR 技術指南》與《SyntheticMeter 模擬文件》，說明用途與缺口，不把模擬資料當成正式驗收。',zone='設備儀器專區')
+        self.assertFalse(r['query_plan']['requires_product_report'])
+        self.assertEqual(r['query_plan']['zone_scope'],'authorized_cross_zone')
+        self.assertNotEqual(r['stop_reason'],'formal_evidence_missing_partial_data')
+        self.assertIn('行動通訊知識專區',self.search.call_args.args[1])
+        self.assertIn('設備儀器專區',self.search.call_args.args[1])
+        self.model.assert_called_once()
+
     def test_followup_keeps_subject_but_not_parent_analysis_mode(self):
         stats=Mock();stats.consult.return_value=None
         first=self.ask('用模擬數據比較 OrionScope 與 NovaTool',zone='設備',stats=stats)

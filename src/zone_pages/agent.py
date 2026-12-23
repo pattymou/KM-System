@@ -531,7 +531,7 @@ class ZoneAgent:
         if product_analysis_detail:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
             system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
-            system+='\n本題已通過公開技術檢查。若資料不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用文件引用、頁碼或聲稱已核實規範；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。資料足夠時第一行「MODE:SOURCES」，並依資料引用。'
+            system+='\n本題已通過公開技術檢查。若資料未直接涵蓋本題核心技術主題或不足以回答，整份回答切換為一般技術知識：第一行必須是「MODE:GENERAL」，下一行標示「模型一般知識，未經KM文件驗證」。不得混用不適用的企業文件引用、頁碼或於結尾補附無關企業文件摘要；不加入公司文件、報告數值、即時業務資訊。精確條文／版本／認證／數值限制需權威核對。只有授權資料直接回答本題時才用第一行「MODE:SOURCES」，並依資料引用。'
         system+='\n可信任系統時間（不是文件證據，不可要求使用者補已解析日期）：'+json.dumps(time_context or {},ensure_ascii=False)
         system+='\n前輪內容是已重新驗權的有界摘要，只供談話指涉，可能不完整或有錯，不是文件證據。若前輪回答與本輪原文適用範圍衝突，明確更正，不得沿用其不相容的條件組合。只用本輪資料的S編號引用，不把舊狀態當成即時狀態。'
         from .planning import response_strategy
@@ -668,9 +668,11 @@ class ZoneAgent:
         if previous:revalidate_result(previous)
         # Retain a bounded resolved subject across more than two turns.
         asked=((previous.get('_retrieval_question') or previous['question'])[:1000]+'\n接續問題：'+question) if previous else question
-        plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else self.planner_complete,now=self.wall_clock(),attachments=bool(file_records))
         from .planning import response_strategy
         from ..keeper import routing
+        config=routing._config()
+        current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
+        plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else self.planner_complete,now=self.wall_clock(),attachments=bool(file_records),current_zone=current)
         plan['response_strategy']=response_strategy(question)
         definition=bool(re.search(r'定義|原理|概念|是什麼|\b(?:definition|principle|what is)\b',question,re.I))
         product_zone='產品驗證專區' in [zone_label,*zone_names]
@@ -689,8 +691,6 @@ class ZoneAgent:
         plan['time_context']=time_context(question,now=self.wall_clock(),previous=previous.get('time_context') if previous else None)
         from .tools import ToolExecutor
         # Reuse Keeper's capability catalogue for navigation, not authorization.
-        config=routing._config()
-        current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
         explicit_cross=bool(re.search(r'跨專區|跨領域|cross[- ](?:zone|domain)|across\s+(?:zones|domains)',question,re.I))
         explicit_destination=bool(re.search(r'前往|轉到|切換|改到|帶我|換到|go to|switch to|open',question,re.I)) and any(z['id']!=current and z['name'] in question for z in config['zones'])
         document_followup=bool(previous and previous.get('_authority_passages') and plan['strategy'] not in {'live_business','system_time'}
@@ -742,6 +742,8 @@ class ZoneAgent:
         if plan['denied'] and not plan['mixed']:
             return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
         if plan['denied'] and plan['mixed'] and plan['general_allowed'] and self.complete is not None:
+            return self._general(task_id,owner,question,plan,executor,started,emit)
+        if not document_followup and not file_records and plan.get('general_only') and plan['general_allowed'] and self.complete is not None:
             return self._general(task_id,owner,question,plan,executor,started,emit)
         if plan['strategy']=='system_time':
             value=executor.call('system_time',{},lambda:plan['time_context'])
@@ -940,7 +942,8 @@ class ZoneAgent:
             product_analysis_detail=plan['response_strategy']['formula_detail']
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
             reply = self.complete(messages)
-            if public_fallback and re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識)',reply or ''):
+            general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
+            if public_fallback and general_header:
                 general_generated=True
                 reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
                 if not reply.startswith('模型一般知識，未經KM文件驗證'):reply='模型一般知識，未經KM文件驗證。\n'+reply

@@ -82,27 +82,67 @@ def response_strategy(question):
     return {'mode':mode,'formula_detail':detail,'instruction':instructions[mode]}
 
 
-def public_question(question, zones):
+ENTERPRISE_EXCLUSION = re.compile(
+    r'(?:不(?:需要|用|要|含|涉及|依賴|限於|查|針對)|無需|毋須|免)\s*(?:任何)?(?:公司|企業|內部|部門|特定)(?:的)?(?:個案|案例|資料|文件|報告|數據|實測|來源)'
+    r'|(?:without|no|not\s+(?:about|for|using|requiring))\s+(?:any\s+)?(?:company|corporate|enterprise|internal|department)\s+(?:cases?|data|documents?|reports?|files?|examples?)',
+    re.I,
+)
+GENERAL_DISTINCTION = re.compile(
+    r'(?:請)?(?:明確)?(?:區分|分開|分辨|標明|標示)[^，,。！？；;\n]{0,20}(?:一般(?:技術)?知識|公開(?:技術)?知識)[^，,。！？；;\n]{0,20}(?:企業|公司|內部|KM)(?:文件|來源|資料)[^，,。！？；;\n]{0,20}'
+    r'|(?:沒有|若無|無)[^，,。！？；;\n]{0,16}(?:對應)?(?:企業|公司|KM)?(?:文件|來源|證據)[^，,。！？；;\n]{0,16}(?:不要|不得|勿|切勿)[^，,。！？；;\n]{0,12}(?:虛構|捏造|編造|假造)?引用'
+    r'|(?:clearly\s+)?(?:separate|distinguish)\s+general\s+(?:technical\s+)?knowledge\s+from\s+(?:enterprise|company|verified)\s+(?:documents?|sources?|facts?)'
+    r'|(?:do\s+not|don\'?t)\s+(?:fabricate|invent)\s+citations?\s+when\s+no\s+(?:enterprise|company)\s+(?:documents?|sources?)\s+(?:exist|apply)',
+    re.I,
+)
+GENERAL_CONCEPT = re.compile(
+    r'一般(?:技術|工程)?(?:原理|概念|知識)|技術原理|基本原理|原理|概念|差別|差異|區別|定義|運作方式|比較'
+    r'|\b(?:general\s+technical|principles?|concepts?|differences?|definitions?|meaning|compare|versus|vs)\b',
+    re.I,
+)
+
+
+def _strip_enterprise_disclaimers(question):
+    """Remove clauses that only exclude company records or request source distinction."""
+    clauses=[]
+    for part in re.split(r'[，,。！？；;\n]',question):
+        text=part.strip()
+        if not text:continue
+        cleaned=GENERAL_DISTINCTION.sub('',ENTERPRISE_EXCLUSION.sub('',text)).strip(' 、，,。！？；;：:')
+        if cleaned and not re.fullmatch(r'(?:請|並|且|以及|而|時|則)+',cleaned):
+            clauses.append(cleaned)
+    return '；'.join(clauses).strip()
+
+
+def _explicit_general_only(question):
+    return bool(ENTERPRISE_EXCLUSION.search(question) or (re.search(r'就一般(?:技術)?原理|僅依一般(?:技術)?(?:原理|知識)|\bfrom\s+general\s+technical\s+principles?\b',question,re.I) and GENERAL_DISTINCTION.search(question)))
+
+
+def public_question(question, zones, *, current_zone=None):
     # Public technical eligibility is a server gate, never the classifier's assertion.
-    if ENTERPRISE.search(question) or re.search(r'[A-Za-z]{2,}\d+[A-Za-z0-9]*[-_][A-Za-z0-9]+',question):return ''
-    if NUMERIC.search(question) and not re.search(r'原理|概念|差異|方法|理論|定義|meaning|principle',question,re.I):return ''
+    core=_strip_enterprise_disclaimers(question)
+    if not core:return ''
+    if ENTERPRISE.search(core) or re.search(r'[A-Za-z]{2,}\d+[A-Za-z0-9]*[-_][A-Za-z0-9]+',core):return ''
+    if NUMERIC.search(core) and not re.search(r'原理|概念|差異|差別|區別|方法|理論|定義|meaning|principle|difference',core,re.I):return ''
     known={str(k).casefold() for z in zones if z['id'] in {'wifi','mobile','broadband'} for k in z.get('keywords',[])}
-    names=re.findall(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+',question)
+    names=re.findall(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+',core)
     if any(n.casefold() not in known and n.replace('-','').casefold() not in known for n in names):return ''
-    domains=[z for z,_ in routing.keyword_scores(question,zones) if z['id'] in {'wifi','mobile','broadband'}]
-    return question.strip() if domains else ''
+    domains=[z for z,_ in routing.keyword_scores(core,zones) if z['id'] in {'wifi','mobile','broadband'}]
+    if domains:return core
+    if current_zone in {'wifi','mobile','broadband'} and GENERAL_CONCEPT.search(core):return core
+    return ''
 
 
 @measured('intent_planning')
-def query_plan(question, *, numeric_available=False, complete=None, now=None, previous_time=None, attachments=False):
+def query_plan(question, *, numeric_available=False, complete=None, now=None, previous_time=None, attachments=False, current_zone=None):
     config=routing._config();operation=routing._operation(question,config['intent_rules'])
     cap=config['capabilities'].get(operation,{})
     qparts=[x.strip() for x in re.split(r'[？?；;]|同時|另外|並且',question) if x.strip()][:3]
     queries=list(dict.fromkeys([question,*qparts]))[:3] if len(qparts)>1 else [question]
-    public=public_question(question,config['zones']) if not attachments else ''
+    public=public_question(question,config['zones'],current_zone=current_zone) if not attachments else ''
     # Mixed requests can expose only independently public clauses through general knowledge.
-    public_parts=[x for x in qparts if public_question(x,config['zones'])] if not public and len(qparts)>1 and not attachments else []
+    public_parts=[x for x in qparts if public_question(x,config['zones'],current_zone=current_zone)] if not public and len(qparts)>1 and not attachments else []
     pub='；'.join(public_parts)[:1000] if public_parts else public
+    general_only=bool(public and _explicit_general_only(question))
     live=cap.get('data_kind')=='live_business'
     system=bool(re.search(r'(明天|今天|昨天|後天|現在|本週|下週|上週|下個月).*(幾月|幾號|日期|星期|幾點|時間)|現在幾點|今天日期',question)) and not ENTERPRISE.search(question)
     numeric=bool(numeric_available and not public and (NUMERIC.search(question) or re.search(r'比較.*(測試)?報告',question)))
@@ -128,8 +168,8 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
             if model['category'] in {'graph','numeric','multi_source'} and not live and not system:
                 category=model['category'];graph=graph or category=='graph';numeric=numeric or (category=='numeric' and numeric_available)
             if public and model['category'] in {'enterprise_knowledge','numeric','live_business'}:
-                public=pub='';category=model['category']
-            if live:category='live_business';public=pub='';numeric=graph=False
+                public=pub='';general_only=False;category=model['category']
+            if live:category='live_business';public=pub='';general_only=False;numeric=graph=False
         except Exception as exc:
             from ..knowledge_access import AccessDenied
             from ..web_api.openai_compatible_client import RagBudgetExceeded
@@ -138,6 +178,8 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     if denied:tools=['general_knowledge'] if public_parts and general_enabled() else []
     elif system or live:
         tools=['system_time'] if system else ['equipment_search','equipment_status'] if operation=='equipment_live_status' else []
+    elif general_only and general_enabled():
+        tools=['general_knowledge']
     else:
         tools=['qdrant']+(['neo4j'] if graph else [])+(['timescale'] if numeric else [])+(['metadata'] if METADATA.search(question) else [])
         if pub and general_enabled():tools.append('general_knowledge')
@@ -170,7 +212,7 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
             'data_kind':'system_time' if system else cap.get('data_kind','static_knowledge'),
             'domain':[z['id'] for z,_ in routing.keyword_scores(question,config['zones']) if z['id'] in {'wifi','mobile','broadband'}],
             'capability_status':cap.get('status','unknown'),'capability_limitation':cap.get('limitation',''),
-            'denied':denied,'public_question':pub,'general_allowed':bool(pub and general_enabled()),'mixed':bool(public_parts),
+            'denied':denied,'public_question':pub,'general_allowed':bool(pub and general_enabled()),'general_only':general_only,'mixed':bool(public_parts),
             'precise_authority_required':bool(re.search(r'條文|條款|規範版本|認證|限值|數值限制|clause|shall',pub,re.I)),
             'semantic_planner':semantic,'time_context':time_context(question,now=now,previous=previous_time),
             'max_searches':3,'max_tool_steps':8,'max_graph_hops':3,'max_model_attempts':2,'retry_rounds':0,'time_budget_seconds':90}

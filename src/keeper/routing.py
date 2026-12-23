@@ -57,16 +57,45 @@ def keyword_scores(question, zones):
     return sorted([(z, n) for z, n in ranked if n], key=lambda v: -v[1])
 
 
+def _has_unnegated_match(pattern, text):
+    """True when at least one match is not negated inside the same clause."""
+    clause_boundary=re.compile(r'[，,。！？；;\n]|(?:但(?:是)?|不過|然而|\b(?:but|however)\b)',re.I)
+    direct_neg=(
+        r'(?:不做|不作為|不作|不當|不當作|不當成|不視為|不判斷|不判定|不推定|不代表|不等於|不是|不涉及|不要求|無需|毋須|不要|別|勿|切勿|禁止|不得|不能|無法|不可|不應)'
+        r'\s*(?:進行|判定|判斷|做|作|作為|當作|當成|視為|用於|充當|替代|代替|構成)?\s*'
+    )
+    disposal_neg=(
+        r'(?:不|不要|不得|不能|不可|勿|切勿|禁止|無需|毋須)\s*(?:要|得|能|可)?\s*'
+        r'(?:把|將|以|拿|用|由|從)[^，,。！？；;\n]{0,36}'
+        r'(?:當成|當作|作為|視為|充當|替代|代替|用於|用來做|用來作|用來判定|判定為|認定為|視為可)\s*'
+    )
+    en_neg=(
+        r'(?:without|not\s+(?:seeking|asking\s+for|intended\s+for|meant\s+for|for|as|a|an)|do\s+not|don\'?t|never|cannot|can\'?t|must\s+not|should\s+not|not\s+to)'
+        r'\s+(?:be\s+)?(?:us(?:e[ds]?|ing)|treat(?:ed|ing|s)?|count(?:ed|ing|s)?|regard(?:ed|ing|s)?|consider(?:ed|ing|s)?|serv(?:e[ds]?|ing)|establish(?:ed|ing|es)?|constitut(?:e[ds]?|ing)|substitut(?:e[ds]?|ing)|replac(?:e[ds]?|ing)|mak(?:e|ing)|perform(?:ed|ing)?|conduct(?:ed|ing)?|issu(?:e[ds]?|ing)|grant(?:ed|ing)?|decid(?:e[ds]?|ing)|determin(?:e[ds]?|ing)|confirm(?:ed|ing)?)?'
+        r'(?:\s+[^,.;!?\n]{0,40}?\s+(?:as|for|to\s+be))?\s*(?:a|an|the)?\s*'
+    )
+    chained=r'(?:(?:'+pattern+r')\s*(?:或|及|與|和|、|/|or|and)\s*)*$'
+    neg_re=re.compile(r'(?:'+direct_neg+r'|'+disposal_neg+r'|'+en_neg+r')'+chained,re.I)
+    for m in re.finditer(pattern,text,re.I):
+        window=text[max(0,m.start()-64):m.start()]
+        splits=list(clause_boundary.finditer(window))
+        prefix=window[splits[-1].end():] if splits else window
+        if not neg_re.search(prefix):
+            return True
+    return False
+
+
 def product_evidence_intent(question, *, product_context=False):
     """Navigation and evidence purpose are separate from a formal release decision."""
     concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
-    formal_pattern=r'正式(?:產品)?驗收|(?:正式)?(?:產品|量產)?放行|驗收簽核|量產核准|formal acceptance|final acceptance|release approval|approve.{0,20}(?:release|production)'
-    negative=r'(?:不做|不作為|不作|不判斷|不判定|不推定|不代表|不等於|不是|不涉及|不要求|無需|不要|不得作為|不得當作|不得用於|不能當作|without|not seeking|not a)\s*(?:進行|判定|做|a)?\s*'
-    negative+=r'(?:(?:'+formal_pattern+r')\s*(?:或|及|與|和|、|/|or|and)\s*)*$'
-    formal=any(not re.search(negative,question[max(0,m.start()-64):m.start()],re.I) for m in re.finditer(formal_pattern,question,re.I))
+    formal_pattern=r'正式(?:產品)?驗收|(?:正式)?(?:產品|量產)?放行|驗收簽核|量產核准|formal acceptance|final acceptance|release approval|approve.{0,20}(?:release|production)|(?:(?:product|production)\s+)?release\s+(?:is\s+|can\s+be\s+|has\s+been\s+)?approved'
+    formal=_has_unnegated_match(formal_pattern,question)
     if formal and not concept:return 'formal_release'
     example=re.search(r'模擬|範例|示例|教學|synthetic|simulated|example|tutorial',question,re.I)
-    real_request=re.search(r'實機|真實|正式(?:驗收|報告|放行|結果)|原始(?:測試)?報告|實測(?:結果|數據|報告)|放行|\brelease\b|(?:提供|查詢|調閱|show|list).{0,30}(?:實測|actual results)|(?:不要|不得|不能|without|not).{0,12}(?:模擬|範例|synthetic|simulated)',question,re.I)
+    real_request=(
+        bool(re.search(r'實機|真實|原始(?:測試)?報告|實測(?:結果|數據|報告)|(?:提供|查詢|調閱|show|list).{0,30}(?:實測|actual results)|(?:不要|不得|不能|without|not).{0,12}(?:模擬|範例|synthetic|simulated)',question,re.I))
+        or _has_unnegated_match(r'正式(?:驗收|報告|放行|結果)|放行|\brelease\b',question)
+    )
     if example and not real_request and re.search(r'範例|示例|教學|指南|example|tutorial|guide',question,re.I):return 'none'
     if concept and not real_request and not re.search(r'驗收(?:結果|判定|門檻)|測試報告|量測結果|測試結果',question):return 'none'
     from ..zone_pages.relevance import model_identifiers
@@ -85,9 +114,18 @@ def requires_product_report(question):
 def _operation(question, rules, *, product_context=False):
     if product_evidence_intent(question,product_context=product_context)!='none':return 'test_report'
     # A procedure is static knowledge; bare verbs such as 使用/操作 are not live status.
-    if re.search(r'操作流程|操作步驟|操作方法|測試參數|注意事項|使用教學|使用方法|操作手冊|operating procedure|user manual',question,re.I) and not re.search(r'目前|現在|正在|有人.*使用|誰在用|保管人|custodian|in use|currently|預約|reservation',question,re.I):
+    if re.search(
+        r'操作流程|操作步驟|操作方法|測試參數|注意事項|使用教學|使用方法|操作手冊'
+        r'|(?:operating|test|connection|wiring|setup|safety)\s+(?:procedures?|precautions?|cautions?|steps?|instructions?|guide|parameters?)'
+        r'|\b(?:user\s+manual|precautions?|cautions?)\b',
+        question,re.I
+    ) and not re.search(r'目前|現在|正在|有人.*使用|誰在用|保管人|custodian|in use|currently|預約|reservation',question,re.I):
         return 'equipment_reference' if re.search(r'設備|儀器|equipment|instrument',question,re.I) else 'test_method'
-    if re.search(r'模擬|範例|示例|教學|technical guide|synthetic|simulated|example|tutorial',question,re.I):return 'technical_knowledge'
+    if re.search(r'範例|示例|教學|technical guide|example|tutorial',question,re.I):return 'technical_knowledge'
+    existing_doc=re.search(r'(?:既有|現有|該|這份|上述)\s*(?:附件|文件|手冊|資料)|\b(?:existing|attached|this|that)\b[^,.;!?\n]{0,40}\b(?:attachment|document|file|manual)\b|\battachment\b',question,re.I)
+    if re.search(r'模擬|synthetic|simulated',question,re.I) and not existing_doc:
+        if re.search(r'指南|概念|原理|差異|區別|guide|concept|principle|difference',question,re.I) or any(z['id'] in {'wifi','mobile','broadband'} for z,_ in keyword_scores(question,_config()['zones'])):
+            return 'technical_knowledge'
     for rule in rules:
         matches = lambda key: re.search(rule[key], question, re.I) if rule.get(key) else None
         if matches('pattern') and (not rule.get('require') or matches('require')) and not matches('exclude'):

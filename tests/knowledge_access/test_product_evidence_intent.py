@@ -24,6 +24,10 @@ class ProductIntentTests(unittest.TestCase):
                '比較 ORION-X17 數值，不涉及正式產品放行':'comparison',
                '比較 ORION-X17 數值，不作正式驗收或放行':'comparison',
                '比較 ORION-X17 數值，不作正式驗收，但請確認是否可放行':'formal_release',
+               '整理兩份文件用途與條件，不把模擬資料當成正式驗收':'none',
+               '比較 ORION-X17 與 NOVA-Y29 的模擬結果，不得將模擬數據視為正式產品驗收':'comparison',
+               'Compare ORION-X17 values without treating simulated data as formal acceptance':'comparison',
+               'Do not use simulated numbers as release approval, but confirm whether production release is approved':'formal_release',
                '請說明正式驗收的概念':'none'}
         for q,intent in cases.items():
             with self.subTest(q=q):self.assertEqual(routing.product_evidence_intent(q),intent)
