@@ -50,6 +50,9 @@ class StructureRoles(unittest.TestCase):
         self.assertFalse(citation_check(good,passage)['flagged'])
         self.assertTrue(citation_check(good.replace('23 and','99 and'),passage)['flagged'])
         self.assertTrue(citation_check(good.replace('24 dBm','24 GHz'),passage)['flagged'])
+        for auxiliary in ['has','have','had','was','were','will','could']:
+            self.assertFalse(citation_check('Trial 2 '+auxiliary+' no result. [S1]',passage)['flagged'])
+        self.assertTrue(citation_check('Trial 2: 23 A. [S1]',passage)['flagged'])
 
     def test_unrecognized_name_cannot_hide_a_number_in_a_source_column(self):
         value=self.check('| 文件 | 記載功率 |\n|---|---|\n| 《99Z Unknown》 | 23 dBm [S1] |')

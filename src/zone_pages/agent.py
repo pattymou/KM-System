@@ -192,7 +192,8 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     unsupported=[ln for ln in claims if not valid(ln)]
     # Preserve sign, exponent and complete dotted versions; values belong to their cited source.
     numeric=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])')
-    unit=re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*((?!(?i:and|or|are|is|was|were|than|while)\b)[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])')
+    # Closed-class English conjunctions/auxiliaries are grammar, never unit symbols.
+    unit=re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*((?!(?i:and|or|are|is|was|were|be|been|being|has|have|had|do|does|did|will|would|can|could|should|may|might|must|than|while|respectively)\b)[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])')
     normalize_unit=lambda text:{'公尺':'m','米':'m','秒':'s','stream':'streams'}.get(text.rstrip('.'),text.rstrip('.').replace('μ','µ'))
     def plain(v):
         from decimal import Decimal, InvalidOperation
