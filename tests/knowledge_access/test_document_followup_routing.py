@@ -69,6 +69,14 @@ class DocumentFollowupRouting(unittest.TestCase):
         self.assertNotEqual(result['stop_reason'],'zone_guidance')
         self.assertEqual(result['query_plan']['zone_scope'],'current_document')
 
+    def test_explicit_comparison_can_search_other_authorized_documents_in_zone(self):
+        question='那請比較其他設備文件的接線差異'
+        first=self.first(question);documents=Mock(return_value=[]);self.catalog.documents=documents
+        result=self.ask(question,first)
+        documents.assert_not_called()
+        self.assertTrue(result['evidence_summary']['previous_result_reused'])
+        self.assertNotEqual(result['stop_reason'],'zone_guidance')
+
     def test_document_values_do_not_enter_unrelated_report_statistics(self):
         first=self.first();stats=Mock();self.model.return_value='Power: 23 dBm。[S1]'
         with knowledge_scope(replace(self.context,permissions=Permissions(False,'user'))):

@@ -705,7 +705,8 @@ class ZoneAgent:
             if not previous.get('evidence_summary',{}).get('database_calculations'):
                 plan['numeric']=False;plan['tools']=[t for t in plan['tools'] if t!='timescale']
                 if plan['strategy']=='numeric':plan['strategy']='enterprise_knowledge'
-                document_refs={json.dumps(c['source_reference'],sort_keys=True) for c in previous.get('citations',[]) if c.get('source_reference')}
+                if document_reference(question):
+                    document_refs={json.dumps(c['source_reference'],sort_keys=True) for c in previous.get('citations',[]) if c.get('source_reference')}
         executor=ToolExecutor(plan,budget)
         if plan['denied'] and not plan['mixed']:
             return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)

@@ -54,16 +54,16 @@ const requests=[],results=[],pageErrors=[],failed=[],consoleErrors=[];let browse
   await page.locator('#agent-new').click();
   const first=await ask(doc.question||'請依《'+doc.title+'》設備文件說明用途與注意事項，並提供引用來源。');valid(first);
   const before=results.length,postBefore=requests.filter(r=>r.method==='POST'&&r.path.endsWith('/agent')).at(-1);
-  await page.locator('.qa-extension .followup').last().click();const second=await waitResult(before);valid(second);
+  await page.locator('.qa-extension .followup').first().click();const second=await waitResult(before);valid(second);
   const post=requests.filter(r=>r.method==='POST'&&r.path.endsWith('/agent')).at(-1);
   assert.equal(post.body.conversation_id,postBefore.body.conversation_id);assert.notEqual(post.body.request_id,postBefore.body.request_id);
   assert(second.context_summary.turns>0);assert.equal(second.query_plan.zone_scope,'current_document');
   const refs=value=>[...new Set(value.citations.map(c=>JSON.stringify(c.source_reference)))].sort();
   assert.deepEqual(refs(second),refs(first));
   assert(page.url().includes('/zones/equipment/'));
-  const manual=await ask('請列出同一份文件的模擬數據與限制');valid(manual);assert.equal(manual.query_plan.zone_scope,'current_document');
+  const manual=await ask('請整理該文件的模擬測量結果並說明其限制');valid(manual);assert.equal(manual.query_plan.zone_scope,'current_document');
   await page.locator('.qa-citation').last().click();await page.locator('#document-dialog [data-km-source]').first().click();
-  await page.locator('#document-dialog article.chunk').waitFor();assert((await page.locator('#document-dialog').innerText()).includes(doc.name));
+  await page.locator('#document-dialog article.chunk').waitFor();assert((await page.locator('#document-dialog').innerText()).includes(doc.title));
   await page.getByRole('button',{name:'關閉文件詳情'}).click();
   await page.screenshot({path:path.join(out,doc.name+'-complete-chain.png'),fullPage:true});
  }
