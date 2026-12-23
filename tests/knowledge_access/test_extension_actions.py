@@ -1,7 +1,7 @@
 """Executable knowledge suggestions; synthetic authorized RAG fixtures only."""
 import unittest
 
-from src.zone_pages.agent import ZoneAgent, TaskStore
+from src.zone_pages.agent import ZoneAgent, TaskStore, novel_followups, followup_action
 import test_phase4_rag as fixtures
 
 
@@ -66,6 +66,39 @@ class ExtensionActions(unittest.TestCase):
         store = TaskStore(fixtures.Redis()); store.save('old', result)
         value = store.get('old', owner={'user_id':'u'})
         self.assertEqual(value['extension']['followups'], ['請整理測試限制。'])
+
+    def test_invitation_with_an_object_before_the_action_is_converted(self):
+        for value, expected in [
+            ('是否需要我把文件中的操作步驟整理成檢查清單？', '請把文件中的操作步驟整理成檢查清單。'),
+            ('您希望我補充接線限制嗎？', '請補充接線限制。'),
+            ('我可以將操作步驟整理成表格，供您參考。', '請將操作步驟整理成表格，供我參考。'),
+            ('Would you like a checklist of the steps?', 'Please provide a checklist of the steps.'),
+        ]:
+            with self.subTest(value=value):self.assertEqual(followup_action(value), expected)
+
+    def test_a_new_table_topic_is_not_a_repeat_of_any_existing_table(self):
+        values=['請將操作步驟整理成檢查表格。']
+        self.assertEqual(novel_followups(values,'說明用途',[],
+            answer='| 用途 | 說明 |\n|---|---|\n| 本機 | 校準 |',
+            evidence=[{'source':'Synthetic note','content':'操作步驟：先斷電，再接線。'}]),values)
+
+    def test_merely_mentioning_an_unanswered_question_is_not_answering_it(self):
+        values=['如何驗證結果是否有效？']
+        self.assertEqual(novel_followups(values,'說明用途',[],
+            answer='後續可查「如何驗證結果是否有效」；本輪只說明用途。',
+            evidence=[{'source':'Synthetic note','content':'驗證方法：與已知參考值對照。'}]),values)
+
+    def test_already_asked_directions_are_removed_but_new_related_ones_remain(self):
+        values=['需要我整理接線限制嗎？','請整理測試條件。','請列出驗證步驟。']
+        self.assertEqual(novel_followups(values,'請整理接線限制。',
+            [{'question':'請整理測試條件。'}],
+            evidence=[{'source':'Synthetic note','content':'驗證步驟：斷電後測試。'}]),['請列出驗證步驟。'])
+
+    def test_no_reasonable_direction_does_not_trigger_a_generic_fallback(self):
+        self.hit['chunk']['content']='文件唯一內容是設備名稱：標準參考器。'
+        result=self.ask('文件唯一內容是設備名稱：標準參考器。[S1]', '請列出文件全部內容')
+        self.assertEqual(result['extension']['followups'],[])
+        self.model.assert_called_once()
 
 
 if __name__ == '__main__':

@@ -36,8 +36,7 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 4. 使用與問題相同的語言（預設繁體中文），先直接回答問題；只有額外且不重複的必要細節才條列。不要另列相關主題或文件清單。整理成待填範本時，明示範本是建議格式；未填資料格統一用「—」，不加引用、不預填判定或勾選選項；有文件依據的預填值仍逐格引用，不把空欄或建議格式冒充原文內容。
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
-7. 只有存在有實際價值、尚未回答的延伸方向時，才在最後另起一行以「追問：」列出一至三項，用「｜」分隔；沒有就省略，不湊數。每項必須是使用者向 AI 提問或直接下達的知識指令，點選即代表使用者已要求執行；下一輪直接提供結果，不再問是否需要執行。不得寫成 AI 問使用者的邀請、是非確認或索取許可，例如「是否需要我…」「要不要…」「Would you like me to…」。延伸須符合當前主題、下列已授權證據及其限制；不暗示另有未提供的報告、數據或權限，不重複本輪或先前已回答的內容、表格與分析。
-引用格式補充：同一段的每一句（包含工程推測、前提、結論與證據缺口）各自在句號前附引用，不以段末引用支持前面已結束的句子。工程推測的標示、引用支持的已知前提與有限判斷寫在同一句，並明示仍待驗證；不能將推論冒充文件原文。避免另起無引用的斷言小標；將其與有引用的說明合併。待填表格的建議性質與文件未提供設定的限制，也合併為有依據的一句說明。沒有可驗算公式時，省略數值推導段落，以一般文字及引用說明證據缺口；「數值推導：」只能用於完整數字公式，不可接「無法計算」等敘述。提問中的條件只作待確認假設，不是文件事實；需要討論時和有引用的文件限制合併說明，不獨立照抄為已驗證事實。
+7. 完成本輪主要回答後，在同一次生成中檢視授權資料還有哪些尚未回答、值得深入的內容；有合理延伸方向時主動提供一至三項，不得僅因主要問題已回答完整而省略。延伸可深入未說明的條件、程序、限制、應用或驗證方法；必須有實際價值、符合當前主題與下列授權證據，不暗示另有未提供的文件、數據或權限。最後另起一行以「追問：」列出，用「｜」分隔。每項是使用者向 AI 提問或直接下達的知識指令，點選即代表已要求執行，下一輪直接提供結果，不再問是否需要執行。若想到的是「是否需要我…」「Would you like me to…」等邀請，先改寫成使用者能直接提出的問題／指令，保留有用方向，不要直接刪除。避免重複已回答的內容；只是提過相關名稱、已有另一張表格，不代表新的問題已回答。只有確實沒有合理的新方向，或僅剩重述、無依據的內容時，才省略追問行，不強行湊數。
 8. 依本輪回答策略選擇深度：比較問題用必要比較表；工程分析才區分「原始文件事實」「數值推導」「工程推測及建議」，提供有價值的分析與驗證方向。資料不足先說明限制，不強制四段、不重複前輪內容；需要的表格保留原始數值與逐格引用。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時列出來源已提供的門檻餘裕與判定；相對門檻百分比等原文沒有的新推導，只有具備下列可驗算公式或後端計算證據時才可列出，不得冒充原始文件數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。工程分析題應進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一次回答完成分析，不只列數據或泛稱重測：
 - 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
@@ -339,16 +338,34 @@ def continues_question(question, previous):
 
 
 def followup_action(value):
-    """Normalize unambiguous writing offers; discard permission-only prompts."""
+    """Keep concrete directions, converting offers without changing their scope."""
     if not isinstance(value,str):return ''
     text=value.strip()
     if not text or len(text)>200:return ''
-    zh=re.fullmatch(r'(?:(?:您|你)?(?:是否|要不要|需不需要|想不想)(?:需要|想要|要)?|(?:需要|想要|要))\s*(?:我(?:來|幫(?:您|你))?|幫(?:您|你)|為(?:您|你))?\s*(?:一併|另外|再)?\s*((?:整理|列出|說明|比較|分析|總結|解釋|轉換|改寫|提供|介紹|歸納|對照|彙整|製作|輸出|展示|補充)[^？?\n]+?)[？?。]*',text)
-    if zh:text='請'+re.sub(r'[嗎吗]\s*$','',zh.group(1).strip())+'。'
-    en=re.fullmatch(r'(?:would you like(?: me)? to|do you (?:want|need)(?: me)? to|shall i|should i|can i)\s+((?:summarize|compare|list|explain|format|provide|outline|analyze|convert|describe|rewrite)\b[^\n?]+?)[?.!]*',text,re.I)
-    if en:text='Please '+en.group(1).strip()+'.'
+    action=r'整理|列出|說明|比較|分析|總結|解釋|轉換|改寫|提供|介紹|歸納|對照|彙整|製作|輸出|展示|補充'
+    # An object may precede the verb: an offer to turn a procedure into a
+    # checklist is still an actionable direction, not a permission-only prompt.
+    prefix=r'(?:(?:您|你)?(?:(?:是否)?(?:需要|想要|希望|要|想)(?:讓|由)?|要不要|需不需要|想不想)\s*我(?:來)?|我(?:可以|能夠|能))'
+    zh=re.fullmatch(prefix+r'\s*(?:幫(?:您|你)|替(?:您|你)|為(?:您|你))?\s*(?:一併|另外|再)?\s*(.+?)[？?。]*',text)
+    if not zh:
+        zh=re.fullmatch(r'(?:是否(?:需要|想要|要)|要不要|需不需要)\s*((?=.*(?:'+action+r'))[^？?\n]+?)[？?。]*',text)
+    if zh:
+        body=re.sub(r'[嗎吗]\s*$','',zh.group(1).strip())
+        if re.fullmatch(r'(?:幫忙|協助|繼續|處理|'+action+r')(?:一下)?',body):return ''
+        body=re.sub(r'(供|給|讓|幫|協助)(?:您|你)',r'\1我',body)
+        return '請'+body+'。'
+    en=re.fullmatch(r'(?:would you like(?: me)? to|do you (?:want|need)(?: me)? to|shall i|should i|can i|may i)\s+((?:summarize|compare|list|explain|format|provide|outline|analyze|convert|describe|rewrite|put)\b[^\n?]+?)[?.!]*',text,re.I)
+    if en:return 'Please '+en.group(1).strip()+'.'
+    noun=re.fullmatch(r'would you like\s+((?:a|an|the|more)\s+[^\n?]+?)[?.!]*',text,re.I)
+    if noun:return 'Please provide '+noun.group(1).strip()+'.'
     if re.match(r'(?:(?:您|你)?(?:是否(?:需要|要|想要)|要不要|需不需要|想不想|需要我)|我(?:可以|能夠|來)|would you like|do you (?:want|need)|shall i|should i|can i)',text,re.I):return ''
     return text
+
+
+def _reformats_same_answer(value):
+    """Only a pure reformat request repeats an existing answer table."""
+    return bool(re.fullmatch(r'(?:請)?(?:(?:將|把)?(?:上述|以上|前述|剛才|這些)(?:資訊|資料|內容|回答)|其|它)?(?:重新|再)?(?:整理|轉換|改寫|改用|改|呈現|製作|輸出|轉)(?:成|為|用)?表格(?:格式)?[。！？?]?',value) or
+                re.fullmatch(r'(?:please\s+)?(?:format|convert|rewrite|organize|present|put)\s+(?:it|this|that|the above|these results)\s+(?:as|into|in)\s+(?:a\s+)?table(?:\s+format)?[.!?]?',value,re.I))
 
 
 def novel_followups(questions, question, history, *, answer='', evidence=None):
@@ -360,8 +377,8 @@ def novel_followups(questions, question, history, *, answer='', evidence=None):
     from .relevance import model_identifiers,identifiers_match
     for value in questions:
         value=followup_action(value);ident=key(value)
-        if not ident or ident in seen or ident in question_key(answer):continue
-        if re.search(r'表格|\btable\b',value,re.I) and re.search(r'^\s*\|?\s*:?-{3,}',answer,re.M):continue
+        if not ident or ident in seen:continue
+        if _reformats_same_answer(value) and re.search(r'^\s*\|?\s*:?-{3,}',answer,re.M):continue
         if evidence is not None:
             if not evidence:continue
             if any(not identifiers_match(model,source_text) for model in model_identifiers(value)):continue
