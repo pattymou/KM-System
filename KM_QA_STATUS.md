@@ -9,11 +9,11 @@
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
 | 前輪開始 HEAD／Remote SHA | `5cd294c884ad1a124204b9dd6a48e0493e8f2bab`；開始 Runtime 為 `740fbe90ad0351668cb8e2e0098aa774e2476483` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `a47fcf43dec1b5b47d50d4f030da7c9f14f0efb7`；Runtime `8aac8a993de367c67ad7c3213ba5a9facd3568bd`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `5d721de8f50edf38f93f0bb48a53c4bd160e5217`；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `3d324535ea2c8162e7b476e60270c34a82bf986f`；Runtime `5d721de8f50edf38f93f0bb48a53c4bd160e5217`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b`（含 P0 主修正 `c9e2a4fe` 與快取建議計數修補 `eb1ee344`）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | QA-30 結構引用誤判、局部修訂、受限時僅提供已驗證部分回答與分階段去敏診斷；保留前輪 QA-28／29、模型服務商與預算 |
+| 本輪變更 | P0 功能退化修復與選擇性還原：區分實質安全／證據錯誤與非阻擋性格式／通用建議瑕疵、移除使用者門檻四字魔咒限制改為實質條件／實測角色判斷、修正 `incomplete`／`prune` 優先保留通過實質驗證之完整修訂稿、修正一般技術概念意圖避免單字誤觸發 `timescale`/`neo4j` 與鎖死一般知識模式 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,8 +29,8 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪最終映像 131 項針對性測試 PASS；前輪 259／220／93 等為歷史，不重跑或混算。仍保留歷史 1 項舊 Mock 預期 FAIL，不能宣稱全 Repository 全綠 |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪同題同來源兩組 API 配對及一組受控錯值修訂，前後數據見 QA-30；真模型呼叫數未減，修訂時間小樣本改善。前輪新未見題中間 FAIL 與原答重檢仍保留，不混算真人驗收 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 18 套件 274/274 PASS、不可變候選映像 16 個 Web 適用套件 235/235 PASS（排除 2 個入庫專用 `v2_models` 套件，已於工作樹驗證），另以既有 Redis 退化原稿與保存錯值草稿離線回歸全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪 4 題真實模型／負向隔離複驗（共 5 次實體模型，於 `c9e2a4fe` 實測，並於最終 `eb1ee344` 完成部署後零模型驗證）：完整產品比較恢復完整工程改善建議（不再截斷為 407 字孤表），兩題一般技術概念均 1 次模型／0 企業引用，混合受限企業負向 100% 隔離；仍非 Owner 真人登入驗收 |
 | 真人登入 UI | PARTIAL（Owner 歷史回報） | 正確主機名稱的嚴格 TLS／匿名登入流程已 PASS；工具無既有合法登入 Session，最新完整真人問答／延伸／原文仍 NOT_RUN，不能再歸因網站憑證故障 |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
@@ -38,7 +38,27 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-23 QA-30 回答效能與引用修訂最佳化（目前優先）
+## 2026-12-23 P0 功能退化修復與選擇性還原（目前優先）
+
+證據 ID：`KM-QA-20261223-P0-REGRESSION-FIX`。接續唯讀版本回溯分析結論，本輪只執行 P0 止血與選擇性還原，不執行 P1 全面規則瘦身、P2 ACL 去重或模型分流；維持 90 秒／最多 2 次模型預算、既有 ACL、索引與模型服務商不變。
+
+- **規則差異（減法與修正已證實錯誤規則，無針對特定產品或題目硬編碼）**：
+  1. **實質錯誤 vs. 非阻擋性格式／通用建議分級**：[agent.py](src/zone_pages/agent.py) 移除 `assertion` 中會誤殺純粗體小標（如 `**工程改善建議**`）的非斷言名詞字；新增 `_substantive_flags()` 嚴格攔截無效 S 編號、來源錯綁、錯誤數值、錯誤公式、錯誤比較方向、無數據門檻判定、條件冒充實測、表格漏引與無證據因果斷言，僅將已具引用基礎下之無數值／無因果通用建議句與直答短句歸為非阻擋提醒（`claims_advisory`），不再因此觸發 40 秒整篇重寫或靜默剪除結論句；同步於 `TaskStore.get()` 納入 `claims_advisory` 避免快取重讀誤蓋舊版警示，並清理 `prune()` 句首殘留星號。
+  2. **移除使用者門檻四字魔咒**：`input_condition_flags()` 改依實質角色判定（是否具門檻／條件語意、是否將條件冒充為文件實測／規格、是否缺少產品數據來源），保留 `input_condition_without_data` 與真正的 `input_condition_as_measurement` 攔截。
+  3. **修正修訂選擇與 `incomplete()` 降級**：通過實質驗證的修訂稿優先保留；真須退回 `incomplete()` 時於初稿／修訂稿間擇優保留通過實質驗證之獨立區塊與對應標題，絕不輸出錯數值或孤立結論。
+  4. **修正一般技術概念與工具觸發**：[planning.py](src/zone_pages/planning.py) 合併重複概念正則為單一共用 `GENERAL_CONCEPT`（涵蓋定義／代表什麼／是什麼／關係／原理／差別），無企業詞與型號之純技術概念不再因單字「吞吐」「關係」鎖死一般知識模式或誤開 `timescale`／`neo4j`，且已識別公開概念不浪費 `semantic_planner` 模型呼叫。
+
+| 驗證層級／案例 | 修前（`5d721de8`） | 修後（`c9e2a4fe` 實測／`eb1ee344` 部署） | 耗時／模型與人工覆核重點 |
+|---|---|---|---|
+| 離線針對性回歸＋既有保存稿重播 | 舊版誤殺 `**工程改善建議**`、門檻四字魔咒 `rejected`、靜默剪除直答結論句、RSRP 概念鎖死 `general_allowed=False` | **PASS**：工作樹 274/274、不可變映像 235/235；保存退化稿重播全數保留，真實錯值／`S999`／條件冒充／無證據因果全數攔截 | 0 模型呼叫；涵蓋 Redis 既有退化樣本與真實注入錯值草稿 |
+| 完整產品比較＋工程改善建議（同真人退化題） | FAIL（69.8s／2 次模型，`verified_partial_answer` 截斷只剩 407 字表格，工程改善建議全消失） | **PASS（完整恢復）**：`end_turn（完成）`、`corrected`，保留比較表（24/24 數值全驗通過）、逐項原值比較、門檻判定、完整工程改善建議、待驗證推論、限制與重測紀錄表 | 74.1s（`elapsed_ms=72993`）／2 次模型（首稿因表格格漏引門檻觸發 1 次必要修訂，修訂稿通過實質驗證完整保留）；快取重讀誤蓋警示與剪除殘留星號已於 `eb1ee344` 修補並零模型驗證 |
+| 一般技術概念與關係（同真人退化題） | FAIL（18.6s／1 次模型，誤開 `qdrant+neo4j+timescale`、`general_allowed=False`，拒答並附 4 份無關模擬引用） | **PASS**：`model_general_knowledge`、0 企業文件引用、未開 `neo4j`/`timescale`，明示「模型一般知識，未經KM文件驗證」並完整解釋定義、比較表與吞吐量關係 | 18.5s／1 次模型 |
+| 未見重寫一般概念題（WiFi 專區含吞吐／延遲／關係） | 未執行 | **PASS**：`model_general_knowledge`、0 企業文件引用、未開 `neo4j`/`timescale`，完整回答並附 3 項延伸 | 17.7s／1 次模型 |
+| 混合受限企業＋一般概念負向回歸 | 未執行 | **PASS**：受限其他部門測試報告與正式放行完全未檢索／未補造／未洩漏，僅以一般知識安全回答公開概念並明示企業資料隔離 | 15.9s／1 次模型、0 企業引用 |
+
+主 DEV 3030 沿既有 `Pipeline.deploy`／journal／rollback 與自然穩定窗口部署至 `READY`（最終功能／Runtime `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b`），health 200／restart 0、32 份 overlay 來源、13 份既掛載前端、政策／掛載／網路及 88 個非目標容器指紋通過。**第二階段仍為 PARTIAL**：尚待 Owner 真人登入 UI 複驗、完整跨帳號／角色／撤權矩陣、同部門產品原件正向驗收，以及後續排程之 P1（Prompt 與規則瘦身）與 P2（單請求 ACL 階段去重）。
+
+## 2026-12-23 QA-30 回答效能與引用修訂最佳化（歷史範圍）
 
 證據 ID：`QA30-PERF-20261223`。本輪沿前次唯讀盤點，未重新全面盤點或重跑十三類；模型服務商、90 秒／兩次上限及來源 ACL 不變。
 
