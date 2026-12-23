@@ -116,7 +116,11 @@ class CoreEngineTests(unittest.TestCase):
 
     def test_clear_domain_or_model_queries_skip_redundant_semantic_planner(self):
         planner=Mock(side_effect=AssertionError('clear intent should not spend planner call'))
-        for q in ('為什麼 WiFi 訊號強度正常，但實際傳輸速度很慢？','ORION-X17 的測試限制與注意事項'):
+        for q in (
+            '為什麼 WiFi 訊號強度正常，但實際傳輸速度很慢？',
+            'ORION-X17 的測試限制與注意事項',
+            '若要評估 ORION-X17 是否適合量產，目前模擬資料能確認哪些指標、還缺少哪些證據？',
+        ):
             plan=query_plan(q,complete=planner,current_zone='wifi')
             self.assertEqual(plan['semantic_planner']['state'],'not_needed',q)
         planner.assert_not_called()

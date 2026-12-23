@@ -310,7 +310,11 @@ def input_condition_flags(answer, passages):
                 context=claim+' '+(headers[col] if table and col<len(headers) else '')
                 if DERIVATION_LABEL.match(claim):continue
                 threshold_role=bool(re.search(r'門檻|條件|假設|標準|基準|threshold|criteria|limit|condition|assum',context,re.I))
-                measured_claim=bool(re.search(r'(?<!並非)(?<!不是)(?<!非)(?:實測|量測(?:值|結果|為)|文件(?:規格|記載|原文))|(?<!not\s)(?:measured|documented|actual)\s+(?:value|result|spec)',context,re.I))
+                measured_claim=any(
+                    re.search(r'(?:實測|量測(?:值|結果|為)|文件(?:規格|記載|原文)|(?:measured|documented|actual)\s+(?:value|result|spec))',sub,re.I)
+                    and not re.search(r'(?:並非|不是|非|不屬於|不等於|not\s+(?:a|an|the)?)\s*(?:[^，,。；;而是但卻\n]{0,16})(?:實測|量測(?:值|結果|為)|文件(?:規格|記載|原文)|(?:measured|documented|actual)\s+(?:value|result|spec))',sub,re.I)
+                    for sub in re.split(r'[，,。；;\n]|而是|但|卻',context)
+                )
                 if threshold_role and not (measured_claim and not refs-conditions):continue
                 flags.append({'kind':'input_condition_as_measurement','text':claim,'reasons':['條件僅可作門檻或條件依據，不能當成文件實測數據']})
     return flags

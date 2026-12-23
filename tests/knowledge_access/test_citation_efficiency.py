@@ -29,6 +29,8 @@ class HeaderRoles(unittest.TestCase):
         passages=[{'content':'Bias 1.8 V'},{'content':'假設門檻 2 V','evidence_kind':'user_condition'}]
         self.assertTrue(citation_check('未達本輪假設門檻 2 V。[S2]',passages)['flagged'])
         self.assertTrue(citation_check('實測 Bias 2 V。[S2]',passages)['flagged'])
+        self.assertTrue(citation_check('不是文件規格，而是實測 Bias 2 V。[S2]',passages)['flagged'])
+        self.assertFalse(citation_check('本輪指定的假設條件為 Bias 門檻 2 V，該條件不是文件規格或實測結果。[S2]',passages)['flagged'])
         self.assertFalse(citation_check('FAIL；Bias 為 1.8 V，低於 2 V 門檻。[S1][S2]',passages)['flagged'])
 
 

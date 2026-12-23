@@ -152,7 +152,7 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     semantic={'state':'not_needed'};model={}
     domain=[z['id'] for z,_ in routing.keyword_scores(question,config['zones']) if z['id'] in {'wifi','mobile','broadband'}]
     from .relevance import model_identifiers
-    live_hint=bool(re.search(r'目前|現在|即時|預約|進度|保管|誰在用|有人.*使用',question))
+    live_hint=bool(re.search(r'(?:目前|現在).{0,10}(?:使用|狀態|預約|保管|在用|占用|空閒|是否有人)|即時|預約|進度|保管|誰在用|有人.*使用',question))
     document_detail=bool(re.search(r'多少|幾(?:秒|次|個|度)|是什麼|為何值|what is|操作流程|操作步驟|測試參數|注意事項|文件(?:依據|事實|證據)|依(?:據|照)[^。！？\n]{0,80}文件|引用(?:來源|文件)|document (?:evidence|facts)',question,re.I)) and not live_hint
     clear_scope=not live_hint and bool(
         domain or METADATA.search(question) or
