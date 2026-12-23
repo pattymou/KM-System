@@ -30,6 +30,24 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Suggested knowledge actions use the same guarded submission as manual input.
+if(process.argv.includes('--extension-actions')) {
+  const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  const before="if (followup) { const input = $('#agent-question'); input.value = followup.dataset.question || ''; input.focus(); return; }";
+  const after="if (followup) { if(conversation.active()||state.uploading)return; const input = $('#agent-question'); input.value = followup.dataset.question || ''; followup.disabled=true; askAgent().finally(()=>{followup.disabled=false;}); return; }";
+  const assets=new Set();
+  for(const page of pages){
+    const html=read(page),found=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[a-f0-9]{12}\.js)"/);if(!found)continue;
+    let code=read(path.join(root,found[1]));if(!code.includes('KMConversation.create'))throw Error('Guarded conversation entry required: '+page);
+    if(!code.includes(after))code=replaceAll(code,[[before,after]],'extension action '+page);
+    code=code.replace('A suggested follow-up fills the question box; the user decides whether to send it.','A suggested follow-up is an explicit user request; reuse the guarded submit path.');
+    const relative=found[1].startsWith('/wifi8/')?'wifi8':'zones',name=relative==='wifi8'?'wifi8':'zone';
+    const asset='/'+relative+'/'+name+'.'+blobHash(Buffer.from(code))+'.js';
+    fs.writeFileSync(path.join(root,asset),code);fs.writeFileSync(page,html.replace(found[1],asset));assets.add(asset);
+  }
+  console.log(JSON.stringify({mode:'extension-actions',assets:[...assets],priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Incremental shared answer presentation; keep the deployed lifecycle and routing.
 if(process.argv.includes('--compact-answers')) {
   const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};
