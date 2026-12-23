@@ -74,7 +74,7 @@ class RepairCoherence(unittest.TestCase):
         first='| 欄位 | 設定 | 紀錄 |\n|---|---|---|\n| 模式 | TCP | — |'
         result=self.run_answer([first,'模式 TCP。[S1]'])
         self.assertEqual(len(self.calls),2)
-        self.assertEqual(result['answer_main'],first)
+        self.assertNotIn('TCP',result['answer_main'])  # No unverified form or replacement summary.
         self.assertEqual(result['citation_repair']['status'],'rejected')
         self.assertEqual(result['grounding']['status'],'insufficient')
 
@@ -89,6 +89,7 @@ class RepairCoherence(unittest.TestCase):
         budget=RagBudget();budget.reserve([],512,0)
         first='An unverified premise.\n\nTherefore this inference needs verification.[S1]'
         result=self.run_answer([first],budget=budget)
-        self.assertEqual(result['answer_main'],first)
+        self.assertNotIn('unverified premise',result['answer_main'])
+        self.assertNotIn('Therefore',result['answer_main'])
         self.assertEqual(result['grounding']['status'],'insufficient')
         self.assertEqual(len(self.calls),1)

@@ -27,16 +27,25 @@ class RagBudgetExceeded(RuntimeError):
 class RagBudget:
     def __init__(self, seconds=90, clock=time.monotonic):
         self.clock=clock;self.deadline=clock()+seconds;self.calls=0;self.input_bytes=0;self.output_reserved=0
+        self.model_deadline=self.deadline
     def check(self):
         if self.clock()>=self.deadline:raise RagBudgetExceeded('查詢時間預算已用完')
     def reserve(self,messages,tokens,floor):
         self.check()
+        if self.clock()>=self.model_deadline:raise RagBudgetExceeded('引用修訂時間預算已用完')
         size=len(json.dumps(messages,ensure_ascii=False).encode())
         tokens=min(int(tokens),4096,8192-self.output_reserved)
         if self.calls>=2 or size>32768 or self.input_bytes+size>65536 or tokens<=0 or floor>tokens:
             raise RagBudgetExceeded('查詢模型呼叫或Token預算已用完，請縮小文件、設備或條件後重試')
         self.calls+=1;self.input_bytes+=size;self.output_reserved+=tokens
-        return tokens,max(0.1,self.deadline-self.clock())
+        return tokens,max(0.1,self.model_deadline-self.clock())
+    @contextmanager
+    def completion_window(self, reserve_seconds=5):
+        """Leave time for the unchanged source checks and result delivery."""
+        previous=self.model_deadline
+        self.model_deadline=min(previous,self.deadline-reserve_seconds)
+        try:yield
+        finally:self.model_deadline=previous
     def public(self):
         return {'model_attempts':self.calls,'max_model_attempts':2,'max_output_tokens':8192,
                 'reserved_output_tokens':self.output_reserved,'prompt_bytes':self.input_bytes,

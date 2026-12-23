@@ -144,7 +144,8 @@ class EngineeringAnswerTests(unittest.TestCase):
             agent=ZoneAgent(None,None)
             budget=RagBudget();budget.calls=2
             returned,diagnostic=agent._repair_citations(reply,passages,[],budget)
-            self.assertEqual(returned,reply)
+            self.assertNotEqual(returned,reply)
+            self.assertNotIn('850 Mbps',returned)  # An unverified cell/formula is never a partial answer.
             self.assertNotEqual(diagnostic['status'],'filtered_uncited_prose')
 
     def test_pruning_keeps_cited_sentence_in_the_same_paragraph(self):
@@ -160,12 +161,12 @@ class EngineeringAnswerTests(unittest.TestCase):
     def test_corrected_draft_uses_the_same_fail_closed_prose_filter(self):
         self.hit['chunk']['content']='850 Mbps，620 Mbps。'
         self.model.side_effect=['量測結果 230 Mbps。[S1]',
-            '## 測試結果與限制\n數值推導：850 - 620 = 230 Mbps [S1]']
+            '## 測試結果存在限制\n數值推導：850 - 620 = 230 Mbps [S1]']
         result=self.answer('比較兩產品差異')
         self.assertEqual(self.model.call_count,2)
         self.assertEqual(result['citation_repair']['status'],'corrected')
         self.assertEqual(result['citation_repair']['removed_segments'],1)
-        self.assertNotIn('測試結果與限制',result['answer_main'])
+        self.assertNotIn('測試結果存在限制',result['answer_main'])
         self.assertEqual(result['grounding']['status'],'source_referenced')
         self.assertEqual(result['grounding']['summary']['derivations_verified'],1)
 

@@ -72,7 +72,7 @@ class RepairBinding(unittest.TestCase):
         self.assertEqual(len(self.calls),1);self.assertEqual(r['citation_repair']['status'],'not_needed')
     def test_rejected_correction_retains_original_and_real_warning(self):
         original='Bias: 99 V。[S1]';r=self.run_answer([original,'Bias: 88 V。[S1]'])
-        self.assertEqual(r['answer_main'],original);self.assertEqual(r['citation_repair']['status'],'rejected');self.assertTrue(r['grounding']['flagged'])
+        self.assertNotIn('99 V',r['answer_main']);self.assertNotIn('88 V',r['answer_main']);self.assertEqual(r['citation_repair']['status'],'rejected');self.assertTrue(r['grounding']['flagged'])
         self.assertEqual(len(self.calls),2)
     def test_unknown_reference_is_not_accepted_as_success(self):
         r=self.run_answer(['Bias: 99 V。[S1]','Bias: 1.8 V。[S999]'])

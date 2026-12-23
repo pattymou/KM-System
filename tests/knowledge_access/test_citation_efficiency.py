@@ -1,0 +1,117 @@
+"""Citation efficiency and safe partial answers; synthetic, no live services."""
+import unittest
+from unittest.mock import patch
+
+from src.zone_pages.agent import citation_check
+from src.web_api.openai_compatible_client import RagBudget, RagBudgetExceeded
+from tests.knowledge_access import test_citation_binding as binding
+
+
+class HeaderRoles(unittest.TestCase):
+    def test_numeric_header_does_not_make_nominal_neighbours_claims(self):
+        text='| Metric | Threshold 42 V [S1] |\n| --- | --- |\n| Bias | 1.8 V [S1] |'
+        report=citation_check(text,[{'content':'Threshold 42 V; Bias 1.8 V'}])
+        self.assertFalse(report['flagged'])
+
+    def test_numeric_or_assertive_header_stays_strict(self):
+        for header in ['Threshold 99 V [S1]','Bias is valid','Threshold 42 V']:
+            with self.subTest(header=header):
+                text='| Metric | '+header+' |\n| --- | --- |\n| Bias | 1.8 V [S1] |'
+                self.assertTrue(citation_check(text,[{'content':'Bias 1.8 V; Threshold 42 V'}])['flagged'])
+
+    def test_bold_nominal_labels_are_structural_but_facts_are_not(self):
+        for label in ['追加驗證：','Further checks:','接線程序']:
+            self.assertFalse(citation_check('**'+label+'**\n\nBias 1.8 V。[S1]',[{'content':'Bias 1.8 V'}])['flagged'])
+        for label in ['Bias 99 V','設備已通過','Bias is valid']:
+            self.assertTrue(citation_check('**'+label+'**\n\nBias 1.8 V。[S1]',[{'content':'Bias 1.8 V'}])['flagged'])
+
+    def test_threshold_without_product_data_is_still_invalid(self):
+        passages=[{'content':'Bias 1.8 V'},{'content':'假設門檻 2 V','evidence_kind':'user_condition'}]
+        self.assertTrue(citation_check('未達本輪假設門檻 2 V。[S2]',passages)['flagged'])
+
+
+class EfficientRepair(unittest.TestCase):
+    setUp=binding.RepairBinding.setUp
+    run_answer=binding.RepairBinding.run_answer
+
+    def test_local_repair_preserves_independently_valid_content_and_followups(self):
+        first='Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]\n追問：請說明通道配置的限制'
+        r=self.run_answer([first,'Bias: 1.8 V。[S1]'])
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(r['citation_repair']['scope'],'block')
+        self.assertEqual(r['citation_repair']['status'],'corrected')
+        self.assertIn('Channels: 17 active channels。[S1]',r['answer_main'])
+        self.assertFalse(r['grounding']['flagged'])
+        self.assertIn('僅輸出此段落',self.calls[1][-1]['content'])
+
+    def test_local_repair_cannot_replace_the_answer_or_add_unverified_values(self):
+        first='Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]'
+        r=self.run_answer([first,'Bias: 88 V。[S1]\n\nInjected: 555 V。[S1]'])
+        self.assertEqual(r['citation_repair']['status'],'verified_partial')
+        self.assertNotIn('99 V',r['answer_main']);self.assertNotIn('555 V',r['answer_main'])
+        self.assertIn('Channels: 17 active channels',r['answer_main'])
+        self.assertFalse(r['grounding']['flagged'])
+
+    def test_budget_fallback_returns_only_independently_verified_blocks(self):
+        budget=RagBudget();budget.reserve([],512,0)
+        r=self.run_answer(['Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]'],budget=budget)
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(r['stop_reason'],'verified_partial_answer')
+        self.assertIn('部分回答',r['answer_main']);self.assertNotIn('99 V',r['answer_main'])
+        self.assertFalse(r['grounding']['flagged']);self.assertTrue(r['citation_warnings'])
+        self.assertEqual(r['extension']['followups'],[])
+
+    def test_removed_premise_cannot_leave_an_orphaned_conclusion(self):
+        budget=RagBudget();budget.reserve([],512,0)
+        r=self.run_answer(['Bias: 99 V。[S1]\n\n因此 Bias: 1.8 V。[S1]'],budget=budget)
+        self.assertNotIn('因此',r['answer_main']);self.assertNotIn('99 V',r['answer_main'])
+        self.assertNotEqual(r['citation_repair']['status'],'verified_partial')
+
+    def test_timeout_uses_remaining_global_budget_for_acl_and_verified_partial(self):
+        ticks=[0];budget=RagBudget(clock=lambda:ticks[0])
+        def progress(call):
+            if call==2:ticks[0]=86
+        r=self.run_answer(['Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]',RuntimeError('timeout')],budget=budget,callback=progress)
+        self.assertEqual(r['citation_repair']['status'],'verified_partial')
+        self.assertGreater(r['budget']['remaining_seconds'],0)
+        self.assertFalse(r['grounding']['flagged'])
+
+    def test_revocation_still_blocks_partial_delivery(self):
+        from src.knowledge_access import AccessDenied
+        first='Bias: 99 V。[S1]\n\nChannels: 17 active channels。[S1]'
+        with patch.object(type(self.context),'revalidate',side_effect=AccessDenied('KM_SUBJECT_REVOKED')):
+            with self.assertRaises(AccessDenied):self.run_answer([first])
+
+
+class RepairWindow(unittest.TestCase):
+    def test_repair_deadline_does_not_extend_or_disable_global_acl_deadline(self):
+        ticks=[0];budget=RagBudget(clock=lambda:ticks[0])
+        with budget.completion_window():
+            _,remaining=budget.reserve([],512,0);self.assertEqual(remaining,85)
+            ticks[0]=86
+            with self.assertRaises(RagBudgetExceeded):budget.reserve([],512,0)
+            budget.check()  # Finalization has time; normal source gates still run.
+        self.assertEqual(budget.model_deadline,budget.deadline)
+        ticks[0]=91
+        with self.assertRaises(RagBudgetExceeded):budget.check()
+
+    def test_transport_timeout_leaves_the_original_authority_deadline_intact(self):
+        import requests
+        from src.web_api.openai_compatible_client import OpenAICompatibleClient,rag_budget
+        ticks=[0];budget=RagBudget(clock=lambda:ticks[0]);budget.reserve([],512,0)
+        def timeout(*args,**kwargs):
+            self.assertEqual(kwargs['timeout'],5)
+            ticks[0]=86
+            raise requests.Timeout('synthetic timeout')
+        with patch.dict('os.environ',{'EFFICIENCY_TEST_KEY':'fixture'}),patch('requests.post',side_effect=timeout) as post,rag_budget(budget):
+            client=OpenAICompatibleClient('approved','https://model.example.test/v1',timeout=60,api_key_env='EFFICIENCY_TEST_KEY')
+            ticks[0]=80
+            with budget.completion_window():
+                with self.assertRaises(RuntimeError):client.chat([])
+                with self.assertRaises(RagBudgetExceeded):client.chat([])
+            self.assertEqual(post.call_count,1)
+            budget.check()
+            self.assertEqual(budget.deadline,90)
+
+
+if __name__=='__main__':unittest.main()

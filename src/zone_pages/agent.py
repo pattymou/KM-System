@@ -7,6 +7,7 @@ references; every number in the answer is looked up in the cited passages, and t
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from typing import Any, Callable
@@ -42,7 +43,7 @@ PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一�
 - 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
 - 只有系統另行標示使用者要求詳細推導時，才在表格後展開「數值推導」公式；仍須沿原可驗算公式、逐句引用格式及既有數值驗證規則。
 - 未展開公式時，只列原文已有或後端已驗算的推導值；沒有相應驗算證據時不另填新的差值或百分比，更不能僅以「數值推導」標籤代替驗算。使用者要求詳細計算時沿規則 8 完整驗算。
-- 在「工程推測及建議」中明確標示「工程觀察與風險」「工程推論／待驗證」「追加驗證」「整體工程結論」。各標示和內容寫在同一段，每段附其事實基礎的引用；引用支持前提，不代表文件已證實該推論。
+- 「AI 工程分析」就近區分觀察與工程推測／待驗證；「建議驗證方向」列具體後續測試。每項附事實前提引用，不再重複展開另一組段落；引用支持前提，不代表文件已證實該推論。
 - 工程觀察與風險須說明哪個結果應優先關注；差值及門檻餘裕只有原文明列或後端已驗算時才引用，沒有相應證據就只比較原值，不為增加內容新造差值。沒有門檻、規格方向或重複量測時，分別說明無法判定合格、優劣或穩定性；不得由單點餘裕推定失效率、量產風險數值或自行訂定安全餘裕。
 - 工程推論以「已知前提 → 有限判斷 → 尚缺證據」呈現，針對本題結果，不羅列無依據的通用根因。分清原文已記載的測試條件與仍缺少的控制變因；不同指標的同時變化不代表因果。模擬樣本只能作模擬案例判讀，不作實機優劣或正式產品放行結論。
 - 追加驗證要具體連結本題未確認的判斷：指出要確認什麼、固定哪些已知或待控制的條件、補哪些觀測，以及結果如何支持或排除該判斷。依證據選少量優先項目，不能只寫「固定條件重測」；不捏造測試次數、設定值、規格或結果，也不把建議量測寫成已完成。
@@ -158,7 +159,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
         if line.rstrip().endswith((':','：')) and re.search(r'\b(?:is|are)(?: as follows)?$',text,re.I) and not quantity.search(text):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
-        if re.match(r'^\s*#{1,6}\s',line):
+        if re.match(r'^\s*#{1,6}\s',line) or re.fullmatch(r'\s*\*\*[^*\n]+\*\*\s*',line):
             # A nominal section label organises claims; an assertion or a
             # quantity remains a claim even when Markdown calls it a heading.
             if not assertion.search(text) and (identity_label(line) or not quantity.search(text)):return False
@@ -172,12 +173,16 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         table=line.lstrip().startswith('|')
         header=table and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]) and '-' in lines[i+1]
         if header:headers=[v.strip() for v in re.split(r'(?<!\\)\|',line.strip().strip('|'))]
-        if header and not quantity.search(REF.sub('',line)):continue
+        if header and not quantity.search(REF.sub('',line)) and not any(assertion.search(label(cell)) for cell in headers):continue
         # A reference in one comparison cell cannot support the neighbouring cell.
         if table and not header and not re.fullmatch(r'[\s|:–-]+',line):
             cells=[v.strip() for v in re.split(r'(?<!\\)\|',line.strip().strip('|'))]
             parts=[(col,cell) for col,cell in enumerate(cells) if col or REF.search(cell) or quantity.search(cell)]
-        elif header:parts=list(enumerate(headers))
+        elif header:
+            # A quantity in one header does not turn its nominal neighbours
+            # into claims. Assertions and actual quantities remain checked.
+            parts=[(col,cell) for col,cell in enumerate(headers)
+                   if quantity.search(REF.sub('',cell)) or assertion.search(label(cell))]
         else:parts=[(None,line)]
         for col,part in parts:
             identity_position=table and col is not None and (header or (col<len(headers) and identity_role.fullmatch(label(headers[col]))) or (col==0 and label(part).startswith(('《','「'))))
@@ -596,12 +601,17 @@ class ZoneAgent:
         return messages
 
 
-    def _repair_citations(self, reply, passages, messages, budget):
+    @measured('citation_repair')
+    def _repair_citations(self, reply, passages, messages, budget, task_id=None):
         """One optional correction, inside the existing model/time/input budgets."""
         from ..web_api.openai_compatible_client import RagBudgetExceeded
         form_slot=re.compile(r'\|[ \t]*(?:—|待填|□|☐)[ \t]*(?=\|)')
         checked=citation_check(reply,passages)
         diagnostic={'status':'not_needed','attempted':False,'initial':checked}
+        counts={kind:sum(f['kind']==kind for f in checked['flagged']) for kind in {f['kind'] for f in checked['flagged']}}
+        logging.getLogger(__name__).info('citation_validation %s',json.dumps(
+            {'task_id':task_id,'stage':'initial','status':checked['status'],'flag_counts':counts,
+             'claims':checked['summary']['claims'],'values':checked['summary']['values']},ensure_ascii=False))
         if checked['status']!='insufficient':return reply,diagnostic
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
@@ -638,6 +648,30 @@ class ZoneAgent:
         if pruned:
             candidate,removed,verified=pruned
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
+        main,followups=split_followups(reply)
+        blocks=re.split(r'\n[ \t]*\n',main)
+        reports=[citation_check(block,passages) for block in blocks]
+        bad=[i for i,report in enumerate(reports) if report['flagged']]
+        orphan=r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)'
+        # Bound a local repair to one independently checked paragraph/table.
+        # Everything outside that block remains byte-for-byte unchanged.
+        local=(len(bad)==1 and len(blocks)>1 and
+               any(r['summary']['claims_cited'] and not r['flagged'] for r in reports) and
+               not any(re.search(orphan,block) for i,block in enumerate(blocks) if i not in bad) and
+               {f['kind'] for f in checked['flagged']}<={f['kind'] for f in reports[bad[0]]['flagged']})
+        def incomplete(reason):
+            budget.check();current_access().revalidate()
+            # Preserve only independent, fully verified blocks. Never retain
+            # a conclusion whose removed premise is referred to elsewhere.
+            kept=[block for block,report in zip(blocks,reports)
+                  if report['status']=='source_referenced' and report['summary']['claims_cited']
+                  and not report['flagged'] and not re.search(orphan,block)]
+            partial='### 部分回答／引用修訂受限\n\n'+'\n\n'.join(kept)
+            verified=citation_check(partial,passages)
+            if kept and verified['status']=='source_referenced' and not verified['flagged']:
+                return partial,{**diagnostic,'status':'verified_partial','reason':reason,'final':verified}
+            diagnostic['status']=reason
+            return '引用無法驗證；未能產生通過引用與數值驗證的答案，請縮小問題範圍後重試。',diagnostic
         feedback=('上一份草稿未通過引用檢查。只依前面的同一份資料修訂，不新增來源或更換S編號。'
                   '數值高低須逐指標核對帶正負號的原值與相同單位，不將混合指標概括成均高於或均低於；無法逐值確認時只列原值及限制，不推定規格方向或優劣。'
                   '沒有可驗算公式時，刪除數值推導標籤，以有引用的一般文字說明缺口，不把無法計算寫成公式。使用者描述的狀態僅是待確認假設，不獨立改寫為無引用或已由文件證實的事實。'
@@ -651,21 +685,38 @@ class ZoneAgent:
                   '保留有依據的內容，移除無法證實的內容或明示缺少證據，不猜測、不將警示改成已驗證。'
                   '只輸出完整修訂答案，使用原問題語言。檢查結果：'+json.dumps(checked,ensure_ascii=False))
         correction=[*messages,{'role':'assistant','content':reply},{'role':'user','content':feedback}]
+        if local:
+            feedback=('上一份草稿僅修訂下列段落，其他段落由程式原樣保留。仍依前面的同一份授權資料與引用規則，'
+                      '逐句及逐格核對數值、單位、來源適用性與門檻假設。不得新增來源、更換S編號或重寫其他段落；'
+                      '保留原段落形式及待填空格。僅輸出此段落，不加追問、不加解說。待修訂段落：\n'+blocks[bad[0]]+
+                      '\n檢查結果：'+json.dumps(reports[bad[0]],ensure_ascii=False))
+            correction=[*messages,{'role':'assistant','content':reply},{'role':'user','content':feedback}]
+            diagnostic['scope']='block'
+        else:diagnostic['scope']='answer'
         size=len(json.dumps(correction,ensure_ascii=False).encode())
         budget.check()
         if budget.calls>=2 or budget.output_reserved>=8192 or size>32768 or budget.input_bytes+size>65536:
-            diagnostic['status']='skipped_budget';return reply,diagnostic
+            return incomplete('skipped_budget')
+        if budget.deadline-budget.clock()<=5:return incomplete('skipped_time')
         access=current_access();access.revalidate()
         diagnostic.update(status='attempted',attempted=True)
         try:
-            candidate=self.complete(correction)
+            from ..query_metrics import stage
+            with budget.completion_window(),stage('citation_repair_model'):
+                candidate=self.complete(correction)
             budget.check();access.revalidate()
         except AccessDenied:raise
         except RagBudgetExceeded:
-            budget.check();diagnostic['status']='skipped_budget';return reply,diagnostic
+            return incomplete('skipped_budget')
         except RuntimeError:
-            budget.check();access.revalidate();diagnostic['status']='unavailable';return reply,diagnostic
+            return incomplete('unavailable')
         candidate=re.sub(r'^\s*MODE:SOURCES\s*','',candidate or '')
+        if local:
+            replacement=candidate.strip()
+            if re.search(r'\n[ \t]*\n|(?m:^\s*追問[:：])',replacement):
+                return incomplete('rejected')
+            candidate='\n\n'.join(replacement if i==bad[0] else block for i,block in enumerate(blocks))
+            if followups:candidate+='\n追問：'+'｜'.join(followups)
         final=citation_check(candidate,passages)
         diagnostic['candidate']=final
         pruned=prune(candidate,final)
@@ -673,11 +724,11 @@ class ZoneAgent:
             candidate,removed,final=pruned
             diagnostic.update(removed_segments=removed,final=final)
         if form_slot.search(reply) and not form_slot.search(candidate):
-            diagnostic.update(status='rejected',reason='form_slots_removed')
-            return reply,diagnostic
+            diagnostic['reason']='form_slots_removed'
+            return incomplete('rejected')
         if candidate.strip() and final['status']=='source_referenced' and not final['flagged']:
             diagnostic['status']='corrected';return candidate,diagnostic
-        diagnostic['status']='rejected';return reply,diagnostic
+        return incomplete('rejected')
 
 
     def _ask(self, task_id: str, question: str, owner: dict, ask: dict, started: float, emit: Callable[[dict], None]) -> dict[str, Any]:
@@ -991,7 +1042,9 @@ class ZoneAgent:
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
-            reply = self.complete(messages)
+            from ..query_metrics import stage
+            with stage('answer_generation'):
+                reply = self.complete(messages)
             general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
             if public_fallback and general_header:
                 general_generated=True
@@ -1000,7 +1053,7 @@ class ZoneAgent:
                 retrieval.append({'status':'insufficient_for_answer_general_mode'})
             else:
                 reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
-                reply,citation_repair=self._repair_citations(reply,passages,messages,budget)
+                reply,citation_repair=self._repair_citations(reply,passages,messages,budget,task_id=task_id)
                 trace.append({'tool':'check_citations','status':citation_repair['status'],'attempted':citation_repair['attempted']})
             budget.check()
             generated=True
@@ -1057,6 +1110,9 @@ class ZoneAgent:
             result['answer_main']='目前證據不足以確認正式產品驗收或放行。以下僅列可追溯的既有資料原文；其中模擬內容只代表模擬結果，技術指南不是產品原始報告。\n\n'+result['answer_main']
             result['stop_reason']='formal_evidence_missing_partial_data'
             main=result['answer_main']
+        if citation_repair and citation_repair['status']=='verified_partial':
+            result['stop_reason']='verified_partial_answer'
+            result['citation_warnings'].append('引用修訂受限；僅提供可獨立通過引用與數值檢查的部分內容，其餘內容未提供。')
         if consult and consult.get("charts") and any(c["ref"] == "S1" for c in cited):     # the picture of the numbers the answer rests on, drawn by the page
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):
