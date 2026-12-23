@@ -85,12 +85,18 @@ class EfficientRepair(unittest.TestCase):
             with self.assertRaises(AccessDenied):self.run_answer([first])
 
     def test_substantive_vs_advisory_and_direct_conclusion_retention(self):
+        from src.zone_pages.agent import TaskStore
+        from tests.knowledge_access import test_phase4_rag as fixtures
         r=self.run_answer(['不能保證單一調整即可達標。\n\nBias 為 1.8 V。[S1]\n\n**工程改善建議**\n\n建議先固定條件進行對照重測。'])
         self.assertEqual(len(self.calls),1)
         self.assertIn('不能保證單一調整即可達標',r['answer_main'])
         self.assertIn('工程改善建議',r['answer_main'])
         self.assertIn('建議先固定條件進行對照重測',r['answer_main'])
         self.assertEqual(r['grounding']['status'],'source_referenced')
+        store=TaskStore(fixtures.Redis());store.save('adv',r)
+        loaded=store.get('adv',owner={'user_id':'u'})
+        self.assertEqual(loaded['grounding']['status'],'source_referenced')
+        self.assertEqual(loaded['grounding']['flagged'],[])
         # Substantive ungrounded causal claim must still be pruned/blocked.
         r_bad=self.run_answer(['Bias 為 1.8 V。[S1]\n\n高溫導致設備失效。'])
         self.assertEqual(r_bad['citation_repair']['status'],'filtered_uncited_prose')

@@ -528,7 +528,7 @@ class TaskStore:
         if owner is not None and value.get('owner') != owner:return None
         grounding_value=value.get('grounding') or {}
         summary=grounding_value.get('summary') or {}
-        if summary.get('claims',0)>(summary.get('claims_cited',0)+summary.get('claims_tool_data',0)) and not grounding_value.get('flagged'):
+        if summary.get('claims',0)>(summary.get('claims_cited',0)+summary.get('claims_tool_data',0)+summary.get('claims_advisory',0)) and not grounding_value.get('flagged'):
             value['grounding']={**grounding_value,'status':'insufficient','flagged':[{'kind':'no_source','text':'此舊回答存在未附依據的句子','reasons':['no_source']}]}
         from .planning import general_enabled
         if value.get('evidence_summary',{}).get('answer_kind')=='general_knowledge' and not general_enabled():
@@ -661,7 +661,7 @@ class ZoneAgent:
                             index=line.find(unsupported)
                             if index>=0 and (index==0 or line[index-1] in '。！？'):
                                 removed_body=True
-                                line=line[:index]+line[index+len(unsupported):];removed+=1
+                                line=re.sub(r'^\s*\*\*\s+(?!\*)','',line[:index]+line[index+len(unsupported):].lstrip('*'));removed+=1
                 kept.append(line)
             if removed:
                 candidate='\n'.join(kept).strip()
@@ -1155,6 +1155,8 @@ class ZoneAgent:
         if not general_generated and passages and result['grounding'].get('status')=='insufficient':
             substantive=_substantive_flags(result['grounding'],main)
             if not substantive and (result['grounding'].get('summary') or {}).get('claims_cited'):
+                advisory=len(result['grounding'].get('flagged') or [])
+                result['grounding']['summary']['claims_advisory']=advisory
                 result['grounding']['status']='source_referenced'
                 result['grounding']['flagged']=[]
         if formal_evidence_missing and passages:
