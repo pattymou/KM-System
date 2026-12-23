@@ -139,7 +139,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     def label(line):
         text = REF.sub('', line).strip()
         for _ in range(3):
-            text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)]\s+|、\s*)|[一二三四五六七八九十]+、\s*)', '', text)
+            text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)](?:\s+|(?=[《「`*_]))|、\s*)|[一二三四五六七八九十]+、\s*)', '', text)
         return re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
     def name_key(text):
         return re.sub(r'\s+',' ',label(text).strip('《》「」“”\"\' ')).casefold()
@@ -156,6 +156,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         if intro and not re.search(r'(?<![A-Za-z0-9_.])\d+(?:\.\d+)*(?![A-Za-z0-9_.])',intro[1]):
             names=re.findall(r'[A-Za-z][A-Za-z0-9_.-]*',intro[1])
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
+        if line.rstrip().endswith((':','：')) and re.search(r'\b(?:is|are)(?: as follows)?$',text,re.I) and not quantity.search(text):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
         if re.match(r'^\s*#{1,6}\s',line):
             # A nominal section label organises claims; an assertion or a
@@ -191,7 +192,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     unsupported=[ln for ln in claims if not valid(ln)]
     # Preserve sign, exponent and complete dotted versions; values belong to their cited source.
     numeric=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])')
-    unit=re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*([A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])')
+    unit=re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*((?!(?i:and|or|are|is|was|were|than|while)\b)[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])')
     normalize_unit=lambda text:{'公尺':'m','米':'m','秒':'s','stream':'streams'}.get(text.rstrip('.'),text.rstrip('.').replace('μ','µ'))
     def plain(v):
         from decimal import Decimal, InvalidOperation

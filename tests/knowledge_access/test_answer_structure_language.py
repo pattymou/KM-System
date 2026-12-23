@@ -17,6 +17,11 @@ class StructureRoles(unittest.TestCase):
             value=self.check('| 文件 | 記載功率 |\n|---|---|\n| 《'+name+'》 | 23 dBm [S1] |',names=(name,))
             self.assertFalse(value['flagged'],value);self.assertEqual(value['summary']['values'],1)
 
+    def test_numbered_source_subheadings_keep_their_identity_role(self):
+        for marker in ['1.','2. ','3)']:
+            value=self.check('### '+marker+'《9Q NR Reference》\nPower: 23 dBm。[S1]')
+            self.assertFalse(value['flagged'],value)
+
     def test_technical_identity_cell_is_not_a_measurement_but_must_match_its_source(self):
         value=self.check('| 技術名稱 | 說明 |\n|---|---|\n| 9Q NR Reference [S1] | Power: 23 dBm [S1] |')
         self.assertFalse(value['flagged'],value)
@@ -38,6 +43,13 @@ class StructureRoles(unittest.TestCase):
     def test_numeric_headers_and_first_column_measurements_remain_strict(self):
         for answer in ['| 門檻 99 dBm | 值 |\n|---|---|','| 功率 | 備註 |\n|---|---|\n| 99 dBm | — |','## 99 dBm']:
             self.assertTrue(self.check(answer)['flagged'],answer)
+
+    def test_english_conjunctions_and_auxiliaries_are_not_measurement_units(self):
+        passage=[{'source':'Synthetic run note','content':'trial 1 = 23 dBm; trial 2 = 24 dBm.'}]
+        good='Specific gaps are:\nTrial 1 and trial 2 are 23 and 24 dBm. [S1]'
+        self.assertFalse(citation_check(good,passage)['flagged'])
+        self.assertTrue(citation_check(good.replace('23 and','99 and'),passage)['flagged'])
+        self.assertTrue(citation_check(good.replace('24 dBm','24 GHz'),passage)['flagged'])
 
     def test_unrecognized_name_cannot_hide_a_number_in_a_source_column(self):
         value=self.check('| 文件 | 記載功率 |\n|---|---|\n| 《99Z Unknown》 | 23 dBm [S1] |')
