@@ -150,9 +150,16 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     category='system_time' if system else 'live_business' if live else 'public_technical' if public else 'multi_source' if len(qparts)>1 or (numeric and graph) else 'numeric' if numeric else 'graph' if graph else 'enterprise_knowledge'
     denied=bool(re.search(r'未授權.*(部門|報告|資料|文件)|其他部門.*(報告|數值|結果)',question))
     semantic={'state':'not_needed'};model={}
-    document_detail=bool(re.search(r'多少|幾(?:秒|次|個|度)|是什麼|為何值|what is|操作流程|操作步驟|測試參數|注意事項|文件(?:依據|事實|證據)|依(?:據|照)[^。！？\n]{0,80}文件|引用(?:來源|文件)|document (?:evidence|facts)',question,re.I)) and not re.search(r'目前|現在|即時|預約|進度',question)
+    domain=[z['id'] for z,_ in routing.keyword_scores(question,config['zones']) if z['id'] in {'wifi','mobile','broadband'}]
+    from .relevance import model_identifiers
+    live_hint=bool(re.search(r'目前|現在|即時|預約|進度|保管|誰在用|有人.*使用',question))
+    document_detail=bool(re.search(r'多少|幾(?:秒|次|個|度)|是什麼|為何值|what is|操作流程|操作步驟|測試參數|注意事項|文件(?:依據|事實|證據)|依(?:據|照)[^。！？\n]{0,80}文件|引用(?:來源|文件)|document (?:evidence|facts)',question,re.I)) and not live_hint
+    clear_scope=not live_hint and bool(
+        domain or METADATA.search(question) or
+        (model_identifiers(question) and response_strategy(question)['mode'] in {'analysis','comparison','limitations','confirmation','values','format','formula'})
+    )
     # Numeric consult already uses one model call; keep its existing two-call total budget.
-    if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or public or DIRECT.search(question)):
+    if complete is not None and operation=='unknown' and not (live or system or numeric or denied or document_detail or public or clear_scope or DIRECT.search(question)):
         try:
             from ..knowledge_access import current_access
             current_access().revalidate()
@@ -210,7 +217,7 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
             'object_kind':'technology' if public else 'time' if system else routing._object_kind(question,operation,model),
             'temporal_scope':'live' if live else 'historical' if re.search(r'歷史|舊版|之前|上週|上周|上個月',question) else 'static',
             'data_kind':'system_time' if system else cap.get('data_kind','static_knowledge'),
-            'domain':[z['id'] for z,_ in routing.keyword_scores(question,config['zones']) if z['id'] in {'wifi','mobile','broadband'}],
+            'domain':domain,
             'capability_status':cap.get('status','unknown'),'capability_limitation':cap.get('limitation',''),
             'denied':denied,'public_question':pub,'general_allowed':bool(pub and general_enabled()),'general_only':general_only,'mixed':bool(public_parts),
             'precise_authority_required':bool(re.search(r'條文|條款|規範版本|認證|限值|數值限制|clause|shall',pub,re.I)),

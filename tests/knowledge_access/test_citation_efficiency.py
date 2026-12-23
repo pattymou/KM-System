@@ -115,6 +115,41 @@ class EfficientRepair(unittest.TestCase):
         self.assertNotIn('部分回答',r['answer_main'])
 
 
+class PromptAndEvidenceSlimming(unittest.TestCase):
+    def test_passage_evidence_strips_pdf_boilerplate_and_deduplicates_summary(self):
+        from src.zone_pages.agent import passage_evidence
+        p={
+            'content':'## PDF 頁面 1\n- 頁面快照引用：asset://pdf/source-synthetic/pages/page-001.png\n- 頁面文字：\nDEV-A100 DL 850 Mbps\nUL 320 Mbps\n',
+            'compiled_summary':'DEV-A100 DL 850 Mbps\nUL 320 Mbps\n額外限制：僅供模擬',
+        }
+        ev=passage_evidence(p)
+        self.assertNotIn('asset://pdf/',ev)
+        self.assertNotIn('PDF 頁面',ev)
+        self.assertNotIn('頁面文字',ev)
+        self.assertEqual(ev.count('DEV-A100 DL 850 Mbps'),1)
+        self.assertIn('額外限制：僅供模擬',ev)
+        # When summary is 100% covered by content, do not append duplicate summary block.
+        p_dup={**p,'compiled_summary':'DEV-A100 DL 850 Mbps\nUL 320 Mbps'}
+        self.assertNotIn('入庫原文要點',passage_evidence(p_dup))
+
+    def test_conditional_prompt_sections_and_dead_constants_removed(self):
+        import src.zone_pages.agent as agent_mod
+        for dead in ('GRAPH_WORDS','NUMERIC','METADATA','DIRECT'):
+            self.assertFalse(hasattr(agent_mod,dead),dead)
+        agent=agent_mod.ZoneAgent(None,None)
+        plain=agent._messages('WiFi','排查連線原因',[],[{'source':'手冊','location_label':'p1','content':'內容'}])[0]['content']
+        self.assertNotIn('測試數據彙總',plain)
+        self.assertNotIn('產品證據與門檻規則',plain)
+        self.assertNotIn('公式格式：',plain)
+        self.assertNotIn('前輪內容僅供談話指涉',plain)
+        with_stats=agent._messages('產品驗證專區','比較統計',[],
+            [{'source':'測試數據彙總','location_label':'DB','evidence_kind':'database_calculation','content':'DL 10 Mbps'}])[0]['content']
+        self.assertIn('測試數據彙總',with_stats)
+        self.assertIn('產品證據與門檻規則',with_stats)
+        with_formula=agent._messages('WiFi','請列出詳細計算公式與數值推導',[],[])[0]['content']
+        self.assertIn('公式格式：',with_formula)
+
+
 class RepairWindow(unittest.TestCase):
     def test_repair_deadline_does_not_extend_or_disable_global_acl_deadline(self):
         ticks=[0];budget=RagBudget(clock=lambda:ticks[0])

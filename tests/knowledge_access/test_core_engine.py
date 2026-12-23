@@ -114,6 +114,13 @@ class CoreEngineTests(unittest.TestCase):
         self.assertNotIn('DROP TABLE',str(out['query_plan']['queries']));self.assertNotIn('evil.test',str(out['query_plan']['queries']))
         self.assertEqual(out['query_plan']['semantic_planner']['state'],'completed')
 
+    def test_clear_domain_or_model_queries_skip_redundant_semantic_planner(self):
+        planner=Mock(side_effect=AssertionError('clear intent should not spend planner call'))
+        for q in ('為什麼 WiFi 訊號強度正常，但實際傳輸速度很慢？','ORION-X17 的測試限制與注意事項'):
+            plan=query_plan(q,complete=planner,current_zone='wifi')
+            self.assertEqual(plan['semantic_planner']['state'],'not_needed',q)
+        planner.assert_not_called()
+
     def test_model_outage_falls_back_without_replacing_live_tools_with_documents(self):
         planner=Mock(side_effect=RuntimeError('synthetic model outage'))
         out=self.answer('未定義的工程問題',planner_complete=planner)
