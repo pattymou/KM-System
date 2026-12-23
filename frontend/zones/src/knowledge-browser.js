@@ -313,6 +313,44 @@
     }
     return [...groups.values()];
   }
+  function zoneAnchor(id, question) {
+    const workspace=window.KMWorkspace;
+    const zone=workspace?.zones?.find(z=>z[0]===id&&workspace.allowed(id));
+    if(!zone||typeof zone[3]!=='string'||!zone[3].startsWith('/')||zone[3].startsWith('//'))return null;
+    const a=document.createElement('a');a.className='qa-zone-link';a.textContent=zone[1];
+    a.href=zone[3]+'?q='+encodeURIComponent(String(question || '').slice(0,300))+'#/ai';
+    return a;
+  }
+  function zoneNavigation(value, template) {
+    if(value.evidence_summary?.answer_kind!=='zone_guidance'&&value.stop_reason!=='zone_guidance')return;
+    const question=value.navigation?.question ?? value.question ?? '';
+    if(Array.isArray(value.navigation?.zone_ids)){
+      const p=document.createElement('p');p.className='qa-zone-navigation';
+      for(const id of [...new Set(value.navigation.zone_ids)].slice(0,3)){
+        const a=zoneAnchor(id,question);if(a){if(p.childNodes.length)p.append('、');p.append(a);}
+      }
+      if(p.childNodes.length)template.content.append(p);
+      return;
+    }
+    // Old stored guidance used Markdown. Only canonical, currently allowed
+    // local zones become links; never enable general model-supplied URLs.
+    const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];
+    while(walker.nextNode())nodes.push(walker.currentNode);
+    for(const node of nodes){
+      const text=node.textContent,pattern=/\[([^\]\n]+)\]\(([^)\s]+)\)/g,fragment=document.createDocumentFragment();let m,last=0;
+      while((m=pattern.exec(text))){
+        fragment.append(text.slice(last,m.index));let a=null;
+        try{const u=new URL(m[2],location.origin);
+          if(u.origin===location.origin&&!u.username&&!u.password){
+            const zone=window.KMWorkspace?.zones?.find(z=>z[3]===u.pathname);
+            if(zone)a=zoneAnchor(zone[0],question);
+          }
+        }catch(_){/* unknown destinations remain plain names */}
+        fragment.append(a || document.createTextNode(m[1]));last=pattern.lastIndex;
+      }
+      if(last){fragment.append(text.slice(last));node.replaceWith(fragment);}
+    }
+  }
   function answerBody(value, render) {
     answerStyle();
     const answer=value.answer_main || value.answer || value.result || value.message || '未回傳回答';
@@ -327,6 +365,7 @@
       }
       if(last){fragment.append(text.slice(last));node.replaceWith(fragment);}
     }
+    zoneNavigation(value,template);
     return `<div class="message assistant markdown" data-km-task="${esc(value.task_id || '')}">${template.innerHTML}</div>`;
   }
   function answerPanels(value) {

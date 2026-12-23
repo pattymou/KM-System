@@ -47,7 +47,8 @@ class PolicyRagTests(unittest.TestCase):
         with knowledge_scope(replace(self.context,permissions=Permissions(False,'user'))):
             r=self.ask('比較 ORION-X17 與 NOVA-Y29 的 DL 數值並依驗收門檻判斷結果')
         self.search.assert_not_called();self.model.assert_not_called()
-        self.assertEqual(r['stop_reason'],'zone_guidance');self.assertIn('/zones/csit/',r['answer_main'])
+        self.assertEqual(r['stop_reason'],'zone_guidance');self.assertEqual(r['navigation']['zone_ids'],['csit'])
+        self.assertNotIn('/zones/',r['answer_main'])
 
     def test_technical_guide_cannot_be_product_report(self):
         self.hit['chunk']['content']='ORION-X17 所有數據均為模擬，DL 42 Mbps。'

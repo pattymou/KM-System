@@ -30,6 +30,18 @@ function replaceAll(text, rules, label) {
   return result;
 }
 
+// Only replace the shared answer renderer; keep every live lifecycle asset.
+if(process.argv.includes('--zone-navigation')) {
+  const code=read(path.join(src,'knowledge-browser.js')),file='knowledge-browser.'+blobHash(Buffer.from(code))+'.js';
+  fs.writeFileSync(path.join(root,file),code);
+  const pages=[path.join(wifi,'index.html'),path.join(root,'hub/index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  for(const page of pages){const html=read(page),pattern=/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/;
+    if(!pattern.test(html))throw Error('Shared answer renderer missing: '+page);
+    fs.writeFileSync(page,html.replace(pattern,'src="/'+file+'"'));
+  }
+  console.log(JSON.stringify({mode:'zone-navigation',assets:['/'+file],pages:pages.length,priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Suggested knowledge actions use the same guarded submission as manual input.
 if(process.argv.includes('--extension-actions')) {
   const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];

@@ -310,12 +310,16 @@ def question_key(value):
 
 
 def resets_context(question, previous):
-    if re.match(r'^\s*(?:(?:那|現在|接著)[，, ]*)?(?:換個|切換|改談|新主題|新問題|再問一個獨立|new topic|switch to)',question,re.I):return True
+    if re.match(r'^\s*(?:(?:那|現在|接著)[，, ]*)?(?:換個|切換|改談|改問|新主題|新問題|再問一個獨立|new topic|switch to)',question,re.I):return True
     if str(previous.get('stop_reason','')).startswith('clarification') and question_key(question) in {question_key(q) for q in previous.get('extension',{}).get('followups',[])}:return False
     from .relevance import model_identifiers
     current=set(model_identifiers(question))
     prior=set(model_identifiers(previous.get('_retrieval_question') or previous.get('question','')))
     return bool(current-prior and (len(current)>1 or not FOLLOWUP.search(question.strip()) or not re.search(r'比較|差異|差距|\b(?:compar\w*|versus|vs)\b',question,re.I)))
+
+
+def document_reference(question):
+    return bool(re.search(r'(?:同一份|同份|該|這份|這個|上述|前述|原|剛才的?)\s*(?:文件|報告|手冊|指南|附件)|\b(?:this|that|the same|the above|previous)\s+(?:document|file|report|manual|guide|attachment)\b',question,re.I))
 
 
 def continues_question(question, previous):
@@ -327,7 +331,7 @@ def continues_question(question, previous):
     if not previous:return False
     if resets_context(question,previous):return False
     suggestions=previous.get('extension',{}).get('followups',[])
-    return bool(FOLLOWUP.search(question.strip()) or
+    return bool(FOLLOWUP.search(question.strip()) or document_reference(question) or
                 re.match(r'^\s*(?:(?:請|只|僅|幫我|列出?|說明|目前|現在|告訴我)\s*)*(?:還缺|缺哪些|缺什麼|還需要|需要補)',question) or
                 re.search(r'^(?:請|可否|能否|是否(?:可以|需要|要(?:我)?)?)?\s*(?:再|幫我|替我|將其|把它)?\s*(?:整理|轉換|改寫|改用|製作|輸出|轉)[^。！？\n]{0,60}(?:成|格式|清單|表格)',question.strip()) or
                 re.search(r'^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reformat|convert|rewrite|summarize|format)\s+(?:it|this|that|these|the above)\b',question.strip(),re.I) or
@@ -684,11 +688,28 @@ class ZoneAgent:
         from .time_context import time_context
         plan['time_context']=time_context(question,now=self.wall_clock(),previous=previous.get('time_context') if previous else None)
         from .tools import ToolExecutor
-        executor=ToolExecutor(plan,budget)
         # Reuse Keeper's capability catalogue for navigation, not authorization.
         config=routing._config()
         current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
-        if current and access.permissions is not None:
+        explicit_cross=bool(re.search(r'跨專區|跨領域|cross[- ](?:zone|domain)|across\s+(?:zones|domains)',question,re.I))
+        explicit_destination=bool(re.search(r'前往|轉到|切換|改到|帶我|換到|go to|switch to|open',question,re.I)) and any(z['id']!=current and z['name'] in question for z in config['zones'])
+        document_followup=bool(previous and previous.get('_authority_passages') and plan['strategy'] not in {'live_business','system_time'}
+                               and not explicit_cross and not explicit_destination)
+        document_refs=set()
+        if document_followup:
+            plan['zone_scope']='current_document'
+            plan['general_allowed']=False;plan['tools']=[t for t in plan['tools'] if t!='general_knowledge']
+            if plan['strategy']=='public_technical':plan['strategy']='enterprise_knowledge'
+            # Document values must not be diverted to a different report family.
+            # An existing database calculation keeps its original numeric path.
+            if not previous.get('evidence_summary',{}).get('database_calculations'):
+                plan['numeric']=False;plan['tools']=[t for t in plan['tools'] if t!='timescale']
+                if plan['strategy']=='numeric':plan['strategy']='enterprise_knowledge'
+                document_refs={json.dumps(c['source_reference'],sort_keys=True) for c in previous.get('citations',[]) if c.get('source_reference')}
+        executor=ToolExecutor(plan,budget)
+        if plan['denied'] and not plan['mixed']:
+            return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
+        if current and access.permissions is not None and not document_followup:
             decision=routing.route(asked if intent!='none' else question,None,
                 allowed_zone_ids=access.permissions.zones,external=access.permissions.external,product_context=intent!='none')
             choices=decision['zones'] or decision['all_zones']
@@ -703,14 +724,13 @@ class ZoneAgent:
                 zone_names=list(dict.fromkeys(zone_names))
                 plan['zone_scope']='authorized_cross_zone'
             elif choices and not any(z['id']==current for z in choices):
-                from urllib.parse import quote
-                links=[]
                 for z in choices:
                     access.permissions.zone(z['id'],data=False)
-                    links.append('['+z['name']+']('+z['url']+'?q='+quote((asked if previous else question)[:routing.MAX_QUESTION])+'#/ai)')
-                text='此問題應由'+ '、'.join(links)+'處理。'+decision['capability']['limitation']
+                text='此問題請前往下列專區查詢。'+decision['capability']['limitation']
                 if intent!='none':text+='產品數據可依相關、已授權且可追溯的資料回答；模擬結果須明確標示，正式驗收及放行另需相應原始證據。'
-                return self._simple(task_id,owner,question,plan,executor,text,'zone_guidance','zone_guidance',started,emit)
+                result=self._simple(task_id,owner,question,plan,executor,text,'zone_guidance','zone_guidance',started,emit)
+                result['navigation']={'zone_ids':[z['id'] for z in choices],'question':question[:routing.MAX_QUESTION]}
+                return result
             elif decision['intent']=='denied':
                 return self._simple(task_id,owner,question,plan,executor,decision['answer'],'status','denied',started,emit)
         if with_graph and plan['strategy'] not in {'live_business','system_time'}:
@@ -751,6 +771,13 @@ class ZoneAgent:
         rankings=[];retrieval=[]
         from .relevance import identifiers_match,model_identifiers,document_name
         from ..csit_integration_v1.zones import ZONE_BY_ID,search_names
+        def referenced_document(doc):
+            from dataclasses import asdict
+            ref=access.references.get((doc['_source_key'],doc['revision_id']))
+            return ref is not None and json.dumps(asdict(ref),sort_keys=True) in document_refs
+        search_documents=None
+        if document_refs and callable(getattr(self.catalog,'documents',None)):
+            search_documents=[d for d in self.catalog.documents(zone_names) if referenced_document(d)]
         # Keep the existing fallback inside the same search budget even when a
         # compound question produces multiple product-zone query variants.
         fallback_slot=bool(not plan['requires_product_report'] and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked) and access.permissions is not None)
@@ -760,7 +787,7 @@ class ZoneAgent:
             for query in queries:
                 budget.check()
                 try:
-                    found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode']))
+                    found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],**({'documents':search_documents} if search_documents is not None else {})))
                 except RuntimeError as exc:
                     if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
                     retrieval.append({'status':'source_unavailable'});break
@@ -769,7 +796,7 @@ class ZoneAgent:
                 retrieval.append(diagnostic)
             trace.append({'tool':'search_documents','status':retrieval[-1]['status'] if retrieval else 'not_run'})
         hits=fuse_hits(rankings)
-        if (not hits and not plan['requires_product_report'] and 'qdrant' in plan['tools'] and not (consult and consult.get('passages'))
+        if (not hits and not document_followup and not plan['requires_product_report'] and 'qdrant' in plan['tools'] and not (consult and consult.get('passages'))
                 and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked)
                 and len(rankings)<plan['max_searches'] and access.permissions is not None
                 and not any(v['status']=='source_unavailable' for v in retrieval)):
@@ -790,7 +817,7 @@ class ZoneAgent:
                 except RuntimeError as exc:
                     if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
                     retrieval.append({'status':'source_unavailable','scope':'authorized_technical_product_evidence'})
-        matching=[h for h in hits if identifiers_match(asked,h['chunk']['content'],document_name(h['doc']))]
+        matching=[h for h in hits if identifiers_match(asked,h['chunk']['content'],document_name(h['doc'])) and (not document_refs or referenced_document(h['doc']))]
         if len(matching)!=len(hits):
             retrieval.append({'status':'below_relevance','candidate_chunks':len(hits),'relevant_chunks':len(matching)})
         hits=matching
@@ -812,7 +839,7 @@ class ZoneAgent:
                 passage['location_label']='；'.join(dict.fromkeys(('第 '+str(f['evidence']['location']['page'])+' 頁') if f['evidence'].get('location',{}).get('page') else (f['evidence'].get('section') or passage['location_label']) for f in facts))
                 compiled_used+=1
         if previous:
-            passages+=previous.get('_authority_passages',[])[:3]
+            passages+=[p for p in previous.get('_authority_passages',[]) if not document_refs or json.dumps(p.get('source_reference'),sort_keys=True) in document_refs][:3]
         # A repeated search must not assign multiple S numbers to the same passage.
         passages=list({(p['revision_id'],json.dumps(p.get('source_reference'),sort_keys=True),p['content']):p for p in passages}.values())
         if plan['metadata'] and self.metadata_search is not None:

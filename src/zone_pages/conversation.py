@@ -5,7 +5,7 @@ import os
 import time
 import uuid
 from ..knowledge_access import AccessDenied, current_access, subject_stamp
-from .agent import RESULT_TTL, continues_question, resets_context
+from .agent import RESULT_TTL, continues_question, resets_context, document_reference
 
 
 def _digest(value):
@@ -80,7 +80,7 @@ def history_context(store, body, owner, zone):
             if store.redis.get('zonepages:taskref:'+task) and refs.get(task) is None:continue
             value = store.get(task, owner=owner, context_only=True)
         except AccessDenied as exc:
-            if any(x in str(exc) for x in ('SUBJECT', 'CENTRAL', 'SYSTEM_ACCESS')):
+            if document_reference(body.question) or any(x in str(exc) for x in ('SUBJECT', 'CENTRAL', 'SYSTEM_ACCESS')):
                 raise
             break
         if not value or value.get('_authority_zone') != zone or value.get('status') != 'completed':
