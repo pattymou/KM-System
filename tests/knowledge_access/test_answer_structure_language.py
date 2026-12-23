@@ -86,6 +86,13 @@ class FollowupLanguage(unittest.TestCase):
             'What limitations still apply?',[],evidence=[{'source':'測試說明','content':'Limitations apply.'}])
         self.assertEqual(values,['Please explain the limitations.'])
 
+    def test_quoted_titles_and_kana_do_not_force_chinese_response_language(self):
+        from src.zone_pages.agent import response_language
+        self.assertEqual(response_language('Please explain 《測試說明》.'),'English')
+        self.assertEqual(response_language('この資料の制限を説明してください。'),'Japanese')
+        self.assertEqual(response_language('請說明 What-if 條件。'),'Traditional Chinese')
+        self.assertEqual(novel_followups(['Please list the limitations.'],'Please explain 《測試說明》.',[],evidence=[{'source':'測試說明','content':'Limitations apply.'}]),['Please list the limitations.'])
+
     def test_source_names_keep_their_original_language(self):
         value='Please list the limitations in 《測試說明》. [S1]'
         self.assertEqual(novel_followups([value],'Please explain the instrument.',[],evidence=[{'source':'測試說明','content':'Limitations apply.'}]),['Please list the limitations in 《測試說明》.'])

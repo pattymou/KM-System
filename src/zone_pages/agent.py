@@ -374,8 +374,11 @@ def response_language(question):
     names='|'.join(sorted(map(re.escape,languages),key=len,reverse=True))
     explicit=list(re.finditer(r'(?:(?:^|[，,。；;]\s*|請\s*)(?:用|以|使用|改用)\s*|(?:answer|respond|reply|write)\s+(?:only\s+)?in\s+|(?:^|[,;])\s*(?:please\s+)?in\s+)('+names+r')',question,re.I))
     if explicit:return languages[explicit[-1][1].lower()]
-    if re.search(r'[一-鿿]',question):return 'Traditional Chinese'
-    if re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can|from|compare|explain|list)\b',question,re.I):return 'English'
+    # Quoted document names keep their spelling without deciding prose language.
+    prose=re.sub(r'《[^》]*》|「[^」]*」|`[^`]*`','',question)
+    if re.search(r'[ぁ-ヿ]',prose):return 'Japanese'
+    if re.search(r'[一-鿿]',prose):return 'Traditional Chinese'
+    if re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can|from|compare|explain|list)\b',prose,re.I):return 'English'
     return None
 
 
