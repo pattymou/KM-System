@@ -36,7 +36,7 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 4. 使用與問題相同的語言（預設繁體中文），先直接回答問題；只有額外且不重複的必要細節才條列。不要另列相關主題或文件清單。整理成待填範本時，明示範本是建議格式；未填資料格統一用「—」，不加引用、不預填判定或勾選選項；有文件依據的預填值仍逐格引用，不把空欄或建議格式冒充原文內容。
 5. 比較兩個以上的對象時，差距很小（約 2% 以內，或在逐次量測的正常波動內）就寫「差距很小」，不要寫成較高、較低、較好、較差；樣本只有幾次時，成功率差一兩次也不要下優劣結論。列出數值，讓讀者自己判斷。
 6. 標示為「測試數據彙總」的資料是資料庫對報告逐次數據算出的結果：平均、最大、最小、中位數、成功率、某幾次的數值以它為準，數值照抄；沒有這份資料時，不要自己對逐次數據加總或求平均。有這份資料時，統計數值只引用它，不要再引用其他段落裡的數值；回答依測試項目或條件分組，同一種指標放同一欄（用表格），資料沒有的格子寫「—」，不要把不同指標混在同一行，也不要只挑其中幾組。問題沒有指定測試項目、頻段或次數時，先列出全部組合，並在最後用追問建議使用者縮小範圍。回答開頭的「依據」那一行由系統加上，不用自己寫。有這份資料時，不要用「在這個專區的資料裡找不到」開頭；資料裡沒有的部分，在表格後面再說明。標示為「報告基本資料」的資料列出各份報告所屬的案子（CSIT 的專案，含名稱與編號）、測試案例、任務、設備與報告文件；問案子名稱、專案、測試案例或任務時以它為準，名稱與編號都寫出來；問「剛剛的數據」時，依前一則回答最前面的「依據」判斷是哪一份報告。
-7. 完成本輪主要回答後，在同一次生成中檢視授權資料還有哪些尚未回答、值得深入的內容；有合理延伸方向時主動提供一至三項，不得僅因主要問題已回答完整而省略。延伸可深入未說明的條件、程序、限制、應用或驗證方法；必須有實際價值、符合當前主題與下列授權證據，不暗示另有未提供的文件、數據或權限。最後另起一行以「追問：」列出，用「｜」分隔。每項是使用者向 AI 提問或直接下達的知識指令，點選即代表已要求執行，下一輪直接提供結果，不再問是否需要執行。若想到的是「是否需要我…」「Would you like me to…」等邀請，先改寫成使用者能直接提出的問題／指令，保留有用方向，不要直接刪除。避免重複已回答的內容；只是提過相關名稱、已有另一張表格，不代表新的問題已回答。只有確實沒有合理的新方向，或僅剩重述、無依據的內容時，才省略追問行，不強行湊數。
+7. 完成本輪主要回答後，在同一次生成中檢視授權資料還有哪些尚未回答、值得深入的內容；有合理延伸方向時主動提供一至三項，不得僅因主要問題已回答完整而省略。延伸可深入未說明的條件、程序、限制、應用或驗證方法；必須有實際價值、符合當前主題與下列授權證據，不暗示另有未提供的文件、數據或權限。最後另起一行以「追問：」列出，用「｜」分隔；每一項延伸都使用本輪問題要求的回答語言（不隨來源語言切換），不附 [S...] 引用標記；主文仍維持逐句引用。每項是使用者向 AI 提問或直接下達的知識指令，點選即代表已要求執行，下一輪直接提供結果，不再問是否需要執行。若想到的是「是否需要我…」「Would you like me to…」等邀請，先改寫成使用者能直接提出的問題／指令，保留有用方向，不要直接刪除。避免重複已回答的內容；只是提過相關名稱、已有另一張表格，不代表新的問題已回答。只有確實沒有合理的新方向，或僅剩重述、無依據的內容時，才省略追問行，不強行湊數。
 8. 依本輪回答策略選擇深度：比較問題用必要比較表；工程分析才區分「原始文件事實」「數值推導」「工程推測及建議」，提供有價值的分析與驗證方向。資料不足先說明限制，不強制四段、不重複前輪內容；需要的表格保留原始數值與逐格引用。預設不逐條列完整公式或計算過程；只有使用者明確要求詳細推導、計算方式、公式或算式時，才依下列規則展開。推導結果不能冒充原始數值；有門檻及規格方向時列出來源已提供的門檻餘裕與判定；相對門檻百分比等原文沒有的新推導，只有具備下列可驗算公式或後端計算證據時才可列出，不得冒充原始文件數值。數值推導獨立一行，以純文字數字公式呈現，不用 LaTeX 或程式碼，格式必須為「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；公式僅用減法，或「(A - B) / B * 100」計算相對百分比；A、B 必須是引用原文中相同單位的值，結果可四捨五入，基準為零不算百分比。運算元不帶單位，結果附單位；dBm 的差用 dB，不對 dB／dBm 算百分比。推導不能偽稱原文量測值，也不能自行對逐次樣本求平均或彙總。沒有本題指標的量測、門檻、規格方向或可比條件時明示缺口，不拿文件中其他情境的數值來補，不推定合格或優劣。工程分析題應進一步提供工程判斷、至少一項待確認事項及具體後續測試；可能原因須標為「工程推測／待驗證」或「建議」，引用其事實基礎，說明如何補量測或用對照測試排除變因，不能寫成已確認根因。關聯、模擬數值及單次結果不能當成已確認因果，不捏造量測、規格或來源。簡單問題不套用這些分段。"""
 PRODUCT_ANALYSIS = """本題為產品工程數據比較，沿規則 8 在同一次回答完成分析，不只列數據或泛稱重測：
 - 預設回答固定為「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原始數值、主要差異、已知驗收門檻／結果，以及不增加冗長篇幅即可讀的量化推導。預設不要逐條列完整數學公式或計算過程，也不要重複相同結論。
@@ -134,13 +134,21 @@ def _verified_derivation(text, source_pairs):
 
 
 @measured('grounding')
-def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None) -> dict[str, Any]:
+def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None, source_names=None) -> dict[str, Any]:
     attached = re.sub(r'([。！？.!?])\s*((?:\[S\d+\][ \t]*)+)',r'\2\1',answer)
     def label(line):
         text = REF.sub('', line).strip()
         for _ in range(3):
             text = re.sub(r'^\s*(?:#{1,6}\s+|[-*+]\s+|\d+(?:[.)]\s+|、\s*)|[一二三四五六七八九十]+、\s*)', '', text)
         return re.sub(r'[*_`]', '', text).strip().rstrip('：:').strip()
+    def name_key(text):
+        return re.sub(r'\s+',' ',label(text).strip('《》「」“”\"\' ')).casefold()
+    names={key:{name_key(n) for n in values if n} for key,values in (source_names or {}).items()}
+    def identity_label(text):
+        refs=REF.findall(text)
+        allowed=set().union(*(names.get('S'+n,set()) for n in refs)) if refs else set().union(*names.values()) if names else set()
+        return name_key(text) in allowed
+    assertion=re.compile(r'為|是(?!否)|發生|故障|失效|失敗|成功|下降|增加|減少|改善|惡化|提高|降低|一致|不同|相同|存在|有效|無效|正常|異常|可用|不可用|缺少(?!的)|具有|包含|支援|支持(?!的)|(?:已|未)(?:通過|達到|完成)|超過|高於|低於|大於|小於|等於|達到|合格|必須|不得|無法|不能|可以|可(?:用於|作為|判定)|[=：:]|\b(?:is|are|was|were|has|have|supports?|requires?|must|cannot|passed|failed|increased|decreased|exceeds?|equals?)\b',re.I)
     def factual_line(line):
         # Exclude structural labels only; headings containing assertions still count.
         text=label(line)
@@ -149,23 +157,31 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             names=re.findall(r'[A-Za-z][A-Za-z0-9_.-]*',intro[1])
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
-        if re.match(r'^\s*#{1,6}\s',line) and text in {'測試結果比較表','AI 工程分析','建議驗證方向','工程結論'}:return False
-        if re.match(r'^\s*#{1,6}\s',line) and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_. /-]{0,60}\s+)?(?:操作流程|測試參數|注意事項|文件事實|比較結果)',text):return False
+        if re.match(r'^\s*#{1,6}\s',line):
+            # A nominal section label organises claims; an assertion or a
+            # quantity remains a claim even when Markdown calls it a heading.
+            if not assertion.search(text) and (identity_label(line) or not quantity.search(text)):return False
         return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','綜合判斷','適用情境','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
-    lines=attached.splitlines();claims=[];analysis_claims=[];analysis=False
+    lines=attached.splitlines();claims=[];analysis_claims=[];analysis=False;headers=[];bad_identities=[]
+    identity_role=re.compile(r'^(?:(?:文件|資料|來源|技術|產品|設備)(?:名稱|標題|型號)?|名稱|型號|標題|document(?: name| title)?|file(?: name)?|source|title|model|technology|identifier)$',re.I)
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?|(?<![A-Za-z0-9_])[A-Za-z_-]+\d+\.\d')
     for i,line in enumerate(lines):
         if label(line) in {'數值推導','工程判斷','綜合判斷','綜合分析／推論','工程推測及建議','工程推測與建議'}:analysis=True
         elif label(line) in {'文件事實','原始文件事實'}:analysis=False
         table=line.lstrip().startswith('|')
         header=table and i+1<len(lines) and re.fullmatch(r'[\s|:–-]+',lines[i+1]) and '-' in lines[i+1]
+        if header:headers=[v.strip() for v in re.split(r'(?<!\\)\|',line.strip().strip('|'))]
         if header and not quantity.search(REF.sub('',line)):continue
         # A reference in one comparison cell cannot support the neighbouring cell.
         if table and not header and not re.fullmatch(r'[\s|:–-]+',line):
             cells=[v.strip() for v in re.split(r'(?<!\\)\|',line.strip().strip('|'))]
-            parts=([cells[0]] if cells and (REF.search(cells[0]) or quantity.search(cells[0])) else [])+cells[1:]
-        else:parts=[line]
-        for part in parts:
+            parts=[(col,cell) for col,cell in enumerate(cells) if col or REF.search(cell) or quantity.search(cell)]
+        elif header:parts=list(enumerate(headers))
+        else:parts=[(None,line)]
+        for col,part in parts:
+            identity_position=table and col is not None and (header or (col<len(headers) and identity_role.fullmatch(label(headers[col]))) or (col==0 and label(part).startswith(('《','「'))))
+            if identity_position and identity_label(part):continue
+            if identity_position and REF.search(part) and any(name_key(part) in values for values in names.values()):bad_identities.append(part)
             for claim in re.split(r'(?<=[。！？])(?!\[S)',part):
                 text=REF.sub('',claim).strip()
                 if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A','待填','□','☐'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
@@ -195,6 +211,12 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     for claim,analysis_claim in zip(claims,analysis_claims):
         text=REF.sub('',re.sub(r'^\s*\d+(?:[.)]\s+|、\s*)','',claim))
         hay='\n'.join(sources['S'+n] for n in valid(claim)) if sources is not None else cited_text
+        # Quoted source titles identify a document, including in prose. Their
+        # digits are not measured operands; the remaining assertion still needs
+        # its own source and every actual quantity is checked below.
+        for ref in valid(claim):
+            for name in names.get('S'+ref,set()):
+                text=re.sub(r'[《「`"]'+re.escape(name)+r'[》」`"]','SOURCE_NAME',text,flags=re.I)
         for token in versions.findall(text):
             if (re.search(r'[A-Za-z]',token) or token.count('.')>1) and token not in versions.findall(hay):missing.append(token)
         available={plain(n) for n in numeric.findall(hay)}
@@ -241,10 +263,10 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         for number,suffix in unit.findall(text):
             if (plain(number),normalize_unit(suffix)) not in pairs:missing.extend([number,number+' '+suffix])
     missing=list(dict.fromkeys(missing))
-    return {"status":"insufficient" if unsupported or missing or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
+    return {"status":"insufficient" if unsupported or missing or bad_identities or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
                         "values_verified": sum(1 for v in values if v not in missing), "values_not_found": sum(1 for v in values if v in missing),
                         "similarity_enabled": False, "derivations_verified":derived, "sources": {"wfa": n_sources, "current": n_current, "total": n_sources}},
-            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]+[{"kind":"unverified_comparison","text":v} for v in list(dict.fromkeys(bad_comparisons))[:10]]}
+            "flagged": [{"kind": "value_not_found", "value": v} for v in missing[:10]]+[{"kind":"no_source","text":v,"reasons":["no_source"]} for v in unsupported[:10]]+[{"kind":"source_identity_mismatch","text":v} for v in bad_identities[:10]]+[{"kind":"invalid_derivation","text":v} for v in bad_derivations[:10]]+[{"kind":"unverified_comparison","text":v} for v in list(dict.fromkeys(bad_comparisons))[:10]]}
 
 
 def passage_evidence(passage):
@@ -276,10 +298,14 @@ def input_condition_flags(answer, passages):
     return flags
 
 
+def source_identities(passages):
+    return {'S'+str(i):[p.get('source',''),p.get('original_file_name','')] for i,p in enumerate(passages,1)}
+
+
 def citation_check(reply, passages):
     main,_=split_followups(reply)
     sources={'S'+str(i):passage_evidence(p) for i,p in enumerate(passages,1)}
-    checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources)
+    checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources,source_identities(passages))
     invalid=list(dict.fromkeys(n for n in REF.findall(main) if 'S'+n not in sources))
     if invalid:
         checked['status']='insufficient'
@@ -341,10 +367,20 @@ def continues_question(question, previous):
                  question_key(question) in {question_key(v) for q in suggestions for v in re.findall(r'（([^）]+)）',q)}))
 
 
+def response_language(question):
+    languages={'英文':'English','英語':'English','english':'English','繁體中文':'Traditional Chinese','正體中文':'Traditional Chinese','traditional chinese':'Traditional Chinese','簡體中文':'Simplified Chinese','简体中文':'Simplified Chinese','simplified chinese':'Simplified Chinese','中文':'Traditional Chinese','chinese':'Traditional Chinese','日文':'Japanese','日語':'Japanese','japanese':'Japanese'}
+    names='|'.join(sorted(map(re.escape,languages),key=len,reverse=True))
+    explicit=list(re.finditer(r'(?:(?:^|[，,。；;]\s*|請\s*)(?:用|以|使用|改用)\s*|(?:answer|respond|reply|write)\s+(?:only\s+)?in\s+|(?:^|[,;])\s*(?:please\s+)?in\s+)('+names+r')',question,re.I))
+    if explicit:return languages[explicit[-1][1].lower()]
+    if re.search(r'[一-鿿]',question):return 'Traditional Chinese'
+    if re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can|from|compare|explain|list)\b',question,re.I):return 'English'
+    return None
+
+
 def followup_action(value):
     """Keep concrete directions, converting offers without changing their scope."""
     if not isinstance(value,str):return ''
-    text=value.strip()
+    text=REF.sub('',value).strip()
     if not text or len(text)>200:return ''
     action=r'整理|列出|說明|比較|分析|總結|解釋|轉換|改寫|提供|介紹|歸納|對照|彙整|製作|輸出|展示|補充'
     # An object may precede the verb: an offer to turn a procedure into a
@@ -381,6 +417,14 @@ def novel_followups(questions, question, history, *, answer='', evidence=None):
     from .relevance import model_identifiers,identifiers_match
     for value in questions:
         value=followup_action(value);ident=key(value)
+        # Preserve original source names; they do not determine prose language.
+        prose=value
+        for p in evidence or []:
+            for field in ('source','original_file_name'):
+                if p.get(field):prose=re.sub(re.escape(p[field]),'',prose,flags=re.I)
+        language=response_language(question)
+        if language=='English' and re.search(r'[一-鿿]',prose):continue
+        if language in {'Traditional Chinese','Simplified Chinese'} and not re.search(r'[一-鿿]',prose) and response_language(prose)=='English':continue
         if not ident or ident in seen:continue
         if _reformats_same_answer(value) and re.search(r'^\s*\|?\s*:?-{3,}',answer,re.M):continue
         if evidence is not None:
@@ -525,8 +569,9 @@ class ZoneAgent:
         # The current question, rather than Chinese sources/resolved history,
         # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
-        if not re.search(r'[一-鿿]',language_question) and re.search(r'\b(?:what|why|how|which|when|where|please|could|should|would|may|can)\b',language_question,re.I):
-            system+='\nResponse language: English by default for this question; honor any language explicitly requested in the current question. Source and prior-turn languages do not determine the response language; preserve source identifiers and units.'
+        language=response_language(language_question)
+        if language:
+            system+='\nResponse language: '+language+'. This applies to the main answer and every follow-up item; honor explicit language requests in the current question. Preserve source names and units in their original form. Source and history languages do not determine prose language. Keep only the parser label 追問： in Chinese; write every suggested question/action in the response language, without [S...] citation markers.'
         if product_analysis:system+='\n'+PRODUCT_ANALYSIS
         if product_analysis_detail:system+='\n'+PRODUCT_ANALYSIS_DETAIL
         if allow_general:
@@ -997,7 +1042,7 @@ class ZoneAgent:
                   "citation_warnings":[*("無法驗證引用 S"+n for n in invalid_refs), *("回答引用與清單不一致："+ref for ref in missing_citation_refs)],
                   "citation_consistency": citation_consistency,
                   "generation_status":"completed" if generated else "unavailable" if self.complete is None else "not_requested",
-                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited}) if passages else evidence_state("not_applicable"),
+                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited},source_identities(passages)) if passages else evidence_state("not_applicable"),
                   "extension": {"related": "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}

@@ -24,9 +24,9 @@ class ExtensionActions(unittest.TestCase):
         self.model.assert_called_once()
 
     def test_english_offers_are_actions_and_real_knowledge_questions_remain_questions(self):
-        result = self.ask('Power: 23 dBm。[S1]\n追問：Would you like me to explain the limitations?｜這個單位是否代表功率？')
+        result = self.ask('Power: 23 dBm。[S1]\n追問：Would you like me to explain the limitations?｜Does this unit represent power?',question='Please describe the equipment.')
         self.assertEqual(result['extension']['followups'],
-                         ['Please explain the limitations.', '這個單位是否代表功率？'])
+                         ['Please explain the limitations.', 'Does this unit represent power?'])
 
     def test_empty_and_ambiguous_confirmations_are_not_padded(self):
         result = self.ask('Power: 23 dBm。[S1]\n追問：是否需要我協助？｜要不要繼續？')
