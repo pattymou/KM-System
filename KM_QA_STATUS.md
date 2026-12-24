@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `3ee35de41cd0b5ef60d6744327e5a4617f0b3c9e`；開始 Runtime 為 `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `81feea420594c2263b5b3a15070317c4ba00aca2`；Runtime `be429621dc499856d9cbcb6258c4fbd2fb8f6c27`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `38b4a70865c790585e703f9734c99a80fca48029`（P2 單請求 ACL 權限查詢去重）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 前輪開始 HEAD／Remote SHA | `81feea420594c2263b5b3a15070317c4ba00aca2`；開始 Runtime 為 `be429621dc499856d9cbcb6258c4fbd2fb8f6c27` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `e7a12676a98f80651ce6c59c9f43bc19f6f1cd01`；Runtime `38b4a70865c790585e703f9734c99a80fca48029`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `db16c713cc94c2cd9ac9872ef25e2a724d55b490`（P0／P1／P2 真人驗收收尾最小修正）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | P2 單請求 ACL 權限查詢去重：於不建立跨請求／TTL 快取與不弱化任何安全重驗邊界下，消除 `source_context` 雙重 `central_km_access`、`ZoneCatalog.documents/search` 同來源多餘檢查、`ZoneAgent`／`TaskStore` 鄰接重複重驗及 `OpenAICompatibleClient` 鄰接重複 egress 重驗 |
+| 本輪變更 | P0／P1／P2 真人 UI 驗收收尾：查核 4 筆真人執行紀錄並修正兩項實證缺陷——排除短結構冒號引言（如「建議依下列順序排查：」）與非阻擋建議計入假性黃色 `warn` 警示，及於 `MODE:GENERAL` 清除未詢問企業產品型號／棄用檢索資料評論段落；不更動已通過之產品比較、多輪追問、RAG、模型分流與 ACL |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,16 +29,32 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **400/400 PASS**、不可變候選映像 20 個 Web 適用套件 **285/285 PASS**（另 4 個 Control／Worker／Export 專用套件已於工作樹全數通過），涵蓋帳號／角色／部門隔離、請求中停用撤權、權威異常、快取／舊 Session 與單次語意權杖安全驗證；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪採零模型真實權威配對實測（真實 Qdrant＋真實 CSIT HTTPS＋真實 PolicyFence DB，0 次 LLM 呼叫）：跨主機 HTTP 呼叫下降 **50.0%～59.0%**（含真人 `source_context` 雙重驗證消除）、`source_policy_check` 耗時下降 **61.0%～68.1%**、零模型總耗時縮短 **32.3%～48.6%**，並於部署後不可變映像覆驗一致；仍非 Owner 真人登入驗收 |
-| 真人登入 UI | PARTIAL（Owner 歷史回報） | 正確主機名稱的嚴格 TLS／匿名登入流程已 PASS；工具無既有合法登入 Session，最新完整真人問答／延伸／原文仍 NOT_RUN，不能再歸因網站憑證故障 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **402/402 PASS**、不可變候選映像 20 個 Web 適用套件 **287/287 PASS**，並以 4 筆真人驗收保存原答完成零模型重播全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | P0／P1／P2 已分別完成同源配對、未見題與零模型真實權威配對實測；本輪不重跑大量模型問答，改以 4 筆真人實測原答做零模型驗證 |
+| 真人登入 UI | PARTIAL（Owner 2026-12-24 實測 4 題：2 PASS、2 PARTIAL） | Owner 於 `38b4a708` 實測：產品比較（53.6s）與多輪追問（17.0s）**真人 PASS**；WiFi 技術排查（19.0s）與 RSRP／RSRQ／SINR（18.0s）**真人 PARTIAL**，實證兩項缺陷已於 `db16c713` 修正並零模型重播 PASS，不要求重跑全部題目；尚未涵蓋跨帳號／撤權與原件下載 UI |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
 | 原始產品附件比較 | BLOCKED | 既有內部驗收身分被來源部門 ACL 拒絕；不能把可讀指南數值當兩份產品原件驗證 |
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-24 P2 單請求 ACL 權限查詢去重（目前優先）
+## 2026-12-24 P0／P1／P2 真人 UI 驗收收尾（目前優先）
+
+證據 ID：`KM-QA-20261224-OWNER-UAT-CLOSEOUT`。Owner 於 `38b4a708` 完成 4 題真人瀏覽器 UI 驗收；本輪直接核對 4 筆實際執行紀錄（零模型查核，不重做已正常項目），區分實證缺陷與正常模型行為，僅針對兩項實證缺陷做最小通用修正（[agent.py](src/zone_pages/agent.py)、[test_citation_efficiency.py](tests/knowledge_access/test_citation_efficiency.py)、[test_core_engine.py](tests/knowledge_access/test_core_engine.py)），部署至 `db16c713`。
+
+| 真人 UI 驗收項目（`38b4a708` 實測） | 真人判定 | 實際執行紀錄（耗時／模型／ACL） | 查核根因與本輪處置（`db16c713` 零模型重播） |
+|---|---|---|---|
+| **1. WiFi 技術排查** | **PARTIAL**（回答正常；出現黃色警示、無延伸） | `worker 19.04s`（`engine 18.93s`）、1 次模型（`prompt 2,081`／`completion 731`、LLM `14.19s`）、`m2m_headers 45`（`23 id + 22 pol`）、`citation_repair 8.07ms` | **黃色警示（實證缺陷）**：純結構冒號引言「建議依下列順序排查：」被計為第 10 句未引述事實（`claims=10, cited=9, advisory=1, flagged=[]`），靜態前端依 `9/10` 亮黃色 `warn`。已於 `factual_line()` 排除無數值／無斷言／無因果風險之短冒號引言並對齊 `claims_advisory` 計數，零模型重播為 `9/9` 綠燈（0 旗標）。<br>**無延伸**：`novel_followups` 實測未誤刪典型排查延伸；單頁排查指南 7 步已完整覆蓋，屬生成端依「無新方向才省略」未輸出，不強迫產出 |
+| **2. RSRP／RSRQ／SINR** | **PARTIAL**（一般知識正常；無延伸、尾段混入未詢問產品） | `worker 17.95s`（`engine 17.85s`）、1 次模型（`prompt 2,448`／`completion 847`、LLM `16.36s`）、`m2m_headers 45`（`23 id + 22 pol`） | **尾段混入未詢問產品（實證缺陷）**：無多輪污染（`turns=0`），係 `public_fallback` 檢索命中含「RSRP／RSRQ／SINR 未量測不得推算」附註之模擬產品指南後，模型雖切 `MODE:GENERAL`（`citations=[]`）仍於尾段評論「本輪提供的資料…無法對未詢問產品評比」。已於 `allow_general` 補短句禁提未詢問產品並於 `MODE:GENERAL` 路徑新增通用 `_strip_general_retrieval_leak()`（依 `model_identifiers` 動態偵測未詢問型號／棄用資料評論段，無特定產品硬編碼），零模型重播 100% 清除尾段且完整保留表格與說明。<br>**無延伸**：`novel_followups` 未誤刪一般延伸，屬生成端切換 `MODE:GENERAL` 時未輸出 `追問：`，依原則不強制產出 |
+| **3. 產品比較與改善建議** | **PASS**（完整表格、工程建議、引用及 3 項延伸均恢復） | `worker 53.60s`（`engine 53.40s`）、2 次模型（`3,290+4,672` prompt tok、LLM `27.83s+23.60s`）、**`m2m_headers 68`（`21 id + 47 pol`，較舊真人基線 269 降 74.7%）**、`grounding 27/27`、`flagged=[]` | 未重做；新修正零模型重播維持 `27/27` PASS |
+| **4. 多輪追問** | **PASS**（體感快、回答與 3 項延伸正常） | **`worker 17.04s`（`engine 16.65s`）、1 次模型（`prompt 3,542`／`completion 716`、LLM `13.92s`）、`citation_repair 3.68ms`（本地過濾 1 句，0 修訂模型）**、`m2m_headers 103`（`26 id + 77 pol`）、`grounding 7/7`、`flagged=[]` | 未重做；補齊精確耗時與呼叫紀錄，新修正零模型重播維持 `7/7` PASS |
+
+- **尚未驗收項目（第二階段維持 PARTIAL，不進入第三階段）**：
+  1. 上述 2 項最小修正（`db16c713`）之真人 UI 視檢（已以 4 筆真人保存原答零模型重播＋工作樹 402/402＋不可變映像 287/287 驗證，無須重跑全部 4 題）。
+  2. 完整跨帳號／跨角色／跨部門隔離與停用撤權真人矩陣。
+  3. 具同部門權限及 DEV 資格之產品原始報告／附件正向驗收與原文下載完整 UI 鏈。
+
+## 2026-12-24 P2 單請求 ACL 權限查詢去重（前輪保留）
 
 證據 ID：`KM-QA-20261224-P2-ACL-DEDUP`。本輪僅針對既有真人請求紀錄中查明的重複 ACL 查詢位置進行單請求內安全等價去重（修改 [knowledge_access.py](src/knowledge_access.py)、[central_identity.py](src/central_identity.py)、[openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[catalog.py](src/zone_pages/catalog.py)、[agent.py](src/zone_pages/agent.py) 與 [test_query_performance.py](tests/knowledge_access/test_query_performance.py)）；不調整 Prompt、模型、引用驗證、檢索策略、資料與索引，不建立跨請求或 TTL 快取。
 
