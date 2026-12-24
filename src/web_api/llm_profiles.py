@@ -269,14 +269,7 @@ class Registry:
         client = self.client(p)
         state = {"failed": False}
 
-        def complete(messages):
-            try:
-                response = client.chat.completions.create(messages=messages, temperature=temperature)
-                text = normalise_citations(response.choices[0].message.content or "")
-            except Exception:
-                state["failed"] = True
-                self._note(p.id, False)
-                raise
+        def _record_and_note(response):
             self._note(p.id, True)
             if p.account:
                 try:
@@ -285,7 +278,31 @@ class Registry:
                     llm_usage.record(p.account, usage.get("prompt_tokens") or 0, usage.get("completion_tokens") or 0)
                 except Exception:  # noqa: BLE001 - a usage-ledger problem must never break an answer that already succeeded
                     logger.warning("could not record LLM usage", exc_info=True)
+
+        def complete(messages):
+            try:
+                response = client.chat.completions.create(messages=messages, temperature=temperature)
+                text = normalise_citations(response.choices[0].message.content or "")
+            except Exception:
+                state["failed"] = True
+                self._note(p.id, False)
+                raise
+            _record_and_note(response)
             return text
+
+        def stream(messages, on_delta, cancel_check=None):
+            try:
+                response = client.chat.completions.create(messages=messages, temperature=temperature, on_delta=on_delta, cancel_check=cancel_check)
+                text = normalise_citations(response.choices[0].message.content or "")
+            except Exception:
+                state["failed"] = True
+                self._note(p.id, False)
+                raise
+            _record_and_note(response)
+            return text
+
+        complete.stream = stream
+        complete._km_supports_stream = True
         complete.state = state      # the caller can tell that the chosen model failed (the assistant then answers without it)
         return complete, p
 

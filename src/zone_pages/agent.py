@@ -646,6 +646,85 @@ class TaskStore:
         return value
 
 
+class _GeneralStreamEmitter:
+    """Bounded streaming sanitizer for verified pure-general-knowledge answers."""
+
+    _PREFIX = '模型一般知識，未經KM文件驗證。\n\n'
+    _FOOTER = '\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
+    _FOLLOWUP_RE = re.compile(r'\n[ \t]*追問[:：]')
+    _LINK_RE = re.compile(r'\[([^]\n]+)\]\(https?://[^)]+\)')
+
+    def __init__(self, emit: Callable[[dict], None]) -> None:
+        self._emit = emit
+        self._started = False
+        self._stopped = False
+        self._buf = ''
+        self.emitted = False
+
+    def _clean(self, text: str) -> str:
+        text = REF.sub('', text)
+        return self._LINK_RE.sub(r'\1', text)
+
+    def _safe_split(self, text: str) -> tuple[str, str]:
+        # Hold only an unclosed bracket/link or a trailing newline that could start \n追問：.
+        m = self._FOLLOWUP_RE.search(text)
+        if m:
+            self._stopped = True
+            return text[:m.start()], ''
+        hold = len(text)
+        last_open = text.rfind('[')
+        if last_open >= 0:
+            close = text.find(']', last_open + 1)
+            if close < 0:
+                hold = min(hold, last_open)
+            elif close + 1 == len(text):
+                hold = min(hold, last_open)
+            elif text[close + 1:close + 2] == '(' and text.find(')', close + 2) < 0:
+                hold = min(hold, last_open)
+        tail_nl = text.rfind('\n')
+        if tail_nl >= 0 and len(text) - tail_nl <= 6:
+            hold = min(hold, tail_nl)
+        return text[:hold], text[hold:]
+
+    def _send(self, text: str) -> None:
+        if not text:
+            return
+        if not self.emitted:
+            self._emit({'type': 'delta', 'text': self._PREFIX})
+            self.emitted = True
+        self._emit({'type': 'delta', 'text': text})
+
+    def feed(self, piece: str) -> None:
+        if self._stopped or not piece:
+            return
+        self._buf += piece
+        if not self._started:
+            # Wait briefly until leading MODE:GENERAL / duplicate header can be stripped cleanly.
+            if len(self._buf) < 36 and '\n' not in self._buf:
+                return
+            cleaned = re.sub(r'^\s*MODE:GENERAL\s*', '', self._buf)
+            cleaned = re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*', '', cleaned)
+            self._buf = cleaned
+            self._started = True
+        safe, self._buf = self._safe_split(self._buf)
+        if safe:
+            self._send(self._clean(safe))
+
+    def finish(self) -> None:
+        if not self._stopped and self._buf:
+            tail = self._buf
+            if not self._started:
+                tail = re.sub(r'^\s*MODE:GENERAL\s*', '', tail)
+                tail = re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*', '', tail)
+            m = self._FOLLOWUP_RE.search(tail)
+            if m:
+                tail = tail[:m.start()]
+            self._send(self._clean(tail))
+        self._buf = ''
+        if self.emitted:
+            self._emit({'type': 'delta', 'text': self._FOOTER})
+
+
 class ZoneAgent:
     def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None):
         self.catalog, self.complete, self.clock, self.stats = catalog, complete, clock, stats   # stats: zone_pages.stats.ReportStats, for the zones that hold test reports
@@ -655,7 +734,7 @@ class ZoneAgent:
         from datetime import datetime, timezone
         self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
 
-    def _simple(self,task_id,owner,question,plan,executor,text,kind,status,started,emit):
+    def _simple(self,task_id,owner,question,plan,executor,text,kind,status,started,emit,already_streamed=False):
         current_access().revalidate()
         state='system_time' if kind=='system_time' else 'live_api' if kind=='live_api' else 'not_applicable'
         result={'task_id':task_id,'owner':owner,'status':'completed','question':question,'answer_main':text,'citations':[],
@@ -664,9 +743,12 @@ class ZoneAgent:
                 'evidence_summary':{'answer_kind':kind,'live_api_results':int(kind=='live_api'),'system_time':int(kind=='system_time')},
                 '_authority_sources':[],'_authority_passages':[],
                 'extension':{'related':'','followups':[]},'elapsed_ms':int((self.clock()-started)*1000)}
-        emit({'type':'delta','text':text});return result
+        if not already_streamed:
+            emit({'type':'delta','text':text})
+        return result
 
-    def _general(self,task_id,owner,question,plan,executor,started,emit,discarded_passages=()):
+    def _general(self,task_id,owner,question,plan,executor,started,emit,discarded_passages=(),allow_stream=False):
+        import os
         prompt="""你回答公開的一般技術知識。只能回答下列已通過伺服器檢查的公開技術問題。
 不得回答公司文件、部門報告、公司測試數值、設備狀態、預約或案件進度；不得聲稱查過 KM 文件。
 不使用文件引用、頁碼、來源名稱、網址或 [S] 編號。不猜當前日期；需要時採提供的系統時間。
@@ -676,13 +758,38 @@ class ZoneAgent:
         messages=[{'role':'system','content':prompt+'\n系統時間：'+json.dumps(plan['time_context'],ensure_ascii=False)},
                   {'role':'user','content':plan['public_question']}]
         from .planning import select_reasoning_effort
-        from ..web_api.openai_compatible_client import reasoning_effort
+        from ..web_api.openai_compatible_client import RagBudgetExceeded, StreamCancelled, StreamInterrupted, reasoning_effort
         effort=select_reasoning_effort(plan,plan.get('response_strategy') or {'mode':'explanation','formula_detail':False},question=plan['public_question'])
         plan['reasoning_effort']=effort
-        with reasoning_effort(effort):
-            reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
+        emit({'type':'tool','label':'生成一般技術回答'})
+        access=current_access()
+        stream_fn=getattr(self.complete,'stream',None) if getattr(self.complete,'_km_supports_stream',None) is True else None
+        stream_enabled=os.getenv('KM_GENERAL_STREAMING_ENABLED','1').strip().lower() not in {'0','false','off','no'}
+        can_stream=(allow_stream and stream_enabled and callable(stream_fn)
+                    and not discarded_passages and not plan.get('mixed') and not plan.get('denied')
+                    and not access.dependencies)
+        streamed=False
+        if can_stream:
+            access.revalidate()
+            emit({'type':'stream_mode','mode':'pure_general_knowledge'})
+            streamer=_GeneralStreamEmitter(emit)
+            try:
+                with reasoning_effort(effort), access.egress_verified():
+                    reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:stream_fn(messages,on_delta=streamer.feed))
+                access.revalidate()
+            except (StreamInterrupted,StreamCancelled,RagBudgetExceeded,AccessDenied):
+                emit({'type':'reset'})
+                raise
+            if streamer.emitted:
+                streamer.finish()
+                streamed=True
+        else:
+            with reasoning_effort(effort):
+                reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
         main,_=split_followups(reply)
         if not main.strip():
+            if streamed:
+                emit({'type':'reset'})
             result=self._simple(task_id,owner,question,plan,executor,'模型未提供可用的一般技術回答，請稍後再試。','status','model_unavailable',started,emit)
             result['generation_status']='unavailable';return result
         main=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',main))
@@ -691,9 +798,10 @@ class ZoneAgent:
         text=main if main.lstrip().startswith('模型一般知識，未經KM文件驗證') else '模型一般知識，未經KM文件驗證。\n\n'+main
         if plan['mixed']:text+='\n\n企業資料部分僅能依當前來源授權與證據查詢，未以模型知識推論。'
         text+='\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
-        result=self._simple(task_id,owner,question,plan,executor,text,'general_knowledge','general_knowledge_unverified',started,emit)
+        result=self._simple(task_id,owner,question,plan,executor,text,'general_knowledge','general_knowledge_unverified',started,emit,already_streamed=streamed)
         result['generation_status']='completed';result['grounding']=evidence_state('model_general_knowledge',main)
         result['evidence_summary']['general_knowledge']=True
+        if streamed:result['evidence_summary']['streamed_general_knowledge']=True
         return result
 
     def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None) -> list[dict]:
@@ -746,10 +854,11 @@ class ZoneAgent:
 
 
     @measured('citation_repair')
-    def _repair_citations(self, reply, passages, messages, budget, task_id=None):
+    def _repair_citations(self, reply, passages, messages, budget, task_id=None, emit=None):
         """One optional correction, inside the existing model/time/input budgets."""
-        from ..web_api.openai_compatible_client import RagBudgetExceeded
+        from ..web_api.openai_compatible_client import RagBudgetExceeded, StreamCancelled
         form_slot=re.compile(r'\|[ \t]*(?:—|待填|□|☐)[ \t]*(?=\|)')
+        if emit is not None:emit({'type':'tool','label':'驗證引用與數值'})
         checked=citation_check(reply,passages)
         diagnostic={'status':'not_needed','attempted':False,'initial':checked}
         counts={kind:sum(f['kind']==kind for f in checked['flagged']) for kind in {f['kind'] for f in checked['flagged']}}
@@ -851,6 +960,7 @@ class ZoneAgent:
         if budget.deadline-budget.clock()<=5:return incomplete('skipped_time')
         access=current_access();access.revalidate()
         diagnostic.update(status='attempted',attempted=True)
+        if emit is not None:emit({'type':'tool','label':'修訂引用與驗證'})
         try:
             from ..query_metrics import stage
             from .planning import select_reasoning_effort
@@ -860,7 +970,7 @@ class ZoneAgent:
             with budget.completion_window(),stage('citation_repair_model'),access.egress_verified(),reasoning_effort(repair_effort):
                 candidate=self.complete(correction)
             budget.check();access.revalidate()
-        except AccessDenied:raise
+        except (AccessDenied,StreamCancelled):raise
         except RagBudgetExceeded:
             return incomplete('skipped_budget')
         except RuntimeError:
@@ -908,7 +1018,7 @@ class ZoneAgent:
             result['timings']=snapshot()
             from ..query_metrics import model_calls
             result['model_calls']=model_calls()
-            result['llm_first_token_ms']=None  # non-streaming gateway: first token is not observable
+            result['llm_first_token_ms']=next((c['first_token_ms'] for c in result['model_calls'] if c.get('first_token_ms') is not None),None)
             from .time_context import finish_context
             if result.get('time_context'):result['time_context']=finish_context(result['time_context'],self.wall_clock())
             return result
@@ -998,9 +1108,9 @@ class ZoneAgent:
         if plan['denied'] and not plan['mixed']:
             return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
         if plan['denied'] and plan['mixed'] and plan['general_allowed'] and self.complete is not None:
-            return self._general(task_id,owner,question,plan,executor,started,emit)
+            return self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=False)
         if not document_followup and not file_records and plan.get('general_only') and plan['general_allowed'] and self.complete is not None:
-            return self._general(task_id,owner,question,plan,executor,started,emit)
+            return self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not history and not previous and not plan['mixed'] and not plan['denied']))
         if plan['strategy']=='system_time':
             value=executor.call('system_time',{},lambda:plan['time_context'])
             resolved=value['date_start'] or value['now'][:10]
@@ -1173,7 +1283,7 @@ class ZoneAgent:
             result['_authority_sources']=list(access.dependencies)
             return result
         if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
-            result=self._general(task_id,owner,question,plan,executor,started,emit)
+            result=self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not document_followup and not file_records and not history and not previous and not plan['mixed'] and not plan['denied']))
             result['retrieval']=retrieval
             return result
         main, followups, cited = '目前獲授權範圍未取得足夠相關證據，無法據此回答。', [], []
@@ -1199,7 +1309,7 @@ class ZoneAgent:
             trace.append({"tool": "read_chunks"})
             budget.check()
             public_fallback=bool(plan['general_allowed'] and not plan['mixed'])
-            emit({'type':'tool','label':'分析'})
+            emit({'type':'tool','label':'AI 分析'})
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
@@ -1220,7 +1330,7 @@ class ZoneAgent:
                 retrieval.append({'status':'insufficient_for_answer_general_mode'})
             else:
                 reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
-                reply,citation_repair=self._repair_citations(reply,passages,messages,budget,task_id=task_id)
+                reply,citation_repair=self._repair_citations(reply,passages,messages,budget,task_id=task_id,emit=emit)
                 trace.append({'tool':'check_citations','status':citation_repair['status'],'attempted':citation_repair['attempted']})
             budget.check()
             generated=True

@@ -23,19 +23,60 @@ def _owner_key(task_id: str) -> str:
     return f"wifi8:agent:owner:{task_id}"
 
 
+def _mode_key(task_id: str) -> str:
+    return f"wifi8:agent:mode:{task_id}"
+
+
+def _cancel_key(task_id: str) -> str:
+    return f"wifi8:agent:cancel:{task_id}"
+
+
 def register(redis: Any, task_id: str, owner: dict[str, Any]) -> None:
     """Called when the question is accepted, before the worker starts."""
     redis.set(_owner_key(task_id), json.dumps(owner, sort_keys=True), ex=TTL_SECONDS)
 
 
-def read(redis: Any, task_id: str, owner: dict[str, Any], after: int = 0) -> dict[str, Any] | None:
-    """Events from position ``after``; None when the task is unknown or belongs to someone else (the caller answers 404 either way)."""
+def _owner_matches(redis: Any, task_id: str, owner: dict[str, Any]) -> bool:
     stored = redis.get(_owner_key(task_id))
     if stored is None:
-        return None
+        return False
     if isinstance(stored, bytes):
         stored = stored.decode("utf-8")
-    if json.loads(stored) != json.loads(json.dumps(owner, sort_keys=True)):
+    if not isinstance(stored, str):
+        return False
+    return json.loads(stored) == json.loads(json.dumps(owner, sort_keys=True))
+
+
+def set_stream_mode(redis: Any, task_id: str, mode: str) -> None:
+    """Server-owned tag marking whether pending delta events may be exposed for this task."""
+    redis.set(_mode_key(task_id), str(mode), ex=TTL_SECONDS)
+
+
+def stream_mode(redis: Any, task_id: str) -> str | None:
+    raw = redis.get(_mode_key(task_id))
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    return raw if isinstance(raw, str) and raw else None
+
+
+def request_cancel(redis: Any, task_id: str, owner: dict[str, Any]) -> bool:
+    """Record an owner-verified cancellation signal for an in-flight task."""
+    if not _owner_matches(redis, task_id, owner):
+        return False
+    redis.set(_cancel_key(task_id), "1", ex=TTL_SECONDS)
+    return True
+
+
+def is_cancelled(redis: Any, task_id: str) -> bool:
+    raw = redis.get(_cancel_key(task_id))
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    return raw == "1"
+
+
+def read(redis: Any, task_id: str, owner: dict[str, Any], after: int = 0) -> dict[str, Any] | None:
+    """Events from position ``after``; None when the task is unknown or belongs to someone else (the caller answers 404 either way)."""
+    if not _owner_matches(redis, task_id, owner):
         return None
     after = max(0, int(after))
     rows = redis.lrange(_events_key(task_id), after, after + 500 - 1)
@@ -65,6 +106,9 @@ class Emitter:
         self._last = self.clock()
 
     def __call__(self, event: dict[str, Any]) -> None:
+        if event.get("type") == "stream_mode":
+            set_stream_mode(self.redis, self.task_id, str(event.get("mode") or ""))
+            return
         if event.get("type") == "delta":
             self._pending += str(event.get("text") or "")
             if self.clock() - self._last >= FLUSH_SECONDS:

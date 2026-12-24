@@ -72,7 +72,14 @@ def _llm_complete():
                                     api_key_env=env("KM_LLM_PRIMARY_API_KEY_ENV") or "SUB2API_API_KEY")
     from .llm_failover import with_backup
     client = with_backup(client)
-    return lambda messages: client.chat(messages, temperature=0.1)
+    def complete(messages):
+        return client.chat(messages, temperature=0.1)
+    def stream(messages, on_delta, cancel_check=None):
+        response = client.chat.completions.create(messages=messages, temperature=0.1, on_delta=on_delta, cancel_check=cancel_check)
+        return response.choices[0].message.content or ""
+    complete.stream = stream
+    complete._km_supports_stream = True
+    return complete
 
 
 class QueryBody(BaseModel):

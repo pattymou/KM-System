@@ -54,6 +54,7 @@ class RagBudget:
 
 _rag_budget=ContextVar('km_rag_budget',default=None)
 _reasoning_effort=ContextVar('km_reasoning_effort',default=None)
+_cancel_check=ContextVar('km_cancel_check',default=None)
 
 
 @contextmanager
@@ -62,6 +63,14 @@ def reasoning_effort(level: str | None):
     token=_reasoning_effort.set(level)
     try:yield level
     finally:_reasoning_effort.reset(token)
+
+
+@contextmanager
+def cancel_scope(check: Callable[[], bool] | None):
+    """Request-scoped cooperative cancellation predicate checked before and during LLM calls."""
+    token=_cancel_check.set(check)
+    try:yield check
+    finally:_cancel_check.reset(token)
 
 
 @contextmanager
@@ -74,6 +83,10 @@ def rag_budget(budget):
 
 class StreamInterrupted(RuntimeError):
     """A streamed answer broke after text had been delivered: it must not be retried elsewhere."""
+
+
+class StreamCancelled(StreamInterrupted):
+    """Caller cancelled or disconnected: stop immediately without backup failover."""
 
 
 class _Completions:
@@ -142,8 +155,13 @@ class OpenAICompatibleClient:
         model: str,
         messages: list[dict[str, Any]],
         temperature: float = 0.3,
+        _reserved_budget: tuple[int, float] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
         **kwargs: Any,
     ) -> Any:
+        check_cancel = cancel_check or _cancel_check.get()
+        if check_cancel is not None and check_cancel():
+            raise StreamCancelled("查詢已取消")
         payload: dict[str, Any] = {
             **self.extra_payload,
             "model": model,
@@ -160,10 +178,14 @@ class OpenAICompatibleClient:
         timeout=self.timeout
         if budget is not None:
             budget.check()
-            from ..knowledge_access import _context, consume_egress_verified
-            ctx=_context.get()
-            if ctx is not None and not consume_egress_verified(ctx):ctx.revalidate()
-            payload['max_tokens'],remaining=budget.reserve(messages,payload['max_tokens'],self.max_tokens_floor)
+            if _reserved_budget is not None:
+                payload['max_tokens'], remaining = _reserved_budget
+                remaining = max(0.1, min(remaining, budget.model_deadline - budget.clock()))
+            else:
+                from ..knowledge_access import _context, consume_egress_verified
+                ctx=_context.get()
+                if ctx is not None and not consume_egress_verified(ctx):ctx.revalidate()
+                payload['max_tokens'],remaining=budget.reserve(messages,payload['max_tokens'],self.max_tokens_floor)
             timeout=min(timeout,remaining)
         try:
             http_started=time.monotonic()
@@ -181,6 +203,8 @@ class OpenAICompatibleClient:
             if not isinstance(data,dict):raise ValueError('invalid completion envelope')
             from ..query_metrics import record_model
             record_model(self.provider,model,data.get('model',model),data.get('usage'),(time.monotonic()-http_started)*1000)
+            if check_cancel is not None and check_cancel():
+                raise StreamCancelled("查詢已取消")
             if budget is not None:budget.check()
         except requests.RequestException as exc:
             logger.error(
@@ -211,25 +235,53 @@ class OpenAICompatibleClient:
             usage=data.get("usage"),
         )
 
+    @measured('llm_complete')
     def _complete_streaming(self, *, model: str, messages: list[dict[str, Any]], temperature: float = 0.3,
-                            on_delta: Callable[[str], None], **kwargs: Any) -> Any:
+                            on_delta: Callable[[str], None], cancel_check: Callable[[], bool] | None = None, **kwargs: Any) -> Any:
         """Same result object as ``_complete`` (the whole message), but ``on_delta`` gets each piece of text as it arrives.
 
-        A stream that fails before the first chunk falls back to one ordinary request; a failure after text was delivered is raised,
-        because the caller has already shown part of the answer.
+        Enforces the same RagBudget, ACL egress check, reasoning_effort, cancellation, and token usage accounting as ``_complete``.
+        A stream that fails before the first chunk falls back to one ordinary request reusing the same budget reservation;
+        a failure after text was delivered (or cancellation / ACL / budget failure) is raised without retry.
         """
+        from ..knowledge_access import AccessDenied, _context, consume_egress_verified
+        check_cancel = cancel_check or _cancel_check.get()
+        if check_cancel is not None and check_cancel():
+            raise StreamCancelled("查詢已取消")
         payload: dict[str, Any] = {**self.extra_payload, "model": model, "messages": messages, "temperature": temperature,
                                    "max_tokens": kwargs.pop("max_tokens", self.max_tokens), "stream": True}
+        effort = _reasoning_effort.get()
+        if effort and "reasoning_effort" not in payload and "reasoning_effort" not in kwargs and self.provider != "modaone":
+            payload["reasoning_effort"] = effort
         payload.update(kwargs)
+        payload.setdefault("stream_options", {"include_usage": True})
         payload["max_tokens"] = max(int(payload["max_tokens"]), self.max_tokens_floor)
+        budget = _rag_budget.get()
+        timeout = self.timeout
+        reserved_budget: tuple[int, float] | None = None
+        if budget is not None:
+            budget.check()
+            ctx = _context.get()
+            if ctx is not None and not consume_egress_verified(ctx):
+                ctx.revalidate()
+            reserved_tokens, remaining = budget.reserve(messages, payload["max_tokens"], self.max_tokens_floor)
+            payload["max_tokens"] = reserved_tokens
+            reserved_budget = (reserved_tokens, remaining)
+            timeout = min(timeout, remaining)
         content: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
-        finish, response_id, delivered = None, None, False
+        finish, response_id, actual_model, usage, delivered = None, None, model, None, False
+        first_token_ms: float | None = None
+        http_started = time.monotonic()
         try:
             with requests.post(f"{self.base_url}/chat/completions", headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-                               json=payload, timeout=self.timeout, stream=True) as response:
+                               json=payload, timeout=timeout, stream=True) as response:
                 response.raise_for_status()
                 for raw in response.iter_lines():
+                    if check_cancel is not None and check_cancel():
+                        raise StreamCancelled("查詢已取消")
+                    if budget is not None:
+                        budget.check()
                     line = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else str(raw).strip()
                     if not line.startswith("data:"):
                         continue
@@ -238,9 +290,14 @@ class OpenAICompatibleClient:
                         break
                     chunk = json.loads(body)
                     response_id = response_id or chunk.get("id")
+                    actual_model = chunk.get("model") or actual_model
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = chunk["usage"]
                     for choice in chunk.get("choices") or []:
                         delta = choice.get("delta") or {}
                         if delta.get("content"):
+                            if first_token_ms is None:
+                                first_token_ms = (time.monotonic() - http_started) * 1000
                             content.append(delta["content"])
                             delivered = True
                             on_delta(delta["content"])
@@ -251,14 +308,25 @@ class OpenAICompatibleClient:
                             slot["function"]["name"] += fn.get("name") or ""
                             slot["function"]["arguments"] += fn.get("arguments") or ""
                         finish = choice.get("finish_reason") or finish
+            from ..query_metrics import record_model
+            record_model(self.provider, model, actual_model, usage, (time.monotonic() - http_started) * 1000,
+                         first_token_ms=first_token_ms, streaming=True)
+            if check_cancel is not None and check_cancel():
+                raise StreamCancelled("查詢已取消")
+            if budget is not None:
+                budget.check()
+        except (StreamCancelled, RagBudgetExceeded, AccessDenied):
+            raise
         except (requests.RequestException, ValueError) as exc:
             if delivered:
                 logger.error("OpenAI-compatible stream broke after text was delivered: %s", type(exc).__name__)
                 raise StreamInterrupted("OpenAI-compatible LLM stream was interrupted") from exc
             logger.warning("OpenAI-compatible stream failed before any text (%s); retrying without streaming", type(exc).__name__)
-            return self._complete(model=model, messages=messages, temperature=temperature, **{k: v for k, v in payload.items() if k not in ("model", "messages", "temperature", "stream")})
-        return SimpleNamespace(id=response_id, model=model, choices=[SimpleNamespace(
-            message=SimpleNamespace(content="".join(content), tool_calls=[calls[i] for i in sorted(calls)]), finish_reason=finish)], usage=None)
+            fallback_kwargs = {k: v for k, v in payload.items() if k not in ("model", "messages", "temperature", "stream", "stream_options")}
+            return self._complete(model=model, messages=messages, temperature=temperature,
+                                  _reserved_budget=reserved_budget, cancel_check=check_cancel, **fallback_kwargs)
+        return SimpleNamespace(id=response_id, model=actual_model, choices=[SimpleNamespace(
+            message=SimpleNamespace(content="".join(content), tool_calls=[calls[i] for i in sorted(calls)]), finish_reason=finish)], usage=usage)
 
     def generate(self, prompt: str, temperature: float = 0.3) -> str:
         return self.chat([{"role": "user", "content": prompt}], temperature=temperature)
