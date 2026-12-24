@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `5fb2cad1a61cc3ade89e985f8a29c5caa1bd68b9`；開始 Runtime 為 `fb722c532b409a91d4ef64bea2f3b75efe3a74eb` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `ea04e48772e118f2052d6c9d556345bf785a97ed`；Runtime `30ab0bd12a4fb621265db2e636e4703df3128569`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `a682591e6be0a2f4e9a3f500903623067c34dd74`（Streaming 真人驗收差異查核與修補：修正排除企業文件動作詞／疊加修飾詞意圖解析、pending `zone_result` 標示純一般知識 `stream_mode`、並更新 `km-conversation` 靜態前端接通純一般知識漸進輸出與即時階段刷新）；image revision、環境 SHA、35 份 Web overlay 與 12 份靜態檔（`km-conversation.90ee347af2e3.js`＋11 份 `index.html`，`kb-nginx` 內實讀雜湊核對）通過 |
+| 前輪開始 HEAD／Remote SHA | `ea04e48772e118f2052d6c9d556345bf785a97ed`；開始 Runtime 為 `30ab0bd12a4fb621265db2e636e4703df3128569` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `d84353192c0e67ecb48e4717ad6d0ce4e37a9588`；Runtime `a682591e6be0a2f4e9a3f500903623067c34dd74`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `17c4c8ff216de8c6a701263bf52e113ea49b91fe`（一般知識來源標示調整、一般知識與串流延伸建議修補、跨輪未用企業歷史依賴污染串流資格修正）；image revision、環境 SHA、35 份 Web overlay 與 14 份靜態檔（`km-conversation.25972c09e573.js`、`knowledge-browser.a5132fe41a65.js`＋12 份 `index.html`，`kb-nginx` 內實讀雜湊核對）通過 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次路線圖與驗收增量另行普通提交，不因文件 Commit 不同重部署 |
-| Runtime 狀態 | 本輪主 DEV Web 與靜態前端沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，35 份 overlay、12 份靜態檔（保留舊 `km-conversation.3a75e5310ea3.js` 與既有 `knowledge-browser` 不變）、設定／政策／掛載／網路及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | 針對 `30ab0bd1` 真人 UI 實測 2 題完成 Redis／容器日誌查核：修補 `planning.py` `ENTERPRISE_EXCLUSION` 漏配動詞（如「不需要**查詢**企業**內部**文件」）與疊加修飾詞之缺陷；`zone_routes.py` 於純一般知識 pending 時回傳 `stream_mode` 並於撤權／取消無 `TaskStore` 紀錄時使 `/events` 回傳 `done=True`；更新 `frontend/zones/src/conversation.js` 建置 `km-conversation.90ee347af2e3.js` 使真人瀏覽器於 `stream_mode==='pure_general_knowledge'` 時消費 `/events` 即時漸進渲染 `.live-text`（企業問答維持 0 `/events`、0 提前內容、即時刷新真實階段）；第二題（44.6s）查核確認品質正常屬單次漏引觸發全篇修訂波動，不重寫策略 |
+| Runtime 狀態 | 本輪主 DEV Web 與靜態前端一次原子部署至 READY；health 200、restart 0，35 份 overlay、14 份靜態檔（保留舊版雜湊 JS 供已開分頁使用）、設定／政策／掛載／網路及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
+| 本輪變更 | 針對 `a682591e` 真人 UI 實測（約 14s 完成、內容正常無企業資料，但未逐步顯示、未出現延伸知識）完成完整查核並一次修補部署：1) 修正 `conversation.py` `history_context()`／`zone_routes.py` `_previous_answer()` 將未採用舊企業回合之 `_authority_sources` 殘留於本輪 `access.dependencies` 導致純一般知識喪失 `pure_general_knowledge` 串流資格之缺陷（仍維持完整撤權重驗）；2) 修正 `_general()` 丟棄 `split_followups()` 結果與 `TaskStore.get()` 傳入 `evidence=[]` 導致所有一般知識延伸建議遭 `novel_followups()` 清空之雙重缺陷；3) 移除回答正文開頭「模型一般知識，未經KM文件驗證。」固定前綴，改於回答下方於 Streaming 與完整回答一致以低調文字顯示「知識來源：AI 一般知識」，保留後端分類與詳細資訊驗證狀態 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,16 +29,38 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 21 個 Web 適用套件 **302/302 PASS**、不可變候選映像 21 個 Web 適用套件 **302/302 PASS**；新增 Chromium Playwright 瀏覽器實測 [streaming_display.cjs](tests/frontend/streaming_display.cjs)（純一般知識 DOM 漸進顯示、`reset` 清除、企業問答 0 `/events`＋0 提前文字＋即時真實階段）與既有 [task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs) 全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `a682591e` 不可變映像以 Owner 第一題原句走完整 `conversation.js` 流程（`/agent/{id}`→偵測 `stream_mode`→`/events?after=`）實測 **PASS**：`general_only=True`、0 檢索／0 圖譜／0 時序庫、ACL HTTP 66→**6 次（-90.9%）**、Prompt 1,760→**382 tok（-78.3%）**、78.9ms 偵測串流資格、首次可見內容 **4.19s**（TTFT 3.65s，112 批 `delta`／1,637 字）、完整 **25.30s**、0 引用、零 DEV-A100／B200 混入；**仍屬內部授權 API＋合成瀏覽器驗證，非真人 UI 驗收** |
-| 真人登入 UI | PARTIAL（2026-12-24 `30ab0bd1` 實測 2 題：第 1 題 FAIL→已查核修補待複驗、第 2 題 PASS） | Owner 於 `30ab0bd1` 實測：第二題 A100／B200 模擬產品比較（44.6s／2 calls／29/29 綠燈）**真人 PASS**；第一題一般技術知識（16.5s／錯誤進入三引擎＋未串流＋混入 DEV-A100/B200）已查明 2 項實證缺陷並於 `a682591e` 修補上線，**尚未由真人瀏覽器複驗（`NOT_RUN`）**；另尚缺跨帳號／撤權與原件下載 UI |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 21 個 Web 適用套件 **303/303 PASS**、不可變候選映像 21 個 Web 適用套件 **303/303 PASS**（含跨輪未用企業歷史不阻擋純一般知識串流、`TaskStore` 保留一般知識延伸建議與移除正文舊前綴測試）；Chromium Playwright [streaming_display.cjs](tests/frontend/streaming_display.cjs)（驗證串流與完整回答下方一致顯示「知識來源：AI 一般知識」、正文無舊前綴、延伸按鈕與企業非串流隔離）與 [task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs) 全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `17c4c8ff` 不可變映像以「同對話帶入上一輪真實企業回答＋Owner 一般知識原句」並發實測 **PASS**：465ms 偵測 `stream_mode=pure_general_knowledge`、上游 TTFT **1.42s**、首次可見有效內容 **2.10s**（99 批 `delta`／1,372 字）、完整 **20.51s**、串流與終稿皆無舊前綴、0 檢索／0 引用／0 企業污染、`csit_source_policy` 18→**1 次**；該次實測模型自行省略 `追問：`（依不強制原則，管線保存與渲染已由單元與 Chromium 測試驗證）；**仍屬內部 API＋合成瀏覽器驗證，非真人 UI 驗收** |
+| 真人登入 UI | PARTIAL（2026-12-24 `a682591e` 實測一般知識內容 PASS、串流與延伸知識待複驗） | Owner 於 `a682591e` 實測一般知識（14.6s）內容正常且零企業污染；但因同對話前輪未用企業歷史殘留 `access.dependencies` 導致未串流，且 `_general()` 與 `TaskStore.get()` 雙重清掉延伸建議，均已查明並於 `17c4c8ff` 連同下方低調來源標示一次部署修補，**尚未由真人瀏覽器複驗（`NOT_RUN`）**；另尚缺跨帳號／撤權與原件下載 UI |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
 | 原始產品附件比較 | BLOCKED | 既有內部驗收身分被來源部門 ACL 拒絕；不能把可讀指南數值當兩份產品原件驗證 |
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-24 Streaming 真人驗收差異查核與修補（目前優先）
+## 2026-12-24 一般知識來源標示、延伸知識與跨輪串流資格收尾（目前優先）
+
+證據 ID：`KM-QA-20261224-GENERAL-UX-CLOSEOUT`。針對 Owner 於 `a682591e` 實測一般知識（`task_id=9ce94262`，14.60s，內容正常、無企業資料，但未逐步輸出、未顯示延伸知識）完成 Redis／`kb-nginx`／`km-da40-web-1` 查核，定位並一次修正三項實證問題（[conversation.py](src/zone_pages/conversation.py)、[zone_routes.py](src/web_api/zone_routes.py)、[agent.py](src/zone_pages/agent.py)、[conversation.js](frontend/zones/src/conversation.js)、[knowledge-browser.js](frontend/zones/src/knowledge-browser.js)、`frontend/km-conversation.25972c09e573.js`、`frontend/knowledge-browser.a5132fe41a65.js`、12 份 `index.html`、[test_core_engine.py](tests/knowledge_access/test_core_engine.py)、[test_streaming_safety.py](tests/knowledge_access/test_streaming_safety.py)、[streaming_display.cjs](tests/frontend/streaming_display.cjs)），一次原子部署至 `17c4c8ff`：
+
+1. **真人瀏覽器未逐步輸出之實證查核與修正**：
+   - **瀏覽器 JS 版本**：`kb-nginx` 存取日誌證實瀏覽器於 `06:54:59` 已正確載入新版 `km-conversation.90ee347af2e3.js`（非快取問題）。
+   - **為何未獲串流資格且未打 `/events`**：`9ce94262` 之 `stream_mode=None`、`llm_first_token_ms=None`、瀏覽器發出 `0` 次 `/events`；`timings` 顯示雖未執行 Qdrant，卻出現 18 次 `csit_source_policy`。根因為同一個 `mobile` 對話仍帶有上一輪企業回答（`693a5559`）於 `body.history`；`history_context()` 呼叫 `TaskStore.get()` 重驗舊回合時將其企業 `_authority_sources` 寫入本輪 `access.dependencies`，隨後 `continues_question()` 判定 `False` 捨棄該回合，但未回滾 `access.dependencies`，致 `_general()` 檢查 `not access.dependencies` 為 `False` 而退回非串流。
+   - **修正**：於 `history_context()` 與 `_previous_answer()` 執行完完整撤權重驗後，僅保留「實際被納入本輪上下文」回合之來源依賴，被捨棄之無關舊回合不殘留於本輪 `access.dependencies`（不放寬任何串流安全門檻或撤權檢查）。
+2. **一般知識延伸知識未出現之實證查核與修正**：
+   - 查明**三處斷點**：(a) `_general()` 提示詞未說明可選輸出 `追問：`；(b) `_general()` 原為 `main, _ = split_followups(reply)` 直接丟棄解析結果，且 `_simple()` 寫死 `followups: []`；(c) `TaskStore.get()` 讀回時固定傳入 `evidence=value.get('_authority_passages', [])`（空串列），被 `novel_followups()` 的 `if not evidence: continue` 全數清零。
+   - **修正**：於 `_general()` 補齊可選 `追問：` 指引（有價值才列 1–3 項、無新方向省略、不新增模型呼叫），接通 `split_followups` → `novel_followups(..., evidence=None)`（另過濾 `[S#]`／`《...》`）→ `extension.followups`，並於 `TaskStore.get()` 與 `_answer()` `MODE:GENERAL` 分支對一般知識同樣改傳 `evidence=None`；`_GeneralStreamEmitter` 於 `\n追問：` 截斷串流避免原文外露，終稿正常渲染點選按鈕。
+3. **一般知識來源標示調整（Streaming 與完整回答一致）**：
+   - 移除 `agent.py`（`_GeneralStreamEmitter`、`_general()`、`MODE:GENERAL`）於正文開頭固定加入的「模型一般知識，未經KM文件驗證。」前綴（仍清除模型偶發自帶前綴，並完整保留後端 `grounding.status='model_general_knowledge'`、`evidence_summary.answer_kind='general_knowledge'`、詳細資訊與權威核對限制句）。
+   - 於 [knowledge-browser.js](frontend/zones/src/knowledge-browser.js)（完整回答 `.qa-source-note`）與 [conversation.js](frontend/zones/src/conversation.js)（串流中 `.live-source`，`reset` 即隱藏）一致於回答下方以低調 muted 文字顯示「**知識來源：AI 一般知識**」。
+
+| 驗證項目（`17c4c8ff`，部署後驗證） | 驗證方式（明確區分） | 實測結果 |
+|---|---|---|
+| **單元與不可變候選映像回歸** | 工作樹＋read-only `--network none` 映像 21 套件 | **PASS**：工作樹 **303/303**、不可變映像 **303/303**（含跨輪未用企業歷史仍串流、`TaskStore` 讀回保留一般延伸建議、正文無舊前綴） |
+| **合成 Chromium 真實 DOM 驗證** | Playwright `streaming_display.cjs`＋`task_reference_recovery.cjs`（**非真人 UI**） | **PASS**：串流期間與完整回答下方皆一致顯示「知識來源：AI 一般知識」、正文無舊前綴、`reset` 即隱藏清空、延伸知識按鈕正常顯示；企業問答 `0` 次 `/events` 與 `0` 提前內容 |
+| **多輪企業歷史後接純一般知識實測**（Owner 原句，`mobile`） | 內部授權 API 模擬 `conversation.js` 流程（**非真人 UI**） | **PASS**：同對話先存真實企業回合再送一般問題，**465ms** 取得 `stream_mode=pure_general_knowledge`、上游 TTFT **1.42s**、首次可見內容 **2.10s**（99 批 `delta`／1,372 字）、完整 **20.51s**、串流與終稿字數一致且無舊前綴、0 檢索／0 引用／0 企業污染、`csit_source_policy` 降為 1 次（該次模型自行省略 `追問：`，依原則不強制） |
+| **真人瀏覽器 Streaming／標示／延伸複驗** | Owner 實際操作 DEV 3030 瀏覽器 | **NOT_RUN**（不得以內部 API 或合成 UI 冒充真人驗收） |
+
+## 2026-12-24 Streaming 真人驗收差異查核與修補（前輪保留）
 
 證據 ID：`KM-QA-20261224-STREAMING-UAT-FIX`。針對 Owner 於 `30ab0bd1` 進行的兩題真人瀏覽器 UI 驗收，直接查核 Redis 任務紀錄、容器存取與模型執行日誌，定位並修正兩項實證缺陷（[planning.py](src/zone_pages/planning.py)、[zone_routes.py](src/web_api/zone_routes.py)、[conversation.js](frontend/zones/src/conversation.js)、`frontend/km-conversation.90ee347af2e3.js`、11 份專區 `index.html`、[test_streaming_safety.py](tests/knowledge_access/test_streaming_safety.py)、[streaming_display.cjs](tests/frontend/streaming_display.cjs)），部署至 `a682591e`：
 
