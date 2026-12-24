@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `e7a12676a98f80651ce6c59c9f43bc19f6f1cd01`；開始 Runtime 為 `38b4a70865c790585e703f9734c99a80fca48029` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `c848234b2ffc2914be261b44ce5a877ea6d3a9ae`；Runtime `db16c713cc94c2cd9ac9872ef25e2a724d55b490`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `fb722c532b409a91d4ef64bea2f3b75efe3a74eb`（Adaptive RAG 第二步：推理深度分流、一般知識證據隔離與 PDF 表格欄頭單位關聯）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 前輪開始 HEAD／Remote SHA | `c848234b2ffc2914be261b44ce5a877ea6d3a9ae`；開始 Runtime 為 `db16c713cc94c2cd9ac9872ef25e2a724d55b490` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `5fb2cad1a61cc3ade89e985f8a29c5caa1bd68b9`；Runtime `fb722c532b409a91d4ef64bea2f3b75efe3a74eb`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `30ab0bd12a4fb621265db2e636e4703df3128569`（Adaptive RAG 第三步：Streaming 安全預算／Token／取消／撤權補齊、純一般知識安全串流與企業問答真實等待進度）；image revision、環境 SHA 與 35 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次路線圖與驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | Adaptive RAG 第二步：維持 `gpt-5.6-luna` 為主模型，實作零額外呼叫 `reasoning_effort` 分流（簡單知識／文件查詢 `none`、工程分析／複雜多輪／修訂 `low`，具開關與回退）、純一般知識不送不適用企業證據（保留合法相關企業優先）及 PDF／管線表格明確欄頭單位關聯（不推測缺失單位、不重建全庫索引）；同步更新三份治理文件 |
+| 本輪變更 | Adaptive RAG 第三步（凍結既有模型分流、檢索、表格關聯與引用規則）：補齊 `_complete_streaming` 之 `RagBudget` 單次預扣（防事前備援重複扣款）、`stream_options.include_usage`、Token／`first_token_ms` 統計、取消、逾時、ACL 出口重驗與 `FailoverClient` 阻擋撤權／取消備援；新增受權限與區間隔離之 `/agent/{task_id}/cancel` 與 WebSocket 斷線協同取消；僅對零企業證據／零附件／零歷史之純一般知識開放安全串流（含即時標記清洗、中斷／撤權 `reset` 與可關閉開關），企業問答維持完整驗證後一次交付＋真實階段進度標籤（零提前未驗證內容、無虛構百分比／預估時間） |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,8 +29,8 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **405/405 PASS**、不可變候選映像 20 個 Web 適用套件 **290/290 PASS**，並完成 `S1` 表格 8 項指標零模型重播與 4 類錯值／錯單位負向攔截驗證；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `fb722c53` 不可變映像完成 3 題同源配對＋1 題獨立未見題實測：跨文件產品比較由 53.6s 降至 **27.4s（-48.8%）**、WiFi 排查由 19.0s 降至 **11.6s（-39.1%）** 且 `9/9` 綠燈、純一般知識 Prompt Token 降 **-84.4%** 且零企業污染、獨立未見題 **11.4s / 1 次模型 / 10/10 綠燈**；仍非真人安全驗收 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 21 個 Web 適用套件 **300/300 PASS**（含新增 10 項 `test_streaming_safety` 預算／單次預扣／取消／斷線／撤權／跨帳號隔離測試；工作樹無外部相依套件共 474＋27＝**501 PASS**）、不可變候選映像 21 個 Web 適用套件 **300/300 PASS**；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `30ab0bd1` 不可變映像完成 4 項並發實測（**4/4 PASS**）：純一般知識安全串流首次可見有效內容 **2.51s**（上游 TTFT 2.36s）vs 完整答案 **30.95s**（1 次模型、146 批 `delta`、零企業污染）；企業文件問答待完成期間 **`0` 筆 `delta`**、呈現完整真實階段進度（0.11s→23.30s）且完整驗證後交付（23.49s、1 次模型、2/2 綠燈）；觸及企業段落之一般問答自動 Fail-Closed 非串流（0 筆 pending `delta`）；中斷取消實測異專區 404、擁有者 200 並於 343ms 內 `reset`＋`cancelled`（無半成品存庫）；仍非真人安全驗收 |
 | 真人登入 UI | PARTIAL（Owner 2026-12-24 實測 4 題：2 PASS、2 PARTIAL） | Owner 於 `38b4a708` 實測：產品比較（53.6s）與多輪追問（17.0s）**真人 PASS**；WiFi 技術排查（19.0s）與 RSRP／RSRQ／SINR（18.0s）**真人 PARTIAL**，實證兩項缺陷已於 `db16c713` 修正並零模型重播 PASS，不要求重跑全部題目；尚未涵蓋跨帳號／撤權與原件下載 UI |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
@@ -38,7 +38,25 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-24 Adaptive RAG 效能優化第二步（目前優先）
+## 2026-12-24 Adaptive RAG 第三步－Streaming 與等待體驗（目前優先）
+
+證據 ID：`KM-QA-20261224-ADAPTIVE-RAG-STEP3`。承接 Adaptive RAG 第二步並凍結既有模型分流、檢索、表格關聯與引用規則（不新增模型、不重建索引、不改動 Production／CSIT／Shared Identity／既有靜態前端），沿用既有 HTTP `/agent`、`/events`、`TaskStore`、`progress.Emitter` 與 WebSocket 架構完成 Streaming 安全機制與等待體驗優化（[openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[llm_failover.py](src/web_api/llm_failover.py)、[legacy_routes.py](src/web_api/legacy_routes.py)、[llm_profiles.py](src/web_api/llm_profiles.py)、[query_metrics.py](src/query_metrics.py)、[progress.py](src/wifi8/progress.py)、[agent.py](src/zone_pages/agent.py)、[zone_routes.py](src/web_api/zone_routes.py)、[test_streaming_safety.py](tests/knowledge_access/test_streaming_safety.py)）：
+
+1. **Streaming 路徑安全與資源控制補齊**：`OpenAICompatibleClient._complete_streaming()` 補齊 `RagBudget` 檢查與單次預扣（事前串流握手失敗回退 `_complete()` 時沿用同一預扣，杜絕重複扣除預算與呼叫次數）、ACL 出口重驗、主模型 `reasoning_effort` ContextVar（不覆蓋 ModaOne）、`stream_options: {"include_usage": true}`、完整 Token 與 `first_token_ms` 統計、逐塊逾時檢查與 `cancel_scope` 協同取消；`FailoverClient` 補齊 `AccessDenied` 與 `StreamCancelled`（繼承 `StreamInterrupted`）不重試備援、不觸發冷卻。
+2. **純一般知識安全串流（嚴格七重安全門檻，Fail-Closed）**：僅於同時滿足「`KM_GENERAL_STREAMING_ENABLED` 開啟、支援串流介面、`allow_stream`（無多輪歷史／無前輪／無上傳附件）、非混合／非拒答、零棄用企業段落、`access.dependencies` 為空、且開啟前剛完成新鮮 `access.revalidate()`」時，由伺服器側寫入獨立 Redis 標記 `pure_general_knowledge` 並透過 `_GeneralStreamEmitter` 即時清洗 `MODE:GENERAL`／`[S#]`／外部 Markdown URL／尾段 `追問：` 後串流交付；串流結束必再 `access.revalidate()`，途中任何撤權／取消／中斷／逾時一律送出 `reset` 並拒絕將半成品存為 `completed`。觸及企業段落之一般知識（`discarded_passages` 非空）自動維持完整驗證後一次交付，不強行開放。
+3. **企業問答真實等待進度（零提前未驗證內容）**：企業資料問答絕不於 `TaskStore.save()` 前釋出任何 `delta`，僅依序呈現真實處理階段（`辨識問題` → `搜尋專區文件` → `讀取引用段落` → `AI 分析` → `驗證引用與數值` 〔→ `修訂引用與驗證`〕 → `檢查回答依據`），同時相容既有前端 `phase` 輪詢映射（無虛構百分比或預估時間）。
+4. **取消、斷線與跨使用者任務隔離**：新增受 `source_authorization`、`TaskReferences` 擁有者／專區雙重隔離保護之 `POST /api/zones/{zone}/agent/{task_id}/cancel`；並於 `WS /api/zones/{zone}/agent/ws` 補齊 `RagBudget`、`measurements` 與斷線背景偵測，客戶端斷線即觸發 `cancel_scope` 中止上游串流且不寫入半成品。
+
+| 實測情境（`30ab0bd1` 不可變映像並發實測） | 首次真實進度時間 | 首次可見有效內容時間（TTFT） | 完整回答時間 | 模型呼叫／Token | 安全性與完整性結果 |
+|---|---|---|---|---|---|
+| **1. 純一般知識安全串流**（`mobile`，明示不查企業文件問 RSRP／RSRQ／SINR） | **0.31s**（`辨識問題`→`生成一般技術回答`） | **2.51s**（上游 SSE TTFT **2.36s**；待完成期間即時收到 146 批 `delta`／2,265 字） | **30.95s**（2,305 字完整工程說明） | **1 次**（`streaming=true`，`387 / 1,644` tok） | **PASS**：首次可見內容較等完整回答提早 **28.4s（-91.9%）**；0 企業檢索、0 企業引用、0 污染 |
+| **2. 企業文件問答等待進度**（`wifi`，Wi-Fi 吞吐量與連線穩定度排查） | **0.11s**（依序：`辨識問題`→`搜尋專區文件` 0.38s→`讀取引用段落`／`AI 分析` 3.93s→`驗證引用與數值`／`檢查回答依據` 23.30s） | **無提前內容**（pending `delta`＝**0 筆 / 0 字**；驗證後一次交付） | **23.49s**（947 字完整排查與指標） | **1 次**（`2,080 / 1,015` tok） | **PASS**：`grounding=source_referenced`、2/2 引用新鮮 ACL 通過、0 警告、0 虛構進度 |
+| **3. 觸及企業段落之一般知識 Fail-Closed**（`mobile`，未排除企業文件問 RSRP／RSRQ／SINR） | **0.10s**（`辨識問題`→`搜尋專區文件`→`AI 分析`→`檢查回答依據`） | **無提前內容**（pending `delta`＝**0 筆**，自動 Fail-Closed 非串流） | **18.56s**（899 字完整一般知識） | **1 次**（`1,778 / 903` tok） | **PASS**：因檢索曾觸及企業段落，安全退回完整驗證後交付；0 企業引用、0 污染 |
+| **4. 串流途中取消與跨專區隔離實測**（`mobile` 串流中取消＋`wifi` 異專區取消） | — | 於收到第 1 批 live `delta` 後 **2.35s** 送出取消 | **2.69s** 完成中止（取消反應 **343ms**） | 中止上游 SSE、無備援重試 | **PASS**：異專區取消 **HTTP 404**；擁有者取消 **HTTP 200**、發出 `reset`、終態 `cancelled`、無 `answer_main` 存庫 |
+
+主 DEV 3030 沿既有 `Pipeline.deploy`／journal／rollback 與自然穩定窗口部署至 `READY`（Runtime SHA `30ab0bd12a4fb621265db2e636e4703df3128569`），工作樹 21 Web 套件 **300/300**（無外部相依套件共 501 PASS）、不可變映像 **300/300 PASS**，health 200／restart 0、35 份 overlay、13 份既掛載靜態檔及 88 非目標容器指紋通過。**第二階段仍維持 PARTIAL**：尚待真人 UI 完整視檢、跨帳號／角色／部門隔離與停用撤權矩陣及合法產品原件正向驗收。
+
+## 2026-12-24 Adaptive RAG 效能優化第二步（前輪保留）
 
 證據 ID：`KM-QA-20261224-ADAPTIVE-RAG-STEP2`。承接前次 Sub2API 實測評估，維持 `gpt-5.6-luna` 為主模型（不實作 Streaming、不換模型、不重建索引、不新增付費服務），完成三項通用優化（[openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[planning.py](src/zone_pages/planning.py)、[agent.py](src/zone_pages/agent.py)、[test_query_performance.py](tests/knowledge_access/test_query_performance.py)）：
 
