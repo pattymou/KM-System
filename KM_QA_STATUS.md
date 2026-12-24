@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `81feea420594c2263b5b3a15070317c4ba00aca2`；開始 Runtime 為 `be429621dc499856d9cbcb6258c4fbd2fb8f6c27` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `e7a12676a98f80651ce6c59c9f43bc19f6f1cd01`；Runtime `38b4a70865c790585e703f9734c99a80fca48029`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `db16c713cc94c2cd9ac9872ef25e2a724d55b490`（P0／P1／P2 真人驗收收尾最小修正）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
-| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次驗收增量另行普通提交，不因文件 Commit 不同重部署 |
+| 前輪開始 HEAD／Remote SHA | `e7a12676a98f80651ce6c59c9f43bc19f6f1cd01`；開始 Runtime 為 `38b4a70865c790585e703f9734c99a80fca48029` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `c848234b2ffc2914be261b44ce5a877ea6d3a9ae`；Runtime `db16c713cc94c2cd9ac9872ef25e2a724d55b490`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `fb722c532b409a91d4ef64bea2f3b75efe3a74eb`（Adaptive RAG 第二步：推理深度分流、一般知識證據隔離與 PDF 表格欄頭單位關聯）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次路線圖與驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | P0／P1／P2 真人 UI 驗收收尾：查核 4 筆真人執行紀錄並修正兩項實證缺陷——排除短結構冒號引言（如「建議依下列順序排查：」）與非阻擋建議計入假性黃色 `warn` 警示，及於 `MODE:GENERAL` 清除未詢問企業產品型號／棄用檢索資料評論段落；不更動已通過之產品比較、多輪追問、RAG、模型分流與 ACL |
+| 本輪變更 | Adaptive RAG 第二步：維持 `gpt-5.6-luna` 為主模型，實作零額外呼叫 `reasoning_effort` 分流（簡單知識／文件查詢 `none`、工程分析／複雜多輪／修訂 `low`，具開關與回退）、純一般知識不送不適用企業證據（保留合法相關企業優先）及 PDF／管線表格明確欄頭單位關聯（不推測缺失單位、不重建全庫索引）；同步更新三份治理文件 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,8 +29,8 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **402/402 PASS**、不可變候選映像 20 個 Web 適用套件 **287/287 PASS**，並以 4 筆真人驗收保存原答完成零模型重播全數 PASS；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | P0／P1／P2 已分別完成同源配對、未見題與零模型真實權威配對實測；本輪不重跑大量模型問答，改以 4 筆真人實測原答做零模型驗證 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **405/405 PASS**、不可變候選映像 20 個 Web 適用套件 **290/290 PASS**，並完成 `S1` 表格 8 項指標零模型重播與 4 類錯值／錯單位負向攔截驗證；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `fb722c53` 不可變映像完成 3 題同源配對＋1 題獨立未見題實測：跨文件產品比較由 53.6s 降至 **27.4s（-48.8%）**、WiFi 排查由 19.0s 降至 **11.6s（-39.1%）** 且 `9/9` 綠燈、純一般知識 Prompt Token 降 **-84.4%** 且零企業污染、獨立未見題 **11.4s / 1 次模型 / 10/10 綠燈**；仍非真人安全驗收 |
 | 真人登入 UI | PARTIAL（Owner 2026-12-24 實測 4 題：2 PASS、2 PARTIAL） | Owner 於 `38b4a708` 實測：產品比較（53.6s）與多輪追問（17.0s）**真人 PASS**；WiFi 技術排查（19.0s）與 RSRP／RSRQ／SINR（18.0s）**真人 PARTIAL**，實證兩項缺陷已於 `db16c713` 修正並零模型重播 PASS，不要求重跑全部題目；尚未涵蓋跨帳號／撤權與原件下載 UI |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
@@ -38,7 +38,25 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-24 P0／P1／P2 真人 UI 驗收收尾（目前優先）
+## 2026-12-24 Adaptive RAG 效能優化第二步（目前優先）
+
+證據 ID：`KM-QA-20261224-ADAPTIVE-RAG-STEP2`。承接前次 Sub2API 實測評估，維持 `gpt-5.6-luna` 為主模型（不實作 Streaming、不換模型、不重建索引、不新增付費服務），完成三項通用優化（[openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[planning.py](src/zone_pages/planning.py)、[agent.py](src/zone_pages/agent.py)、[test_query_performance.py](tests/knowledge_access/test_query_performance.py)）：
+
+1. **零額外呼叫推理深度分流**：沿用 `query_plan` 與 `response_strategy`，以 `select_reasoning_effort()` 及 Request-scoped ContextVar `reasoning_effort()` 控制主模型 `reasoning_effort`（簡單知識與單／雙來源一般文件查詢用 `none`；工程分析、比較、門檻、公式、多來源 ≥3、複雜多輪追問與引用修訂用 `low`；不將所有追問一律歸為 `none`）。備援層與顯式 Profile 設定不受覆蓋；支援 `KM_ADAPTIVE_REASONING_EFFORT=0` 完整回退至原預設行為。
+2. **純一般知識與不適用企業證據隔離**：`planning.py` 避免將「三者／兩者…」等無主詞代名詞殘句獨立檢索（純一般概念維持 1 次完整查詢）；`agent.py` 新增 `_has_applicable_public_evidence()`，未明確排除企業文件時仍先合法檢索並維持相關企業文件優先，僅於命中段落全屬「缺值／未量測／不可推算」等否定附註時，直接切純 `_general()`（不傳入無關企業段落，零企業殘留污染）。
+3. **PDF／管線表格明確欄頭單位關聯**：`grounding()` 新增確定性 `_table_header_unit_pairs()`，僅當管線表格欄頭或固定欄寬 PDF 表格（單行 ≥2 個括號單位欄頭，採視覺字寬對齊）明示 `(Mbps)`／`(dBm)` 等單位時，關聯對齊資料格裸數值；絕不推測缺失單位、不修改原始數值、不放寬驗證（錯值 `999 Mbps`、錯單位 `850 dBm`、錯欄 `100 dBm`、未聲明單位 `100 GHz` 均 100% 攔截）。更複雜的跨頁／合併儲存格／非括號單位保留至第三階段 Structured RAG。
+
+| 驗證情境（同源配對與獨立未見題，`fb722c53`） | 修前基線（`38b4a708` 真人實測） | 修後實測（`fb722c53`） | 分流／模型呼叫／引用與品質結果 |
+|---|---|---|---|
+| **1. 純一般知識：RSRP／RSRQ／SINR**（`mobile`） | `17.95s`（LLM `16.36s`）、Prompt `2,448` tok、3 次 Qdrant、45 ACL HTTP、尾段混入未詢問產品 | LLM **`14.50s`**（wall `23.22s` 含測試容器首載 BGE ~6.8s；熱容器約 ~15.5s）、Prompt **`381` tok（-84.4%）**、**1 次 Qdrant（-66.7%）**、29 ACL HTTP | `effort=none`、**1 次模型**、`citations=0`、**源頭 0 企業段落傳入、零污染**、1,037 字完整定義與關係 |
+| **2. 文件排查：WiFi 訊號正常但傳輸慢**（`wifi`） | `19.04s`（LLM `14.19s`）、`9/10` 黃色警示、0 延伸 | **`11.60s`（-39.1%）**（LLM **`9.71s`**）、`citation_repair=not_needed` | `effort=none`、**1 次模型**、**`9/9` 綠燈（0 旗標）**、1 引用、3 項延伸 |
+| **3. 跨文件產品比較＋門檻＋改善建議**（`csit`） | `53.60s`（Call 1 `27.83s`＋Call 2 `23.60s`＝`51.43s` LLM）、總 `10,701` tok、12 初始旗標 | **`27.42s`（-48.8%）**（Call 1 **`18.08s`**＋局部修訂 **`6.51s`**）、總 `8,988` tok（-16.0%） | `effort=low`、2 次模型（`S1` 8 筆欄頭單位全過，僅 1 格表頭門檻缺 `[S5]` 觸發 6.5s 局部修訂）、**`23/23` 綠燈（16/16 數值、0 旗標）**、5 引用、3 項延伸 |
+| **4. 獨立未見題：WiFi 下 Chariot／iPerf3 用途與比較設定**（`wifi`，部署後實測） | 無（新題） | **`11.38s`**（LLM **`6.49s`**）、`m2m_headers=21` | `effort=low`（比較策略）、**1 次模型**、本地過濾無額外呼叫、**`10/10` 綠燈（1/1 數值、0 旗標）**、1 引用、完整對照表與模擬聲明 |
+| **保留之未命中／導引紀錄（不隱藏）** | — | 未見題首測未註明專區語境時回傳 `zone_guidance`（16ms、0 模型）；改送 `csit` 跨專區問 Chariot 時因無 WiFi 關鍵字正確回報無足夠相關證據（6.15s、0 模型） | 均屬正常專區導引與保守拒答行為，無幻覺或無關引用 |
+
+主 DEV 3030 沿既有 `Pipeline.deploy`／journal／rollback 與自然穩定窗口部署至 `READY`（Runtime SHA `fb722c532b409a91d4ef64bea2f3b75efe3a74eb`），工作樹 405/405、不可變映像 290/290 PASS，health 200／restart 0、32 份 overlay、13 份既掛載靜態檔及 88 非目標容器指紋通過。**第二階段仍維持 PARTIAL**：尚未完成 Streaming 安全輸出評估落地、真人 UI 完整複驗、跨帳號／角色／部門隔離及停用撤權矩陣與產品原件正向驗收。
+
+## 2026-12-24 P0／P1／P2 真人 UI 驗收收尾（前輪保留）
 
 證據 ID：`KM-QA-20261224-OWNER-UAT-CLOSEOUT`。Owner 於 `38b4a708` 完成 4 題真人瀏覽器 UI 驗收；本輪直接核對 4 筆實際執行紀錄（零模型查核，不重做已正常項目），區分實證缺陷與正常模型行為，僅針對兩項實證缺陷做最小通用修正（[agent.py](src/zone_pages/agent.py)、[test_citation_efficiency.py](tests/knowledge_access/test_citation_efficiency.py)、[test_core_engine.py](tests/knowledge_access/test_core_engine.py)），部署至 `db16c713`。
 
