@@ -53,6 +53,15 @@ class RagBudget:
 
 
 _rag_budget=ContextVar('km_rag_budget',default=None)
+_reasoning_effort=ContextVar('km_reasoning_effort',default=None)
+
+
+@contextmanager
+def reasoning_effort(level: str | None):
+    """Request-scoped reasoning_effort for primary models without explicit profile overrides."""
+    token=_reasoning_effort.set(level)
+    try:yield level
+    finally:_reasoning_effort.reset(token)
 
 
 @contextmanager
@@ -142,6 +151,9 @@ class OpenAICompatibleClient:
             "temperature": temperature,
             "max_tokens": kwargs.pop("max_tokens", self.max_tokens),
         }
+        effort=_reasoning_effort.get()
+        if effort and "reasoning_effort" not in payload and "reasoning_effort" not in kwargs and self.provider != "modaone":
+            payload["reasoning_effort"] = effort
         payload.update(kwargs)
         payload["max_tokens"] = max(int(payload["max_tokens"]), self.max_tokens_floor)
         budget=_rag_budget.get()

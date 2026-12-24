@@ -315,3 +315,65 @@ class PerRequestAclDeduplicationSafety(unittest.TestCase):
         # Now with every boundary preserved: <= 12 identity checks & <= 14 policy checks!
         self.assertLessEqual(len(id_calls), 12)
         self.assertLessEqual(len(pol_calls), 14)
+
+
+class AdaptiveRagStep2Tests(unittest.TestCase):
+    def test_reasoning_effort_routing_switch_and_multiturn_complexity(self):
+        import os
+        from unittest.mock import Mock
+        from src.zone_pages.planning import select_reasoning_effort, response_strategy
+        from src.web_api.openai_compatible_client import OpenAICompatibleClient, reasoning_effort
+        # Simple general & simple 2-source doc lookup -> none
+        self.assertEqual(select_reasoning_effort({'numeric': False, 'graph': False}, response_strategy('RSRP 與 SINR 是什麼？'), passages=[]), 'none')
+        self.assertEqual(select_reasoning_effort({'numeric': False, 'graph': False}, response_strategy('為什麼 WiFi 訊號正常但傳輸慢？'), passages=[{}, {}]), 'none')
+        # Complex engineering, multi-source, threshold, repair, complex multi-turn -> low
+        self.assertEqual(select_reasoning_effort({'numeric': True, 'graph': False}, response_strategy('比較兩產品並提供改善建議'), passages=[{}, {}, {}], product_analysis=True), 'low')
+        self.assertEqual(select_reasoning_effort({'numeric': False, 'graph': False}, response_strategy('那未達標的產品還差多少？只改善 TRP 能保證嗎？'), passages=[{}, {}], has_history=True, intent='threshold', question='那未達標的產品還差多少？只改善 TRP 能保證嗎？'), 'low')
+        self.assertEqual(select_reasoning_effort({}, {'mode': 'analysis', 'formula_detail': False}, repair=True), 'low')
+        # Disable switch falls back to None (no reasoning_effort sent)
+        with patch.dict(os.environ, {'KM_ADAPTIVE_REASONING_EFFORT': '0'}):
+            self.assertIsNone(select_reasoning_effort({'numeric': True}, {'mode': 'analysis', 'formula_detail': False}, product_analysis=True))
+        # OpenAICompatibleClient applies adaptive effort on primary only, never overriding backup/explicit extra_payload
+        captured = []
+        resp = Mock(); resp.json.return_value = {'choices': [{'message': {'content': 'ok'}}]}
+        def fake_post(url, headers, json, timeout):
+            captured.append(dict(json)); return resp
+        with patch.dict(os.environ, {'ADAPTIVE_KEY': 'k'}), patch('requests.post', side_effect=fake_post):
+            primary = OpenAICompatibleClient('gpt-5.6-luna', 'https://sub2api.example.test/v1', api_key_env='ADAPTIVE_KEY', provider='sub2api')
+            backup = OpenAICompatibleClient('gpt-oss-120b', 'https://modaone.example.test/v1', api_key_env='ADAPTIVE_KEY', extra_payload={'reasoning_effort': 'low'}, provider='modaone')
+            with reasoning_effort('none'):
+                primary.chat([])
+                backup.chat([])
+            primary.chat([])  # outside context -> no reasoning_effort injected
+        self.assertEqual(captured[0].get('reasoning_effort'), 'none')
+        self.assertEqual(captured[1].get('reasoning_effort'), 'low')
+        self.assertNotIn('reasoning_effort', captured[2])
+
+    def test_public_general_query_isolates_missing_mention_enterprise_passages_and_keeps_valid_guides(self):
+        from src.zone_pages.agent import _has_applicable_public_evidence
+        plan = query_plan('RSRP、RSRQ、SINR 分別代表什麼？三者與訊號品質及吞吐量有什麼關係？', current_zone='mobile')
+        self.assertEqual(len(plan['queries']), 1)
+        negative_only = [{'content': 'DEV-A100 模擬表。\n若 SINR、RSRP、RSRQ 缺值，應標示未量測，不可推算。'}]
+        self.assertFalse(_has_applicable_public_evidence('RSRP、RSRQ、SINR 分別代表什麼？', negative_only))
+        affirmative_guide = [{'content': 'Wi-Fi 7 Multi-Link Operation (MLO) 支援 STR 與 NSTR 雙鏈路模式。'}]
+        self.assertTrue(_has_applicable_public_evidence('WiFi 7 MLO 有哪些運作模式？', affirmative_guide))
+
+    def test_pdf_table_header_unit_binding_is_exact_and_never_guesses_missing_units(self):
+        from src.zone_pages.agent import citation_check
+        pdf_table = (
+            '數值與單位\n\n'
+            ' 模擬產     頻                  TRP     TRS     DL       UL       DL 門檻\n'
+            '                頻寬                                                     結果\n'
+            ' 品       段                  (dBm)   (dBm)   (Mbps)   (Mbps)   (Mbps)\n\n'
+            ' DEV-           100         23.5    -98.2   850      120\n'
+            '         n78                                                  700      PASS\n'
+            ' A100           MHz         dBm     dBm     Mbps     Mbps\n'
+        )
+        pipe_table = '欄位 | DL (Mbps) | DL 門檻 (Mbps)\nDEV-A100 | 850 | 700\n'
+        p_pdf = [{'content': pdf_table}]
+        p_pipe = [{'content': pipe_table}]
+        self.assertEqual(citation_check('DEV-A100 DL 850 Mbps，UL 120 Mbps，TRP 23.5 dBm，TRS -98.2 dBm。[S1]', p_pdf)['flagged'], [])
+        self.assertEqual(citation_check('DL 門檻為 700 Mbps。[S1]', p_pipe)['flagged'], [])
+        # Wrong value, wrong unit, wrong column, unstated header unit MUST remain flagged
+        for bad in ('DL 999 Mbps。[S1]', 'DL 850 dBm。[S1]', '頻寬 100 dBm。[S1]', '頻寬 100 GHz。[S1]'):
+            self.assertTrue(citation_check(bad, p_pdf)['flagged'], bad)

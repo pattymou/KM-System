@@ -130,6 +130,81 @@ def _verified_derivation(text, source_pairs):
     except (SyntaxError,ValueError,TypeError,InvalidOperation,ZeroDivisionError):return None
 
 
+def _display_col(text: str, pos: int) -> int:
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(ch) in ('W', 'F') else 1 for ch in text[:pos])
+
+
+def _table_header_unit_pairs(hay: str, plain, normalize_unit) -> set[tuple[str, str]]:
+    """Bind bare numbers to explicit (unit) table column headers without guessing missing units."""
+    unit_pat = r'(?!(?i:and|or|are|is|was|were|be|been|being|has|have|had|do|does|did|will|would|can|could|should|may|might|must|than|while|respectively)\b)[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,15}|秒|公尺|米|條'
+    hdr_unit = re.compile(r'[（(]\s*(' + unit_pat + r')\s*[）)]')
+    bare_num = re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:,\d{3})*(?:\.\d+)?)(?![A-Za-z0-9_.])')
+    inline_unit = re.compile(r'^(' + unit_pat + r')(?![A-Za-z])')
+    out: set[tuple[str, str]] = set()
+    lines = hay.splitlines()
+    # 1. Pipe-delimited tables with explicit (unit) in header cells
+    pipe_units: dict[int, str] = {}
+    for ln in lines:
+        if '|' not in ln:
+            pipe_units = {}
+            continue
+        if re.fullmatch(r'[\s|:–-]+', ln):
+            continue
+        cells = [c.strip() for c in ln.strip().strip('|').split('|')]
+        if len(cells) < 2:
+            pipe_units = {}
+            continue
+        hdr_map = {idx: m.group(1) for idx, cell in enumerate(cells) if not bare_num.search(cell) and (m := hdr_unit.search(cell))}
+        if hdr_map:
+            pipe_units = hdr_map
+            continue
+        for idx, u in pipe_units.items():
+            if idx < len(cells):
+                for nm in bare_num.finditer(cells[idx]):
+                    if not inline_unit.match(cells[idx][nm.end():].lstrip()):
+                        out.add((plain(nm.group(1)), normalize_unit(u)))
+    # 2. Space-aligned PDF tables with >= 2 explicit (unit) column headers on one line
+    col_units: list[tuple[int, int, str]] = []
+    for ln in lines:
+        if '|' in ln or ln.startswith('入庫原文要點：') or re.search(r'[。！？]', ln):
+            col_units = []
+            continue
+        matches = list(hdr_unit.finditer(ln))
+        if len(matches) >= 2:
+            col_units = [(_display_col(ln, m.start()), _display_col(ln, m.end()), m.group(1)) for m in matches]
+            continue
+        if not col_units or not ln.strip():
+            continue
+        for nm in bare_num.finditer(ln):
+            if inline_unit.match(ln[nm.end():].lstrip()):
+                continue
+            mid = (_display_col(ln, nm.start()) + _display_col(ln, nm.end())) / 2
+            best = min(col_units, key=lambda c: abs(mid - (c[0] + c[1]) / 2))
+            if best[0] - 4 <= mid <= best[1] + 4:
+                out.add((plain(nm.group(1)), normalize_unit(best[2])))
+    return out
+
+
+def _has_applicable_public_evidence(question: str, passages: list[dict]) -> bool:
+    """Return True if at least one passage affirmatively discusses the question's technical anchors."""
+    from .relevance import tokens
+    latin, han = tokens(question)
+    anchors = [t for t in latin if len(t) >= 2]
+    if not anchors:
+        return True  # No specific technical acronym/token to distinguish; preserve enterprise priority
+    missing_only = re.compile(r'(?:缺值|未量測|未提供|無量測|沒有[^。；\n]{0,12}量測|不可推算|不得推算|標示未量測|not measured|unmeasured|not provided|unavailable)', re.I)
+    for p in passages:
+        text = passage_evidence(p)
+        for sent in re.split(r'[。！？；;\n]+', text):
+            low = sent.casefold()
+            if not any(re.search(r'(?<![a-z0-9])' + re.escape(a) + r'(?![a-z0-9])', low) for a in anchors):
+                continue
+            if not missing_only.search(sent):
+                return True
+    return False
+
+
 @measured('grounding')
 def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None, source_names=None) -> dict[str, Any]:
     attached = re.sub(r'([。！？.!?])\s*((?:\[S\d+\][ \t]*)+)',r'\2\1',answer)
@@ -224,7 +299,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         for token in versions.findall(text):
             if (re.search(r'[A-Za-z]',token) or token.count('.')>1) and token not in versions.findall(hay):missing.append(token)
         available={plain(n) for n in numeric.findall(hay)}
-        pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}
+        pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}|_table_header_unit_pairs(hay,plain,normalize_unit)
         if analysis_claim and not re.search(r'實測|量測(?:值|結果|為)|原文(?:記載|數值)|文件記載',text):
             from decimal import Decimal
             for refs,value,suffix in proofs:
@@ -591,7 +666,7 @@ class ZoneAgent:
                 'extension':{'related':'','followups':[]},'elapsed_ms':int((self.clock()-started)*1000)}
         emit({'type':'delta','text':text});return result
 
-    def _general(self,task_id,owner,question,plan,executor,started,emit):
+    def _general(self,task_id,owner,question,plan,executor,started,emit,discarded_passages=()):
         prompt="""你回答公開的一般技術知識。只能回答下列已通過伺服器檢查的公開技術問題。
 不得回答公司文件、部門報告、公司測試數值、設備狀態、預約或案件進度；不得聲稱查過 KM 文件。
 不使用文件引用、頁碼、來源名稱、網址或 [S] 編號。不猜當前日期；需要時採提供的系統時間。
@@ -600,14 +675,20 @@ class ZoneAgent:
 沒有把握就明說，不假造。請勿輸出查詢規劃或 JSON。"""
         messages=[{'role':'system','content':prompt+'\n系統時間：'+json.dumps(plan['time_context'],ensure_ascii=False)},
                   {'role':'user','content':plan['public_question']}]
-        reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
+        from .planning import select_reasoning_effort
+        from ..web_api.openai_compatible_client import reasoning_effort
+        effort=select_reasoning_effort(plan,plan.get('response_strategy') or {'mode':'explanation','formula_detail':False},question=plan['public_question'])
+        plan['reasoning_effort']=effort
+        with reasoning_effort(effort):
+            reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
         main,_=split_followups(reply)
         if not main.strip():
             result=self._simple(task_id,owner,question,plan,executor,'模型未提供可用的一般技術回答，請稍後再試。','status','model_unavailable',started,emit)
             result['generation_status']='unavailable';return result
-        main=REF.sub('',main)
+        main=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',main))
+        if discarded_passages:main=_strip_general_retrieval_leak(main,question,discarded_passages)
         main=re.sub(r'\[([^]\n]+)\]\(https?://[^)]+\)',r'\1',main)
-        text='模型一般知識，未經KM文件驗證。\n\n'+main
+        text=main if main.lstrip().startswith('模型一般知識，未經KM文件驗證') else '模型一般知識，未經KM文件驗證。\n\n'+main
         if plan['mixed']:text+='\n\n企業資料部分僅能依當前來源授權與證據查詢，未以模型知識推論。'
         text+='\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
         result=self._simple(task_id,owner,question,plan,executor,text,'general_knowledge','general_knowledge_unverified',started,emit)
@@ -772,7 +853,11 @@ class ZoneAgent:
         diagnostic.update(status='attempted',attempted=True)
         try:
             from ..query_metrics import stage
-            with budget.completion_window(),stage('citation_repair_model'),access.egress_verified():
+            from .planning import select_reasoning_effort
+            from ..web_api.openai_compatible_client import reasoning_effort
+            repair_effort=select_reasoning_effort({},{'mode':'analysis','formula_detail':False},repair=True)
+            diagnostic['reasoning_effort']=repair_effort
+            with budget.completion_window(),stage('citation_repair_model'),access.egress_verified(),reasoning_effort(repair_effort):
                 candidate=self.complete(correction)
             budget.check();access.revalidate()
         except AccessDenied:raise
@@ -1081,6 +1166,12 @@ class ZoneAgent:
                 passages.append({'source':'本輪使用者指定門檻（非文件證據）','revision_id':'user-condition:'+task_id,
                     'location_label':'本輪明示條件','publisher':'本輪使用者條件','analysis_eligible':False,
                     'evidence_kind':'user_condition','source_reference':None,'content':'\n'.join(conditions)})
+        if passages and plan['general_allowed'] and not plan['mixed'] and self.complete is not None and budget.calls<2 and not _has_applicable_public_evidence(question,passages):
+            retrieval.append({'status':'insufficient_for_answer_general_mode'})
+            result=self._general(task_id,owner,question,plan,executor,started,emit,discarded_passages=passages)
+            result['retrieval']=retrieval
+            result['_authority_sources']=list(access.dependencies)
+            return result
         if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
             result=self._general(task_id,owner,question,plan,executor,started,emit)
             result['retrieval']=retrieval
@@ -1114,7 +1205,11 @@ class ZoneAgent:
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
             access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
             from ..query_metrics import stage
-            with stage('answer_generation'), access.egress_verified():
+            from .planning import select_reasoning_effort
+            from ..web_api.openai_compatible_client import reasoning_effort
+            effort=select_reasoning_effort(plan,plan['response_strategy'],passages=passages,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,has_history=bool(previous or history),intent=intent,question=question)
+            plan['reasoning_effort']=effort
+            with stage('answer_generation'), access.egress_verified(), reasoning_effort(effort):
                 reply = self.complete(messages)
             general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
             if public_fallback and general_header:

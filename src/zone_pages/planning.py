@@ -36,6 +36,35 @@ def general_enabled():
     return os.getenv('KM_GENERAL_KNOWLEDGE_ENABLED','0').casefold() in {'1','true','yes','on'}
 
 
+def adaptive_reasoning_enabled():
+    return os.getenv('KM_ADAPTIVE_REASONING_EFFORT','1').casefold() not in {'0','false','no','off'}
+
+
+def select_reasoning_effort(plan, strategy, *, passages=(), product_analysis=False, product_analysis_detail=False, has_history=False, intent='none', repair=False, question=''):
+    """Zero-extra-LLM-call reasoning_effort routing; defaults to empirically verified none/low."""
+    if not adaptive_reasoning_enabled():
+        return None
+    fast=os.getenv('KM_LLM_PRIMARY_REASONING_FAST','none').strip().lower()
+    deep=os.getenv('KM_LLM_PRIMARY_REASONING_DEEP','low').strip().lower()
+    if fast not in {'none','low'}:fast='none'
+    if deep not in {'none','low','medium'}:deep='low'
+    if repair or product_analysis or product_analysis_detail or strategy.get('formula_detail'):
+        return deep
+    if plan.get('numeric') or plan.get('graph') or intent in {'threshold','formal_release'}:
+        return deep
+    mode=strategy.get('mode','explanation')
+    if mode in {'comparison','formula','limitations','format'}:
+        return deep
+    if len(passages)>=3:
+        return deep
+    # Multi-turn followups must not be blanket-routed to fast mode.
+    if has_history and (len(passages)>=2 or intent!='none' or mode in {'analysis','followup'} or len(re.findall(r'[？?]',question or ''))>=2 or bool(re.search(r'還差|保證|如果|原因|改善|比較|影響',question or ''))):
+        return deep
+    if mode=='analysis' and (len(passages)>=3 or bool(re.search(r'比較|差異|門檻|風險|量產|驗收',question or ''))):
+        return deep
+    return fast
+
+
 def threshold_conditions(question):
     """Only explicit numeric threshold operands, never user-supplied measurements."""
     values=[]
@@ -137,8 +166,14 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
     config=routing._config();operation=routing._operation(question,config['intent_rules'])
     cap=config['capabilities'].get(operation,{})
     qparts=[x.strip() for x in re.split(r'[？?；;]|同時|另外|並且',question) if x.strip()][:3]
-    queries=list(dict.fromkeys([question,*qparts]))[:3] if len(qparts)>1 else [question]
+    anaphoric=re.compile(r'^(?:兩者|三者|四者|它們|他們|這[些兩三個]|上述|前述|其(?:他|中)?|they|them|these|those|both)\b',re.I)
     public=public_question(question,config['zones'],current_zone=current_zone) if not attachments else ''
+    # Avoid searching pronoun-only fragments without their subject; keep full query for pure general concept checks.
+    if public:
+        queries=[question]
+    else:
+        usable=[p for i,p in enumerate(qparts) if i==0 or not anaphoric.search(p)]
+        queries=list(dict.fromkeys([question,*usable]))[:3] if len(usable)>1 else [question]
     # Mixed requests can expose only independently public clauses through general knowledge.
     public_parts=[x for x in qparts if public_question(x,config['zones'],current_zone=current_zone)] if not public and len(qparts)>1 and not attachments else []
     pub='；'.join(public_parts)[:1000] if public_parts else public
