@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-23。**目前第二階段，整體 PARTIAL。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-24。**目前第二階段，整體 PARTIAL。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `5cd294c884ad1a124204b9dd6a48e0493e8f2bab`；開始 Runtime 為 `740fbe90ad0351668cb8e2e0098aa774e2476483` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `3ee35de41cd0b5ef60d6744327e5a4617f0b3c9e`；Runtime `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b`；開始工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `be429621dc499856d9cbcb6258c4fbd2fb8f6c27`（含 P1 主瘦身 `40237a0d`、否定子句與語意規劃微調 `e1ea4c9d`、門檻判定格角色與行內差值微調 `be429621`）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
+| 前輪開始 HEAD／Remote SHA | `3ee35de41cd0b5ef60d6744327e5a4617f0b3c9e`；開始 Runtime 為 `eb1ee3440b186a2dcde260616b7017fc0c4d9f2b` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `81feea420594c2263b5b3a15070317c4ba00aca2`；Runtime `be429621dc499856d9cbcb6258c4fbd2fb8f6c27`；開始工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `38b4a70865c790585e703f9734c99a80fca48029`（P2 單請求 ACL 權限查詢去重）；image revision、環境 SHA 與 32 份 overlay 來源核對；既掛載 13 份前端檔案不變 |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次驗收增量另行普通提交，不因文件 Commit 不同重部署 |
 | Runtime 狀態 | 本輪主 DEV Web 沿既有 Pipeline／journal／rollback 部署至 READY；health 200、restart 0，設定／政策／掛載／網路、13 份既有靜態檔及 88 個非目標容器指紋保護通過；僅等待範圍外服務自然穩定窗口，未操作該服務 |
-| 本輪變更 | P1 Prompt 與共用規則瘦身：精簡 `SYSTEM`／`PRODUCT_ANALYSIS`／`_repair_citations` 重複條款、改為條件式注入統計／產品證據／公式／歷史規則、刪除死碼正則、`passage_evidence` 剝離 PDF 系統雜訊與重複摘要、限縮明確領域／型號問題之 `semantic_planner` 呼叫，並修正使用者條件否定子句與門檻判定格角色辨識 |
+| 本輪變更 | P2 單請求 ACL 權限查詢去重：於不建立跨請求／TTL 快取與不弱化任何安全重驗邊界下，消除 `source_context` 雙重 `central_km_access`、`ZoneCatalog.documents/search` 同來源多餘檢查、`ZoneAgent`／`TaskStore` 鄰接重複重驗及 `OpenAICompatibleClient` 鄰接重複 egress 重驗 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -29,8 +29,8 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 | 驗收層級 | 狀態 | 已知證據與限制 |
 |---|---|---|
-| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 23 套件 **311/311 PASS**、不可變候選映像 17 個 Web 適用套件 **254/254 PASS**（排除 2 個入庫專用 `v2_models` 套件，已於工作樹驗證），另以 3 份既有保存答案快照離線重播全數通過且 3 類注入錯值／無效引用／無證據因果均攔截；仍保留歷史 1 項舊 Mock 預期 FAIL |
-| 內部真實 RAG／模型／來源 | PARTIAL | 本輪於已部署映像執行 4 題配對暨獨立未見題實測（同源比較、RSRP 概念、WiFi 排查、DEV-B200 量產證據未見題）：Prompt tokens 降 29%～45%、引用修訂模型耗時降 43%、明確領域與未見題均降至 1 次實體呼叫（`semantic_planner=not_needed`）；仍非 Owner 真人登入驗收 |
+| 離線單元／固定回歸 | PARTIAL | 本輪工作樹 30 套件 **400/400 PASS**、不可變候選映像 20 個 Web 適用套件 **285/285 PASS**（另 4 個 Control／Worker／Export 專用套件已於工作樹全數通過），涵蓋帳號／角色／部門隔離、請求中停用撤權、權威異常、快取／舊 Session 與單次語意權杖安全驗證；仍保留歷史 1 項舊 Mock 預期 FAIL |
+| 內部真實 RAG／模型／來源 | PARTIAL | 本輪採零模型真實權威配對實測（真實 Qdrant＋真實 CSIT HTTPS＋真實 PolicyFence DB，0 次 LLM 呼叫）：跨主機 HTTP 呼叫下降 **50.0%～59.0%**（含真人 `source_context` 雙重驗證消除）、`source_policy_check` 耗時下降 **61.0%～68.1%**、零模型總耗時縮短 **32.3%～48.6%**，並於部署後不可變映像覆驗一致；仍非 Owner 真人登入驗收 |
 | 真人登入 UI | PARTIAL（Owner 歷史回報） | 正確主機名稱的嚴格 TLS／匿名登入流程已 PASS；工具無既有合法登入 Session，最新完整真人問答／延伸／原文仍 NOT_RUN，不能再歸因網站憑證故障 |
 | 跨帳號／跨角色／跨部門及實際撤權 | NOT_RUN | 合成 ACL／撤權及當前負向授權證據存在，完整合法身分矩陣及撤權流程未完成 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
@@ -38,7 +38,26 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-23 P1 Prompt 與共用規則瘦身（目前優先）
+## 2026-12-24 P2 單請求 ACL 權限查詢去重（目前優先）
+
+證據 ID：`KM-QA-20261224-P2-ACL-DEDUP`。本輪僅針對既有真人請求紀錄中查明的重複 ACL 查詢位置進行單請求內安全等價去重（修改 [knowledge_access.py](src/knowledge_access.py)、[central_identity.py](src/central_identity.py)、[openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[catalog.py](src/zone_pages/catalog.py)、[agent.py](src/zone_pages/agent.py) 與 [test_query_performance.py](tests/knowledge_access/test_query_performance.py)）；不調整 Prompt、模型、引用驗證、檢索策略、資料與索引，不建立跨請求或 TTL 快取。
+
+- **定位之重複來源與安全等價去重**：
+  1. **`source_context` 雙重 `central_km_access`**：原 `source_context()` 入口與每次 `verify()` 皆連續呼叫 `validate_entry_claims()`（內含 `central_client().verify()`）與 `authority_client().verify()`，對同一 CSIT 端點與同一身分發起 2 次完全相同 HTTPS 請求。改為先執行 `authority_client().verify()`，再以同請求、同 `base_url`、同 `Principal` 之單次同步權杖 `_central_verified`（`finally` 重置、消費一次即清空）消除 `central_identity.authorize()` 內之重複 HTTP 呼叫，其餘 `principal_from_session`、`instance_policy`、`policy_receipt` 與 Control DB `km_users` 檢查完全保留。
+  2. **`ZoneCatalog.documents()`／`search()` 同來源 3 次檢查**：`documents()` 改採進出口各一次主體圍欄（`verify_subject`）與每份唯一文件一次新鮮 `access-policy`＋`PolicyFence` 檢查，於 `register_payload()` 確認完整 payload `ResourceRef` 一致後省去同文件第二次 `require()`；`search()` 剛執行完 `documents()` 時省去立即重複的第三次 `require()`（仍驗證 `_compile_revision`），並於 `ToolExecutor` 確定執行出口 `revalidate()` 時避免重複的背靠背 `revalidate()`（直接呼叫 `search()` 維持原有出口重驗）。
+  3. **`ZoneAgent`／`OpenAICompatibleClient`／`TaskStore`／`revalidate_result` 鄰接重複與批次化**：新增 `AccessContext.revalidate(extra_sources=())` 與 `require_all()`（沿用進出口主體圍欄＋逐一新鮮來源政策檢查，原 `require()` 零快取契約不變），消除 `agent.py` 區塊迴圈重複與 `TaskStore.save()`／`revalidate_result()` 重複主體查核；並以單次上下文綁定權杖 `egress_verified()` 消除送往模型前與 `OpenAICompatibleClient.chat()` 之鄰接重複 `revalidate()`（重試或備援仍強制新鮮重驗）。
+- **受控安全驗證**：新增 5 項測試涵蓋同帳號／異帳號隔離、跨角色與跨部門隔離、掃描與執行中停用撤權、權威異常 Fail-Closed、來源世代變更、快取／舊 Session 與單次語意權杖消費；工作樹 30 套件 **400/400 PASS**、不可變候選映像 20 個 Web 適用套件 **285/285 PASS**。
+
+| 零模型真實權威配對實測（真實 Qdrant＋真實 CSIT HTTPS＋真實 PolicyFence DB，0 次 LLM） | 跨主機 HTTP（`m2m_headers`，前 → 後） | `central_km_access`（次／ms） | `csit_source_policy`（次／ms） | `source_policy_check` 耗時（前 → 後） | 零模型總耗時（前 → 後） |
+|---|---|---|---|---|---|
+| 雙查詢產品比較＋存讀（`bench_product_comparison_2q`） | **122 → 50（-59.0%）** | `57 (927.5ms) → 17 (259.9ms)` | `65 (564.5ms) → 33 (260.6ms)` | `2,481.2ms → 808.2ms`（**-67.4%**） | `6,273.5ms → 4,250.2ms`（**-32.3%**） |
+| 單查詢 WiFi 排查＋存讀（`bench_wifi_single_q`） | **52 → 25（-51.9%）** | `27 (420.7ms) → 13 (209.0ms)` | `25 (211.6ms) → 12 (99.3ms)` | `886.0ms → 345.9ms`（**-61.0%**） | `1,202.5ms → 687.0ms`（**-42.9%**） |
+| 三子查詢行動通訊＋存讀（`bench_mobile_multi_q`） | **112 → 49（-56.2%）** | `57 (882.6ms) → 25 (444.0ms)` | `55 (561.7ms) → 24 (192.6ms)` | `2,121.2ms → 675.9ms`（**-68.1%**） | `2,995.7ms → 1,540.6ms`（**-48.6%**） |
+| 真人 `source_context` 雙重驗證 10 次對照（`bench_owner_verify_10x`） | **20 → 10（-50.0%）** | `20 (1,045.7ms) → 10 (142.2ms)` | N/A | N/A | `1,046.6ms → 142.6ms`（**-86.4%**） |
+
+主 DEV 3030 已部署至 `READY`（Runtime SHA `38b4a70865c790585e703f9734c99a80fca48029`，health 200／restart 0、32 份 overlay、13 份既掛載靜態檔與 88 非目標容器指紋通過），並於部署後不可變映像覆驗零模型 Smoke Test，跨主機 HTTP 次數與上表完全一致（50／25／49／10）。Production、CSIT、Shared Identity、帳號、ACL 政策、資料與索引未異動。**第二階段仍為 PARTIAL**：尚待 Owner 真人登入 UI 複驗、完整跨帳號／角色／撤權矩陣與同部門產品原件正向驗收。
+
+## 2026-12-23 P1 Prompt 與共用規則瘦身（前輪保留）
 
 證據 ID：`KM-QA-20261223-P1-PROMPT-SLIM`。接續 P0 成果，本輪僅針對 [agent.py](src/zone_pages/agent.py) 與 [planning.py](src/zone_pages/planning.py) 進行 Prompt 瘦身、條件式規則注入、證據去重與 `semantic_planner` 限縮；不做 P2 ACL 去重、不換模型、不新增模型分流、不重建 RAG 或索引，維持 90 秒／最多 2 次實體模型呼叫上限與所有既有實質安全 Gate。
 
