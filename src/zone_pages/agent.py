@@ -154,6 +154,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             names=re.findall(r'[A-Za-z][A-Za-z0-9_.-]*',intro[1])
             if names and all(re.search(r'(?<![A-Za-z0-9])'+re.escape(name)+r'(?![A-Za-z0-9])',cited_text,re.I) for name in names):return False
         if line.rstrip().endswith((':','：')) and re.search(r'\b(?:is|are)(?: as follows)?$',text,re.I) and not quantity.search(text):return False
+        if line.rstrip().endswith((':','：')) and len(text)<=24 and not quantity.search(text) and not assertion.search(text) and not re.search(r'因果|導致|造成|因為|由於|證實|實測|量測|文件|報告|規格|門檻|模擬|放行',text):return False
         if text.endswith('如下') and not re.search(r'\d|為|是|有|不|無|支援|必須|應|能|has|is',text):return False
         if re.match(r'^\s*#{1,6}\s',line) or re.fullmatch(r'\s*\*\*[^*\n]+\*\*\s*',line):
             # A nominal section label organises claims; an assertion or a
@@ -362,6 +363,19 @@ def citation_check(reply, passages):
     condition_flags=input_condition_flags(main,passages)
     if condition_flags:checked['status']='insufficient';checked['flagged']+=condition_flags
     return checked
+
+
+def _strip_general_retrieval_leak(text, question, passages):
+    """Remove paragraphs in MODE:GENERAL that mention unasked enterprise models or discarded passages."""
+    from .relevance import model_identifiers
+    unasked={m for p in (passages or []) for m in model_identifiers(passage_evidence(p))}-set(model_identifiers(question))
+    leak_cue=re.compile(r'本輪提供的資料|提供的資料(?:僅|只|未|並未)|現有(?:知識庫)?資料(?:僅|只|未|並未)|上述資料(?:僅|只|未|並未)')
+    kept=[]
+    for para in re.split(r'\n[ \t]*\n',(text or '').strip()):
+        if not para.strip():continue
+        if (unasked and set(model_identifiers(para))&unasked) or leak_cue.search(para):continue
+        kept.append(para)
+    return '\n\n'.join(kept).strip() or (text or '').strip()
 
 
 def evidence_state(kind, answer=''):
@@ -635,7 +649,7 @@ class ZoneAgent:
         if product_analysis_detail or strategy['formula_detail']:system+='\n'+DERIVATION_FORMULA_RULE
         if allow_general:
             system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
-            system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，次行標示「模型一般知識，未經KM文件驗證」，不得混用無關企業引用、頁碼或摘要（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
+            system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，次行標示「模型一般知識，未經KM文件驗證」，不得混用無關企業引用、頁碼、未詢問的企業產品／型號或評論本輪提供資料（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
         if time_context:
             system+='\n系統時間（非文件證據）：'+json.dumps(time_context,ensure_ascii=False)
         if turns:
@@ -1106,6 +1120,7 @@ class ZoneAgent:
             if public_fallback and general_header:
                 general_generated=True
                 reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
+                reply=_strip_general_retrieval_leak(reply,question,passages)
                 if not reply.startswith('模型一般知識，未經KM文件驗證'):reply='模型一般知識，未經KM文件驗證。\n'+reply
                 retrieval.append({'status':'insufficient_for_answer_general_mode'})
             else:
@@ -1165,7 +1180,9 @@ class ZoneAgent:
             substantive=_substantive_flags(result['grounding'],main)
             if not substantive and (result['grounding'].get('summary') or {}).get('claims_cited'):
                 advisory=len(result['grounding'].get('flagged') or [])
-                result['grounding']['summary']['claims_advisory']=advisory
+                summary=result['grounding']['summary']
+                summary['claims_advisory']=advisory
+                summary['claims']=max(summary.get('claims_cited',0)+summary.get('claims_tool_data',0),summary.get('claims',0)-advisory)
                 result['grounding']['status']='source_referenced'
                 result['grounding']['flagged']=[]
         if formal_evidence_missing and passages:

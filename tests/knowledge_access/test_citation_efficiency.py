@@ -25,6 +25,15 @@ class HeaderRoles(unittest.TestCase):
         for label in ['Bias 99 V','設備已通過','Bias is valid']:
             self.assertTrue(citation_check('**'+label+'**\n\nBias 1.8 V。[S1]',[{'content':'Bias 1.8 V'}])['flagged'])
 
+    def test_short_structural_colon_leadin_is_not_counted_as_uncited_claim(self):
+        text='訊號強度正常不代表吞吐量一定正常。[S1]\n\n建議依下列順序排查：\n\n1. 確認頻寬設定。[S1]'
+        report=citation_check(text,[{'content':'訊號強度正常不代表吞吐量一定正常。確認頻寬設定。'}])
+        self.assertFalse(report['flagged'])
+        self.assertEqual(report['summary']['claims'],report['summary']['claims_cited'])
+        # Factual/numeric/causal colon lines remain strict claims
+        for bad in ('高溫導致設備失效：','Bias 99 V：','設備已通過：'):
+            self.assertTrue(citation_check(bad+'\n\n確認頻寬設定。[S1]',[{'content':'確認頻寬設定。'}])['flagged'],bad)
+
     def test_threshold_without_product_data_is_still_invalid(self):
         passages=[{'content':'Bias 1.8 V'},{'content':'假設門檻 2 V','evidence_kind':'user_condition'}]
         self.assertTrue(citation_check('未達本輪假設門檻 2 V。[S2]',passages)['flagged'])

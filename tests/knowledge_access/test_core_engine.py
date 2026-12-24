@@ -268,6 +268,21 @@ class GeneralSourceFallbackTests(unittest.TestCase):
         self.assertEqual(out['citations'],[]);self.assertNotIn('[S1]',out['answer_main'])
         self.assertEqual(out['grounding']['status'],'model_general_knowledge')
 
+    def test_general_fallback_strips_unasked_enterprise_model_leak_paragraphs(self):
+        self.hit['chunk']['content']='ORION-X17 與 NOVA-Y29 模擬數據表；SINR、RSRP、RSRQ 未量測不得推算。'
+        self.model.return_value=(
+            'MODE:GENERAL\n模型一般知識，未經KM文件驗證。\n\n'
+            'RSRP 反映訊號強度，SINR 反映訊號與干擾雜訊比。\n\n'
+            '本輪提供的資料僅指出三者未量測，因此無法對 ORION-X17 或 NOVA-Y29 作實際評比。'
+        )
+        with patch.dict(os.environ,{'KM_GENERAL_KNOWLEDGE_ENABLED':'1'}):
+            out=ZoneAgent(self.catalog,self.model).answer(task_id='t3',zone_label='行動通訊知識專區',zone_names=['行動通訊知識專區'],
+                question='RSRP 與 SINR 分別代表什麼？',history=[],owner={},file_records={},emit=lambda e:None)
+        self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+        self.assertIn('RSRP 反映訊號強度',out['answer_main'])
+        self.assertNotIn('ORION-X17',out['answer_main']);self.assertNotIn('NOVA-Y29',out['answer_main'])
+        self.assertNotIn('本輪提供的資料',out['answer_main']);self.assertEqual(out['citations'],[])
+
     def test_mode_switch_off_rejects_cached_general_answer(self):
         value={'task_id':'t','owner':{},'status':'completed','answer_main':'unverified','evidence_summary':{'answer_kind':'general_knowledge'}}
         store=TaskStore(rag_fixtures.Redis());store.save('t',value)
