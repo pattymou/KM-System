@@ -59,9 +59,11 @@ class CoreEngineTests(unittest.TestCase):
         self.assertEqual(value['date_start'],'2026-12-10');self.assertTrue(value['inherited_from_previous'])
 
     def test_public_topics_use_existing_model_without_fake_citations(self):
-        self.model.return_value='這是通用概念說明。[S999]\n追問：延伸問題'
+        self.model.return_value='這是通用概念說明。[S999]\n追問：請比較 MLO 各模式延遲特性'
         for q in ['WiFi 7的MLO有哪些運作模式','5G Handover的基本原理','PON與DOCSIS有什麼差異']:
-            out=self.answer(q);self.assertIn('模型一般知識，未經KM文件驗證',out['answer_main'])
+            out=self.answer(q);self.assertNotIn('模型一般知識，未經KM文件驗證',out['answer_main'])
+            self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
+            self.assertEqual(out['extension']['followups'],['請比較 MLO 各模式延遲特性'])
             self.assertEqual(out['citations'],[]);self.assertNotIn('[S999]',out['answer_main'])
             self.assertEqual(out['grounding']['status'],'model_general_knowledge');self.assertEqual(out['grounding']['summary']['claims_cited'],0)
         self.assertNotIn('SENTINEL',str(self.model.call_args))
@@ -87,7 +89,7 @@ class CoreEngineTests(unittest.TestCase):
         self.assertEqual(out['evidence_summary']['answer_kind'],'general_knowledge')
         self.assertEqual(out['citations'],[]);self.assertNotIn('[S1]',out['answer_main'])
         self.assertEqual(out['grounding']['status'],'model_general_knowledge')
-        self.assertIn('模型一般知識，未經KM文件驗證',out['answer_main'])
+        self.assertNotIn('模型一般知識，未經KM文件驗證',out['answer_main'])
 
     def test_general_concept_with_throughput_and_relation_does_not_force_numeric_or_graph(self):
         planner=Mock(side_effect=AssertionError('general concept must not spend classifier call'))

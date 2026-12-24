@@ -74,28 +74,38 @@ def history_context(store, body, owner, zone):
     selected = []
     ids = list(dict.fromkeys(t.task_id for t in body.history if t.role == 'assistant' and t.task_id))[-8:]
     remaining = 6000  # conservative UTF-8/character bound inside the existing model budget
+    access = current_access()
     for task in reversed(ids):
+        before_deps = set(access.dependencies)
         try:
             refs=TaskReferences(store.redis,owner,zone)
             if store.redis.get('zonepages:taskref:'+task) and refs.get(task) is None:continue
             value = store.get(task, owner=owner, context_only=True)
         except AccessDenied as exc:
+            access.dependencies.intersection_update(before_deps)
             if document_reference(body.question) or any(x in str(exc) for x in ('SUBJECT', 'CENTRAL', 'SYSTEM_ACCESS')):
                 raise
             break
         if not value or value.get('_authority_zone') != zone or value.get('status') != 'completed':
+            access.dependencies.intersection_update(before_deps)
             continue
         if value.get('conversation_id') != body.conversation_id:
+            access.dependencies.intersection_update(before_deps)
             continue
         # A pronoun applies to the current thread, not every older subject.
         if selected and not continues_question(selected[-1].get('question',''),value):
+            access.dependencies.intersection_update(before_deps)
             break
         # Explicit topic changes do not pull unrelated old answers into the prompt.
-        if resets_context(body.question,value):continue
+        if resets_context(body.question,value):
+            access.dependencies.intersection_update(before_deps)
+            continue
         followup=continues_question(body.question,value)
         if not followup:
+            access.dependencies.intersection_update(before_deps)
             break
         if remaining < 300:
+            access.dependencies.intersection_update(before_deps)
             break
         question = value.get('question', '')[:500]
         answer = value.get('answer_main', '')[:min(1400, remaining-500)]

@@ -640,16 +640,18 @@ class TaskStore:
                 if not -5<=(datetime.now(timezone.utc)-checked).total_seconds()<=60:raise AccessDenied('KM_LIVE_RESULT_EXPIRED')
         value=revalidate_result(value)
         if value.get('extension') and not str(value.get('stop_reason','')).startswith('clarification'):
-            value['extension']={**value['extension'],'followups':novel_followups(
+            is_general=value.get('evidence_summary',{}).get('answer_kind')=='general_knowledge' or (value.get('grounding') or {}).get('status')=='model_general_knowledge'
+            followups=novel_followups(
                 value['extension'].get('followups',[]),value.get('question',''),[],
-                answer=value.get('answer_main',''),evidence=value.get('_authority_passages',[]))}
+                answer=value.get('answer_main',''),evidence=None if is_general else value.get('_authority_passages',[]))
+            if is_general:followups=[f for f in followups if not re.search(r'\[S\d+\]|《[^》]+》',f)]
+            value['extension']={**value['extension'],'followups':followups}
         return value
 
 
 class _GeneralStreamEmitter:
     """Bounded streaming sanitizer for verified pure-general-knowledge answers."""
 
-    _PREFIX = '模型一般知識，未經KM文件驗證。\n\n'
     _FOOTER = '\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
     _FOLLOWUP_RE = re.compile(r'\n[ \t]*追問[:：]')
     _LINK_RE = re.compile(r'\[([^]\n]+)\]\(https?://[^)]+\)')
@@ -682,16 +684,14 @@ class _GeneralStreamEmitter:
             elif text[close + 1:close + 2] == '(' and text.find(')', close + 2) < 0:
                 hold = min(hold, last_open)
         tail_nl = text.rfind('\n')
-        if tail_nl >= 0 and len(text) - tail_nl <= 6:
+        if tail_nl >= 0 and len(text) - tail_nl <= 8:
             hold = min(hold, tail_nl)
         return text[:hold], text[hold:]
 
     def _send(self, text: str) -> None:
         if not text:
             return
-        if not self.emitted:
-            self._emit({'type': 'delta', 'text': self._PREFIX})
-            self.emitted = True
+        self.emitted = True
         self._emit({'type': 'delta', 'text': text})
 
     def feed(self, piece: str) -> None:
@@ -699,7 +699,7 @@ class _GeneralStreamEmitter:
             return
         self._buf += piece
         if not self._started:
-            # Wait briefly until leading MODE:GENERAL / duplicate header can be stripped cleanly.
+            # Wait briefly until leading MODE:GENERAL / legacy header can be stripped cleanly.
             if len(self._buf) < 36 and '\n' not in self._buf:
                 return
             cleaned = re.sub(r'^\s*MODE:GENERAL\s*', '', self._buf)
@@ -754,7 +754,8 @@ class ZoneAgent:
 不使用文件引用、頁碼、來源名稱、網址或 [S] 編號。不猜當前日期；需要時採提供的系統時間。
 以繁體中文直接回答重點，簡單問題只給必要內容；複雜分析才補充細節，避免重複結論、數值與來源說明。明確區分可能隨版本不同的細節。
 精確條文、規格版本、認證要求及數值限制若未經權威來源核對，不能聲稱已驗證；說明需核對權威來源。
-沒有把握就明說，不假造。請勿輸出查詢規劃或 JSON。"""
+沒有把握就明說，不假造。請勿輸出查詢規劃或 JSON。
+完成主要回答後，若有實際價值的延伸方向，另起一行以「追問：」列出 1–3 項（用「｜」分隔、使用者可直接提問或點選送出、不重複原題、不寫邀請句、無新方向才省略）。"""
         messages=[{'role':'system','content':prompt+'\n系統時間：'+json.dumps(plan['time_context'],ensure_ascii=False)},
                   {'role':'user','content':plan['public_question']}]
         from .planning import select_reasoning_effort
@@ -786,19 +787,22 @@ class ZoneAgent:
         else:
             with reasoning_effort(effort):
                 reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
-        main,_=split_followups(reply)
+        main,raw_followups=split_followups(reply)
         if not main.strip():
             if streamed:
                 emit({'type':'reset'})
             result=self._simple(task_id,owner,question,plan,executor,'模型未提供可用的一般技術回答，請稍後再試。','status','model_unavailable',started,emit)
             result['generation_status']='unavailable';return result
         main=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',main))
+        main=re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*','',main)
         if discarded_passages:main=_strip_general_retrieval_leak(main,question,discarded_passages)
-        main=re.sub(r'\[([^]\n]+)\]\(https?://[^)]+\)',r'\1',main)
-        text=main if main.lstrip().startswith('模型一般知識，未經KM文件驗證') else '模型一般知識，未經KM文件驗證。\n\n'+main
+        main=re.sub(r'\[([^]\n]+)\]\(https?://[^)]+\)',r'\1',main).strip()
+        text=main
         if plan['mixed']:text+='\n\n企業資料部分僅能依當前來源授權與證據查詢，未以模型知識推論。'
         text+='\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
+        followups=[f for f in novel_followups(raw_followups,question,[],answer=main,evidence=None) if not re.search(r'\[S\d+\]|《[^》]+》',f)]
         result=self._simple(task_id,owner,question,plan,executor,text,'general_knowledge','general_knowledge_unverified',started,emit,already_streamed=streamed)
+        result['extension']['followups']=followups
         result['generation_status']='completed';result['grounding']=evidence_state('model_general_knowledge',main)
         result['evidence_summary']['general_knowledge']=True
         if streamed:result['evidence_summary']['streamed_general_knowledge']=True
@@ -838,7 +842,7 @@ class ZoneAgent:
         if product_analysis_detail or strategy['formula_detail']:system+='\n'+DERIVATION_FORMULA_RULE
         if allow_general:
             system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
-            system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，次行標示「模型一般知識，未經KM文件驗證」，不得混用無關企業引用、頁碼、未詢問的企業產品／型號或評論本輪提供資料（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
+            system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，直接回答一般技術重點，不得混用無關企業引用、頁碼、未詢問的企業產品／型號或評論本輪提供資料（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
         if time_context:
             system+='\n系統時間（非文件證據）：'+json.dumps(time_context,ensure_ascii=False)
         if turns:
@@ -1325,8 +1329,8 @@ class ZoneAgent:
             if public_fallback and general_header:
                 general_generated=True
                 reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
+                reply=re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*','',reply)
                 reply=_strip_general_retrieval_leak(reply,question,passages)
-                if not reply.startswith('模型一般知識，未經KM文件驗證'):reply='模型一般知識，未經KM文件驗證。\n'+reply
                 retrieval.append({'status':'insufficient_for_answer_general_mode'})
             else:
                 reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
@@ -1363,7 +1367,8 @@ class ZoneAgent:
         text = "\n".join(passages[int(c["ref"][1:]) - 1]["content"] for c in cited)
         docs = [c for c in cited if c["publisher"] not in {"使用者上傳","本輪使用者條件"}]
         access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
-        followups=novel_followups(followups,question,history+([previous] if previous else []),answer=main,evidence=passages)
+        followups=novel_followups(followups,question,history+([previous] if previous else []),answer=main,evidence=None if general_generated else passages)
+        if general_generated:followups=[f for f in followups if not re.search(r'\[S\d+\]|《[^》]+》',f)]
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   '_retrieval_question':asked[:2000],
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,

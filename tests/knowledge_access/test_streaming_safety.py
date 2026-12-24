@@ -349,13 +349,17 @@ class GeneralStreamingAndEnterpriseProgressTests(unittest.TestCase):
         pending = progress.read(self.redis, "t-gen", self.owner, 0)
         safe = routes._safe_pending_events(self.redis, "t-gen", pending["events"])
         streamed_text = "".join(e["text"] for e in safe if e["type"] == "delta")
-        self.assertIn("模型一般知識，未經KM文件驗證。", streamed_text)
+        self.assertNotIn("模型一般知識，未經KM文件驗證", streamed_text)
+        self.assertNotIn("模型一般知識，未經KM文件驗證", result["answer_main"])
+        self.assertEqual(result["grounding"]["status"], "model_general_knowledge")
+        self.assertEqual(result["evidence_summary"]["answer_kind"], "general_knowledge")
         self.assertIn("RSRP 是參考訊號接收功率", streamed_text)
         self.assertIn("3GPP", streamed_text)
         self.assertNotIn("MODE:GENERAL", streamed_text)
         self.assertNotIn("[S1]", streamed_text)
         self.assertNotIn("https://example.test", streamed_text)
         self.assertNotIn("追問：", streamed_text)
+        self.assertEqual(result["extension"]["followups"], ["RSRQ 和 SINR 有何不同？"])
 
         # Kill-switch KM_GENERAL_STREAMING_ENABLED=0 disables streaming cleanly.
         calls.clear()
@@ -694,6 +698,56 @@ class GeneralStreamingAndEnterpriseProgressTests(unittest.TestCase):
             ev = asyncio.run(routes.zone_events("mobile", tid, SimpleNamespace(), 0))
             self.assertTrue(ev["done"])
             self.assertTrue(any(e.get("type") == "reset" for e in ev["events"]))
+
+    def test_discarded_prior_enterprise_history_does_not_block_pure_general_streaming(self):
+        # Reproduce exact Owner UAT scenario: prior turn in same conversation had enterprise sources,
+        # next turn is an independent pure general knowledge question (continues_question == False).
+        doc_id = str(uuid.uuid4())
+        rev = f"{doc_id}:v1"
+        key = f"col:{rev}"
+        grant = ResourceGrant(key, rev, "shared", "", True, True, True, "pv1")
+        ctx = AccessContext(subject(), lambda p: True, lambda p, k, r: grant if k == key else None, permissions=Permissions(False, "user"))
+        cid = str(uuid.uuid4())
+        prior_tid = str(uuid.uuid4())
+        new_tid = str(uuid.uuid4())
+        with knowledge_scope(ctx):
+            ctx.require(key, rev)
+            TaskStore(self.redis).save(prior_tid, {
+                "task_id": prior_tid,
+                "owner": self.owner,
+                "status": "completed",
+                "question": "請以一般技術知識說明 RSRP、RSRQ、SINR 的差異及其與吞吐量的關係，不需要查詢企業內部文件。",
+                "answer_main": "舊版企業回答",
+                "_authority_zone": "行動通訊知識專區",
+                "_authority_sources": [[key, rev]],
+                "conversation_id": cid,
+            })
+
+        fresh_ctx = AccessContext(subject(), lambda p: True, lambda p, k, r: grant if k == key else None, permissions=Permissions(False, "user"))
+        calls = []
+        chunks = ["RSRP 是參考訊號接收功率，", "SINR 代表訊號干擾雜訊比。\n追問：請比較不同頻寬對 5G 吞吐量的影響"]
+        complete = self._streaming_complete(chunks, on_call=lambda kind, _: calls.append(kind))
+        body = routes.AgentBody(
+            question="請以一般技術知識說明 RSRP、RSRQ、SINR 的差異及其與吞吐量的關係，不需要查詢企業內部文件。",
+            conversation_id=cid,
+            request_id=str(uuid.uuid4()),
+            history=[routes.Turn(role="assistant", task_id=prior_tid, content="")],
+        )
+        progress.register(self.redis, new_tid, self.owner)
+        with knowledge_scope(fresh_ctx), \
+                patch.object(routes, "_redis", return_value=self.redis), \
+                patch.object(routes, "_catalog", return_value=Mock()), \
+                patch.object(routes, "_complete", return_value=complete):
+            routes._run(new_tid, "行動通訊知識專區", ["行動通訊知識專區"], body, self.owner, {})
+
+        self.assertEqual(calls, ["stream"])
+        self.assertEqual(progress.stream_mode(self.redis, new_tid), "pure_general_knowledge")
+        with knowledge_scope(fresh_ctx):
+            saved = TaskStore(self.redis).get(new_tid, owner=self.owner)
+        self.assertEqual(saved["status"], "completed")
+        self.assertEqual(saved["extension"]["followups"], ["請比較不同頻寬對 5G 吞吐量的影響"])
+        self.assertNotIn("模型一般知識，未經KM文件驗證", saved["answer_main"])
+        self.assertEqual(fresh_ctx.dependencies, set())
 
 
 if __name__ == "__main__":

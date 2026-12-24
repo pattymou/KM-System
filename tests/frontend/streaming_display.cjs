@@ -60,7 +60,7 @@ fs.mkdirSync(out, { recursive: true, mode: 0o700 });
         if (mode === 'general_stream') {
           eventStep += 1;
           if (eventStep === 1) {
-            return route.fulfill({ json: { events: [{ type: 'delta', text: '模型一般知識，未經KM文件驗證。\n\nRSRP 是參考訊號接收功率，' }], next: 1, done: false } });
+            return route.fulfill({ json: { events: [{ type: 'delta', text: 'RSRP 是參考訊號接收功率，' }], next: 1, done: false } });
           }
           if (eventStep === 2) {
             return route.fulfill({ json: { events: [{ type: 'delta', text: 'RSRQ 反映訊號品質，SINR 反映訊雜比。' }], next: 2, done: false } });
@@ -89,9 +89,11 @@ fs.mkdirSync(out, { recursive: true, mode: 0o700 });
               status: 'completed',
               question: currentTask.question,
               conversation_id: currentTask.conversation_id,
-              answer_main: '模型一般知識，未經KM文件驗證。\n\nRSRP 是參考訊號接收功率，RSRQ 反映訊號品質，SINR 反映訊雜比。',
+              answer_main: 'RSRP 是參考訊號接收功率，RSRQ 反映訊號品質，SINR 反映訊雜比。\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。',
               citations: [],
-              grounding: { status: 'model_general_knowledge', summary: { claims: 0, claims_cited: 0 }, flagged: [] },
+              evidence_summary: { answer_kind: 'general_knowledge', general_knowledge: true },
+              extension: { related: '', followups: ['請說明頻寬與 MIMO 層數如何影響 5G 吞吐量', '請比較 LTE 與 5G NR 的 SINR 判讀差異'] },
+              grounding: { status: 'model_general_knowledge', summary: { claims: 2, claims_cited: 0, claims_general_knowledge: 2 }, flagged: [{ kind: 'model_general_knowledge', text: '模型一般知識，未經KM文件驗證' }] },
             },
           });
         }
@@ -144,9 +146,17 @@ fs.mkdirSync(out, { recursive: true, mode: 0o700 });
   });
   const liveMidText = await page.locator('#agent-wait .live-text').textContent();
   assert(liveMidText.includes('RSRP 是參考訊號接收功率'), 'Expected live progressive chunk in #agent-wait .live-text');
+  assert(!liveMidText.includes('模型一般知識，未經KM文件驗證'), 'Body must not show legacy prefix during streaming');
+  assert(await page.locator('#agent-wait .live-source').isVisible(), 'Expected subtle footer during streaming');
+  assert.equal((await page.locator('#agent-wait .live-source').textContent()).trim(), '知識來源：AI 一般知識');
   await page.waitForFunction(() => !document.querySelector('#agent-wait'));
-  const finalGenText = await page.locator('#conversation').innerText();
-  assert(finalGenText.includes('SINR 反映訊雜比'), 'Expected final rendered answer');
+  const finalBodyText = await page.locator('.message.assistant.markdown').last().innerText();
+  assert(finalBodyText.includes('SINR 反映訊雜比'), 'Expected final rendered answer');
+  assert(!finalBodyText.includes('模型一般知識，未經KM文件驗證'), 'Final answer body must not show legacy prefix');
+  const sourceNote = await page.locator('.qa-source-note').last().textContent();
+  assert.equal(sourceNote.trim(), '知識來源：AI 一般知識');
+  const followupBtns = await page.locator('.qa-extension .followup').allTextContents();
+  assert.equal(followupBtns.length, 2, 'Expected general knowledge follow-up buttons');
   assert(eventsCalls.length >= 2, 'Expected incremental /events polling');
 
   // 2. Mid-stream reset clears partial text and renders error cleanly

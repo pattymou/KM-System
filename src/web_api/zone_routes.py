@@ -296,10 +296,16 @@ class AgentBody(BaseModel):
 
 
 def _previous_answer(store,body,owner,zone_label):
+    from ..knowledge_access import current_access
+    access=current_access()
     for turn in reversed(body.history[-6:]):
         if turn.role=='assistant' and turn.task_id:
+            before_deps=set(access.dependencies)
             value=store.get(turn.task_id,owner=owner)
-            return value if value and value.get('_authority_zone')==zone_label and value.get('status')=='completed' and continues_question(body.question,value) else None
+            if value and value.get('_authority_zone')==zone_label and value.get('status')=='completed' and continues_question(body.question,value):
+                return value
+            access.dependencies.intersection_update(before_deps)
+            return None
     return None
 
 

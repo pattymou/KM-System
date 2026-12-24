@@ -47,7 +47,7 @@
       state.conversation=turns();return state.conversation;
     }
     function pending(){return record?.turns.find(t=>['sending','pending'].includes(t.status));}
-    function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div><div class="live-text markdown" style="white-space:pre-wrap"></div></div>');}
+    function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div><div class="live-text markdown" style="white-space:pre-wrap"></div><p class="qa-source-note live-source" hidden style="font-size:12px;color:var(--muted,#aabfc7);margin:6px 0 0">知識來源：AI 一般知識</p></div>');}
     const phaseText=label=>/修訂/.test(label||'')?'正在修訂與驗證引用':/檢查|驗證/.test(label||'')?'正在驗證依據':/生成一般技術/.test(label||'')?'正在生成一般技術回答':/分析|生成/.test(label||'')?'正在 AI 分析':/搜尋|查詢|引用|規劃/.test(label||'')?'正在查詢資料':'正在辨識問題';
     function offerRetry(turn){
       turn.recovery='missing_reference';turn.status='failed';
@@ -64,7 +64,7 @@
         if(recover&&!turn.task_id){try{const reference=await api('/api/wifi8/conversations/'+record.id+'/requests/'+turn.request_id);if(!valid(token))return;turn.task_id=reference.task_id;turn.status='pending';persist();}catch(error){if(error.status===404)throw Object.assign(new Error(missingReference),{terminal:true,recovery:'missing_reference'});throw error;}}
         if(!turn.task_id){const submitted=await api('/api/wifi8/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody(turn))});if(!valid(token))return;turn.task_id=submitted.task_id;turn.status='pending';persist();}
         let failures=0,streamCursor=0,streamRaw='',streamFailures=0,streamingActive=false;
-        const paintLive=()=>{const el=document.querySelector('#agent-wait .live-text');if(el)el.textContent=streamRaw;};
+        const paintLive=()=>{const el=document.querySelector('#agent-wait .live-text');if(el)el.textContent=streamRaw;const src=document.querySelector('#agent-wait .live-source');if(src)src.hidden=!streamRaw.trim();};
         for(let attempt=0;attempt<260;attempt++){
           if(!valid(token))return;
           if(streamingActive){
