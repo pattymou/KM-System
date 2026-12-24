@@ -47,7 +47,8 @@
       state.conversation=turns();return state.conversation;
     }
     function pending(){return record?.turns.find(t=>['sending','pending'].includes(t.status));}
-    function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div></div>');}
+    function waitBox(){const conversation=document.querySelector('#conversation');if(conversation&&!document.querySelector('#agent-wait'))conversation.insertAdjacentHTML('beforeend','<div id="agent-wait" class="message assistant"><div class="live-status" role="status">正在辨識問題…</div><div class="live-text markdown" style="white-space:pre-wrap"></div></div>');}
+    const phaseText=label=>/修訂/.test(label||'')?'正在修訂與驗證引用':/檢查|驗證/.test(label||'')?'正在驗證依據':/生成一般技術/.test(label||'')?'正在生成一般技術回答':/分析|生成/.test(label||'')?'正在 AI 分析':/搜尋|查詢|引用|規劃/.test(label||'')?'正在查詢資料':'正在辨識問題';
     function offerRetry(turn){
       turn.recovery='missing_reference';turn.status='failed';
       if(!record.draft)record.draft=turn.question;
@@ -57,26 +58,45 @@
       if(running)return;running=true;state.agentTask=turn.request_id;
       const token=epoch;const button=document.querySelector('#agent-submit');if(button)button.disabled=true;waitBox();
       let phase='正在辨識問題';const accepted=turn.accepted||Date.now(),metrics={poll_requests:0,front_wait_ms:0,render_ms:0};
-      const timer=setInterval(()=>{if(valid(token))paint(phase+' · 已等待 '+Math.floor((Date.now()-accepted)/1000)+' 秒');},1000);
+      const paintPhase=()=>{if(valid(token))paint(phase+' · 已等待 '+Math.floor((Date.now()-accepted)/1000)+' 秒');};
+      const timer=setInterval(paintPhase,1000);
       try{
         if(recover&&!turn.task_id){try{const reference=await api('/api/wifi8/conversations/'+record.id+'/requests/'+turn.request_id);if(!valid(token))return;turn.task_id=reference.task_id;turn.status='pending';persist();}catch(error){if(error.status===404)throw Object.assign(new Error(missingReference),{terminal:true,recovery:'missing_reference'});throw error;}}
         if(!turn.task_id){const submitted=await api('/api/wifi8/agent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody(turn))});if(!valid(token))return;turn.task_id=submitted.task_id;turn.status='pending';persist();}
-        let failures=0;
-        for(let attempt=0;attempt<100;attempt++){
+        let failures=0,streamCursor=0,streamRaw='',streamFailures=0,streamingActive=false;
+        const paintLive=()=>{const el=document.querySelector('#agent-wait .live-text');if(el)el.textContent=streamRaw;};
+        for(let attempt=0;attempt<260;attempt++){
           if(!valid(token))return;
+          if(streamingActive){
+            let ev;
+            try{metrics.poll_requests++;ev=await api('/api/wifi8/agent/'+encodeURIComponent(turn.task_id)+'/events?after='+streamCursor);streamFailures=0;}
+            catch(error){if(!valid(token))return;if(error.status&&error.status<500)throw error;if(++streamFailures>=3){streamingActive=false;}await new Promise(r=>setTimeout(r,400));continue;}
+            if(!valid(token))return;
+            streamCursor=typeof ev.next==='number'?ev.next:streamCursor;
+            for(const item of (ev.events||[])){
+              if(item.type==='tool'&&item.label){phase=phaseText(item.label);paintPhase();}
+              else if(item.type==='delta'&&typeof item.text==='string'){streamRaw+=item.text;phase='正在輸出一般技術回答';paintPhase();paintLive();}
+              else if(item.type==='reset'){streamRaw='';paintLive();}
+            }
+            if(ev.done){streamingActive=false;continue;}
+            if(Date.now()-accepted>100000)throw new Error('等待已逾90秒查詢預算；任務參照已保留，可重新整理確認結果。');
+            await new Promise(r=>setTimeout(r,350));
+            continue;
+          }
           let result;
           try{metrics.poll_requests++;result=await api('/api/wifi8/agent/'+encodeURIComponent(turn.task_id));failures=0;}
-          catch(error){if(!valid(token))return;if(error.status&&error.status<500)throw error;if(++failures>=3)throw error;phase='連線暫時中斷，正在重新確認任務';await new Promise(r=>setTimeout(r,1000));continue;}
+          catch(error){if(!valid(token))return;if(error.status&&error.status<500)throw error;if(++failures>=3)throw error;phase='連線暫時中斷，正在重新確認任務';paintPhase();await new Promise(r=>setTimeout(r,1000));continue;}
           if(!valid(token))return;
           if(!['pending','submitted'].includes(result.status)){
-            turn.status=result.status;turn.value=result;turn.error=result.status==='failed'?result.error:null;
-            if(result.status==='failed')throw Object.assign(new Error(result.error||'查詢失敗'),{terminal:true});
+            turn.status=result.status;turn.value=result;turn.error=(result.status==='failed'||result.status==='cancelled')?result.error:null;
+            if(result.status==='failed'||result.status==='cancelled')throw Object.assign(new Error(result.error||(result.status==='cancelled'?'查詢已取消':'查詢失敗')),{terminal:true});
             const renderStarted=performance.now(),el=document.querySelector('#agent-wait');if(el)el.outerHTML=output(result)+(adapter.feedback?.(result)||'');metrics.render_ms=Math.round((performance.now()-renderStarted)*100)/100;metrics.front_wait_ms=Date.now()-accepted;window.dispatchEvent(new CustomEvent('km-query-timing',{detail:metrics}));
             state.conversation=turns();persist();return;
           }
-          const label=result.phase||'';phase=/檢查|驗證/.test(label)?'正在驗證依據':/分析|生成/.test(label)?'正在分析':/搜尋|查詢|引用|規劃/.test(label)?'正在查詢資料':'正在辨識問題';
+          phase=phaseText(result.phase||'');paintPhase();
+          if(result.stream_mode==='pure_general_knowledge'&&streamFailures<3){streamingActive=true;continue;}
           if(Date.now()-accepted>100000)throw new Error('等待已逾90秒查詢預算；任務參照已保留，可重新整理確認結果。');
-          await new Promise(r=>setTimeout(r,1500));
+          await new Promise(r=>setTimeout(r,attempt===0?350:1500));
         }
         throw new Error('任務仍未完成；已保留任務參照，請重新整理確認。');
       }catch(error){if(!valid(token))return;if(error.recovery==='missing_reference'||[404,410].includes(error.status)){offerRetry(turn);error.message=missingReference;}else if(!turn.task_id&&error.status>=400&&error.status<500&&error.status!==408){turn.status='not_submitted';if(!record.draft)record.draft=turn.question;const input=document.querySelector('#agent-question');if(input&&!input.value)input.value=record.draft;}turn.error=error.message;if(error.terminal||[403,404,410].includes(error.status))turn.status='failed';persist();const el=document.querySelector('#agent-wait');if(el)el.outerHTML='<div class="message error" role="alert">'+escapeHtml(error.message)+'</div>';}

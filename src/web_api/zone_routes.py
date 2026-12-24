@@ -409,7 +409,8 @@ async def zone_events(zone: str, task_id: str, request: Request, after: int = 0)
         pending=progress.read(redis,task_id,owner,after)
         if pending is None:raise HTTPException(404,'task not found')
         safe=_safe_pending_events(redis,task_id,pending['events'])
-        return {'events':safe,'next':pending['next'],'done':False}
+        terminal=bool(pending.get('done') and any(e.get('type')=='done' and e.get('status') in {'failed','cancelled'} for e in pending['events']))
+        return {'events':safe,'next':pending['next'],'done':terminal}
     if result.get("owner") != owner or result.get('_authority_zone')!=label:
         raise HTTPException(status_code=404, detail="task not found")
     value = progress.read(redis, task_id, owner, after)
@@ -449,7 +450,10 @@ async def zone_result(zone: str, task_id: str, request: Request):
             if done.get('status')=='cancelled':return {'task_id':task_id,'status':'cancelled','error':'查詢已取消'}
             return {'task_id':task_id,'status':'failed','error':'查詢時間或模型預算已用完，請縮小範圍後重試。' if done.get('reason')=='budget' else '串流回應中途連線中斷，已清除未完整內容，請重新查詢。' if done.get('reason')=='stream_interrupted' else '來源權限、權威或查詢服務已失效，已停止查詢，請稍後重新確認。'}
         labels=[e['label'] for e in _safe_progress((pending or {}).get('events',[]))]
-        return {"task_id": task_id, "status": "pending",'phase':labels[-1] if labels else '辨識問題'}
+        out={"task_id": task_id, "status": "pending",'phase':labels[-1] if labels else '辨識問題'}
+        if progress.stream_mode(redis,task_id)=='pure_general_knowledge':
+            out['stream_mode']='pure_general_knowledge'
+        return out
     if value.get("owner") != owner or value.get('_authority_zone')!=label:
         raise HTTPException(status_code=404, detail="task not found")
     return {k: v for k, v in value.items() if k != "owner" and not k.startswith('_')}

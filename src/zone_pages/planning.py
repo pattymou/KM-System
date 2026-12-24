@@ -112,8 +112,8 @@ def response_strategy(question):
 
 
 ENTERPRISE_EXCLUSION = re.compile(
-    r'(?:不(?:需要|用|要|含|涉及|依賴|限於|查|針對)|無需|毋須|免)\s*(?:任何)?(?:公司|企業|內部|部門|特定)(?:的)?(?:個案|案例|資料|文件|報告|數據|實測|來源)'
-    r'|(?:without|no|not\s+(?:about|for|using|requiring))\s+(?:any\s+)?(?:company|corporate|enterprise|internal|department)\s+(?:cases?|data|documents?|reports?|files?|examples?)',
+    r'(?:不(?:需要|需|用|要|必|含|涉及|依賴|限於|查(?:詢)?|檢索|搜尋|參考|引用|使用|針對)|無需|毋須|免(?:於)?)\s*(?:查(?:詢)?|檢索|搜尋|翻查|比對|參考|引用|使用|依賴|涉及)?\s*(?:任何|本)?(?:公司|企業|內部|部門|特定|KM|知識庫){1,2}(?:的|之)?(?:個案|案例|資料|文件|檔案|報告|數據|實測|來源|紀錄|內容)'
+    r'|(?:without|no|not\s+(?:about|for|using|requiring)|do\s+not\s+(?:search|query|check|use|cite|reference))\s+(?:(?:search(?:ing)?|query(?:ing)?|check(?:ing)?|us(?:e|ing)|cit(?:e|ing)|referenc(?:e|ing))\s+)?(?:any\s+)?(?:(?:company|corporate|enterprise|internal|department)\s+){1,2}(?:cases?|data|documents?|reports?|files?|records?|examples?)',
     re.I,
 )
 GENERAL_DISTINCTION = re.compile(

@@ -638,6 +638,63 @@ class GeneralStreamingAndEnterpriseProgressTests(unittest.TestCase):
         socket.send_json.assert_not_called()
         self.assertFalse(any(k.startswith("zonepages:agent:result:") for k in self.redis.data))
 
+    def test_general_exclusion_verbs_and_stacked_modifiers_route_to_pure_general_streaming(self):
+        from src.zone_pages.planning import query_plan
+        # Owner UAT phrasing + general Chinese/English exclusion variants with verbs & stacked scope words
+        pure_cases = [
+            "請以一般技術知識說明 RSRP、RSRQ、SINR 的差異及其與吞吐量的關係，不需要查詢企業內部文件。",
+            "請說明 Wi-Fi 7 MLO 與吞吐量的關係，無需檢索公司內部報告。",
+            "Explain the differences between RSRP, RSRQ, and SINR and how they affect throughput without searching internal enterprise documents.",
+        ]
+        for q in pure_cases:
+            plan = query_plan(q, numeric_available=True, current_zone="mobile")
+            self.assertTrue(plan["general_allowed"], q)
+            self.assertTrue(plan["general_only"], q)
+            self.assertEqual(plan["tools"], ["general_knowledge"], q)
+            self.assertFalse(plan["numeric"], q)
+            self.assertFalse(plan["graph"], q)
+            self.assertEqual(plan["strategy"], "public_technical", q)
+
+        # Real enterprise queries and mixed/model-specific queries must NEVER bypass enterprise retrieval
+        enterprise_cases = [
+            "請查詢企業內部文件，說明 DEV-A100 與 DEV-B200 的 RSRP 與吞吐量。",
+            "不查企業內部文件，但請幫我比較 DEV-A100 與 DEV-B200 的實測數據。",
+            "請比較 A100 與 B200 的模擬報告數值。",
+        ]
+        for q in enterprise_cases:
+            plan = query_plan(q, numeric_available=True, current_zone="mobile")
+            self.assertFalse(plan["general_only"], q)
+            self.assertIn("qdrant", plan["tools"], q)
+
+    def test_zone_result_exposes_stream_mode_only_for_pure_general_and_signals_done_on_revoked_failure(self):
+        cid = str(uuid.uuid4())
+        body = routes.AgentBody(question="請說明 RSRP，不需查詢企業內部文件。", conversation_id=cid, request_id=str(uuid.uuid4()))
+        ref, _ = TaskReferences(self.redis, self.owner, "行動通訊專區").claim(body)
+        tid = ref["task_id"]
+        progress.register(self.redis, tid, self.owner)
+        emit = progress.Emitter(self.redis, tid)
+        emit({"type": "tool", "label": "生成一般技術回答"})
+
+        with patch.object(routes, "_redis", return_value=self.redis), \
+                patch.object(routes, "_identity", return_value={"sub": "owner-a", "instance_id": "da40"}), \
+                patch.object(routes, "_zone", return_value=("mobile", "行動通訊專區", ["行動通訊專區"])):
+            # Before stream_mode is tagged, enterprise/default pending result has NO stream_mode key
+            before = asyncio.run(routes.zone_result("mobile", tid, SimpleNamespace()))
+            self.assertEqual(before["status"], "pending")
+            self.assertNotIn("stream_mode", before)
+
+            # Once server tags pure_general_knowledge, pending result exposes stream_mode
+            emit({"type": "stream_mode", "mode": "pure_general_knowledge"})
+            after = asyncio.run(routes.zone_result("mobile", tid, SimpleNamespace()))
+            self.assertEqual(after.get("stream_mode"), "pure_general_knowledge")
+
+            # If task fails without TaskStore save (e.g. revocation), zone_events returns done=True so UI stops polling
+            emit({"type": "reset"})
+            emit.done("failed", reason="authority")
+            ev = asyncio.run(routes.zone_events("mobile", tid, SimpleNamespace(), 0))
+            self.assertTrue(ev["done"])
+            self.assertTrue(any(e.get("type") == "reset" for e in ev["events"]))
+
 
 if __name__ == "__main__":
     unittest.main()
