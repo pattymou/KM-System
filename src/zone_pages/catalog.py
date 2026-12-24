@@ -32,9 +32,11 @@ PER_SUBJECT = 3
 STOPWORDS = {"the", "and", "or", "vs", "of", "in", "to", "is", "are", "what", "which", "how", "for", "with", "on", "a", "an", "pass", "fail", "test", "report"}
 
 
-def _permitted(key, revision):
+def _permitted(key, revision, *, verify_subject=True):
     try:
-        current_access().require(key,revision)
+        access=current_access()
+        if verify_subject:access.require(key,revision)
+        else:access._require(key,revision,verify_subject=False)
         return True
     except AccessDenied as exc:
         if str(exc) in {'KM_SOURCE_ACCESS_DENIED','KM_DEPARTMENT_ACCESS_DENIED','KM_REPORT_NOT_PUBLISHED','KM_REPORT_VERSION_RETIRED'}:
@@ -137,7 +139,9 @@ class ZoneCatalog:
         return tuple(sorted(found))
 
     def documents(self, zone_names: list[str], fresh: bool = False) -> list[dict]:
-        current_access()  # no shared document/ACL cache; recheck authority on every read
+        access = current_access()  # no shared document/ACL cache; recheck authority on every read
+        if not access.verify_subject(access.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
         docs: dict[str, dict] = {}
         denied = set()  # Negative decisions only, for duplicate chunks in this read.
         for collection, _using, text_key, extra in self.sources:
@@ -147,14 +151,14 @@ class ZoneCatalog:
                 ident = identity(collection, p)
                 source_key = f"{collection}:{ident['revision_id']}"
                 try:
-                    current_access().register_payload(source_key, ident["revision_id"], p, ident["source_type"])
+                    access.register_payload(source_key, ident["revision_id"], p, ident["source_type"])
                 except (ValueError,TypeError): continue
                 except AccessDenied as exc:
                     if str(exc) == "KM_SOURCE_REFERENCE_INVALID": continue
                     raise
                 if source_key in denied:
                     continue
-                if source_key not in docs and not _permitted(source_key, ident["revision_id"]):
+                if source_key not in docs and not _permitted(source_key, ident["revision_id"], verify_subject=False):
                     denied.add(source_key)
                     continue
                 if not compilation_visible(source_key,ident['revision_id'],p):continue
@@ -164,8 +168,7 @@ class ZoneCatalog:
                     if not details: continue
                     p = details[0].payload or {}
                     if identity(collection,p)['revision_id'] != ident['revision_id'] or not compilation_visible(source_key,ident['revision_id'],p): continue
-                    current_access().register_payload(source_key,ident['revision_id'],p,ident['source_type'])
-                    current_access().require(source_key,ident['revision_id'])
+                    access.register_payload(source_key,ident['revision_id'],p,ident['source_type'])
                     ident = identity(collection,p)
                     d = docs[source_key] = {
                         "revision_id": ident["revision_id"], "family": ident["family"], "version_label": ident["version_label"], "source_type": ident["source_type"],
@@ -186,6 +189,8 @@ class ZoneCatalog:
                         d[field] = p[field]
                 if not d["keywords"] and p.get("keywords"):
                     d["keywords"] = list(p["keywords"])
+        if (docs or denied) and not access.verify_subject(access.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
         out = []
         for d in docs.values():
             d["document_role"] = TYPE_ZH.get(d["document_type"], "其他") if d["document_type"] else "其他"
@@ -240,12 +245,16 @@ class ZoneCatalog:
         return dict(_search_diagnostics.get() or {})
 
     # ---------- search ----------
-    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None, *, mode: str = 'semantic', documents: list[dict] | None = None) -> list[dict]:
+    def search(self, query: str, zone_names: list[str], top_k: int = 10, include_history: bool = False, filters: dict | None = None, *, mode: str = 'semantic', documents: list[dict] | None = None, _revalidated_by_caller: bool = False) -> list[dict]:
         _search_diagnostics.set({'status':'started','candidate_chunks':0,'relevant_chunks':0})
         if mode not in {'keyword','semantic','hybrid'}:raise ValueError('invalid search mode')
-        docs = {d["_source_key"]: d for d in (self.documents(zone_names) if documents is None else documents)}
+        if documents is None:
+            docs = {d["_source_key"]: d for d in self.documents(zone_names)}
+        else:
+            docs = {d["_source_key"]: d for d in documents}
+            if docs:
+                current_access().require_all([(d['_source_key'],d['revision_id']) for d in docs.values()])
         for d in docs.values():
-            current_access().require(d['_source_key'],d['revision_id'])
             if current_access().compilations.get((d['_source_key'],d['revision_id']))!=d.get('_compile_revision'):raise AccessDenied('KM_SOURCE_GENERATION_CHANGED')
         if not docs:
             _search_diagnostics.set({'status':'no_visible_documents','candidate_chunks':0,'relevant_chunks':0})
@@ -316,7 +325,8 @@ class ZoneCatalog:
         # All candidate documents were checked before reading. Recheck every
         # dependency after the bounded read, before any passage can leave it.
         # No policy/grant cache survives this call or a publication boundary.
-        current_access().revalidate()
+        if not _revalidated_by_caller:
+            current_access().revalidate()
         return spread(hits, query, top_k)
 
 

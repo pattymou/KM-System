@@ -514,16 +514,16 @@ class TaskStore:
 
     def save(self, task_id: str, value: dict) -> None:
         from dataclasses import asdict
-        for key,revision in value.get('_authority_sources',[]):current_access().require(key,revision)
-        value = {**value, "_authority_sources": value.get("_authority_sources", list(current_access().dependencies))}
-        if current_access().permissions is not None:
-            value = {**value, "_km_permissions": current_access().permissions.stamp}
+        access = current_access()
+        access.revalidate(extra_sources=value.get('_authority_sources', ()))
+        value = {**value, "_authority_sources": value.get("_authority_sources", list(access.dependencies))}
+        if access.permissions is not None:
+            value = {**value, "_km_permissions": access.permissions.stamp}
         value = {**value, "_authority_subject": subject_stamp(), "_authority_references":
-                 [[key, revision, asdict(ref)] for (key, revision), ref in current_access().references.items()
-                  if (key, revision) in current_access().dependencies]}
-        value['_authority_generations']=[[key,rev,version] for (key,rev),version in current_access().generations.items() if (key,rev) in current_access().dependencies]
-        current_access().revalidate()
-        value['_external_sharing']=[[key,fingerprint,version] for (key,fingerprint),version in current_access().external_dependencies.items()]
+                 [[key, revision, asdict(ref)] for (key, revision), ref in access.references.items()
+                  if (key, revision) in access.dependencies]}
+        value['_authority_generations']=[[key,rev,version] for (key,rev),version in access.generations.items() if (key,rev) in access.dependencies]
+        value['_external_sharing']=[[key,fingerprint,version] for (key,fingerprint),version in access.external_dependencies.items()]
         if value.get('kind')!='knowledge_catalog':value['timings']=snapshot()
         self.redis.set(self._key(task_id), json.dumps(value, ensure_ascii=False), ex=RESULT_TTL)
 
@@ -758,7 +758,7 @@ class ZoneAgent:
         diagnostic.update(status='attempted',attempted=True)
         try:
             from ..query_metrics import stage
-            with budget.completion_window(),stage('citation_repair_model'):
+            with budget.completion_window(),stage('citation_repair_model'),access.egress_verified():
                 candidate=self.complete(correction)
             budget.check();access.revalidate()
         except AccessDenied:raise
@@ -944,10 +944,11 @@ class ZoneAgent:
         queries=plan['queries'][:max(1,plan['max_searches']-1)] if fallback_slot else plan['queries']
         if 'qdrant' in plan['tools']:
             emit({'type':'tool','label':'搜尋專區文件'})
+            extra_kw={'_revalidated_by_caller':True} if isinstance(self.catalog,ZoneCatalog) else {}
             for query in queries:
                 budget.check()
                 try:
-                    found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],**({'documents':search_documents} if search_documents is not None else {})))
+                    found=executor.call('qdrant',{'query':query},lambda:self.catalog.search(query,zone_names,top_k=PASSAGES,include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],**({'documents':search_documents} if search_documents is not None else {}),**extra_kw))
                 except RuntimeError as exc:
                     if str(exc) not in {'KM_VECTOR_READ_FAILED','KM_KEYWORD_SCOPE_LIMIT'}:raise
                     retrieval.append({'status':'source_unavailable'});break
@@ -969,8 +970,9 @@ class ZoneAgent:
                 technical.extend(search_names(zone))
             if technical:
                 try:
+                    extra_kw={'_revalidated_by_caller':True} if isinstance(self.catalog,ZoneCatalog) else {}
                     found=executor.call('qdrant',{'query':asked},lambda:self.catalog.search(asked,technical,top_k=PASSAGES,
-                        include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],filters={'source_type':'DocumentLibraryFile'}))
+                        include_history=bool(HISTORY_WORDS.search(asked)),mode=plan['mode'],filters={'source_type':'DocumentLibraryFile'},**extra_kw))
                     rankings.append(found);hits=fuse_hits(rankings)
                     diagnostic=self.catalog.search_diagnostics() if callable(getattr(self.catalog,'search_diagnostics',None)) else {'status':'matched' if found else 'no_visible_match'}
                     retrieval.append({**diagnostic,'scope':'authorized_technical_product_evidence'})
@@ -981,7 +983,8 @@ class ZoneAgent:
         if len(matching)!=len(hits):
             retrieval.append({'status':'below_relevance','candidate_chunks':len(hits),'relevant_chunks':len(matching)})
         hits=matching
-        for hit in hits:access.require(hit['doc']['_source_key'],hit['doc']['revision_id'])
+        missing_hits=[(h['doc']['_source_key'],h['doc']['revision_id']) for h in hits if (h['doc']['_source_key'],h['doc']['revision_id']) not in access.dependencies]
+        if missing_hits:access.require_all(missing_hits)
         budget.check()
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"], '_source_key':h['doc']['_source_key'],
@@ -1014,8 +1017,8 @@ class ZoneAgent:
                 if key not in graph_docs: graph_docs[key] = {**doc, '_evidence_text':''}
                 graph_docs[key]['_evidence_text'] += '\n' + hit['chunk']['content']
             graph = executor.call('neo4j',{'query':asked},lambda:self.graph_search(asked, list(graph_docs.values())))
-            for passage in graph:
-                access.require(passage['_source_key'], passage['revision_id'])
+            if graph:
+                access.require_all([(p['_source_key'], p['revision_id']) for p in graph])
             trace.append({'tool':'query_graph', 'sources':len(graph)})
             passages = ([{**p,'evidence_kind':p.get('evidence_kind','graph_association')} for p in graph] + passages)[:PASSAGES]
         if file_records:
@@ -1087,9 +1090,6 @@ class ZoneAgent:
             main='\n\n'.join('[S'+str(i)+'] '+p['content'][:p.get('limit',MAX_PASSAGE_CHARS)] for i,p in enumerate(passages[:4],1))
             cited=[{'ref':'S'+str(i),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':p.get('evidence_kind','document_fact'),'source_reference':p.get('source_reference')} for i,p in enumerate(passages[:4],1)]
         elif passages and self.complete is not None:
-            access.revalidate()
-            for hit in hits:
-                access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
             emit({"type": "tool", "label": "讀取引用段落"})
             trace.append({"tool": "read_chunks"})
             budget.check()
@@ -1098,8 +1098,9 @@ class ZoneAgent:
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
             messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
+            access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
             from ..query_metrics import stage
-            with stage('answer_generation'):
+            with stage('answer_generation'), access.egress_verified():
                 reply = self.complete(messages)
             general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
             if public_fallback and general_header:
@@ -1141,9 +1142,7 @@ class ZoneAgent:
         trace.append({"tool": "check_grounding"})
         text = "\n".join(passages[int(c["ref"][1:]) - 1]["content"] for c in cited)
         docs = [c for c in cited if c["publisher"] not in {"使用者上傳","本輪使用者條件"}]
-        for hit in hits:
-            access.require(hit["doc"]["_source_key"], hit["doc"]["revision_id"])
-        access.revalidate()
+        access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
         followups=novel_followups(followups,question,history+([previous] if previous else []),answer=main,evidence=passages)
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   '_retrieval_question':asked[:2000],

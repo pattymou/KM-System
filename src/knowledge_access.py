@@ -99,17 +99,40 @@ class AccessContext:
         self.register(source_key, revision, ResourceRef(str(did), int(version), kind, payload.get("source_entity_id")))
 
     @measured('authority_acl')
-    def revalidate(self):
+    def revalidate(self, extra_sources=()):
         if not self.verify_subject(self.principal):
             raise AccessDenied("KM_SUBJECT_REVOKED")
         from .external_sharing import revalidate
         revalidate(self.external_dependencies)
-        for source_key, revision in tuple(self.dependencies):
+        targets = list(dict.fromkeys((*self.dependencies, *((k, r) for k, r in extra_sources))))
+        for source_key, revision in targets:
             self._require(source_key, revision, verify_subject=False)
         # Every source policy above is fresh. Fence revocation during the batch,
         # without fetching the same central identity again for each source.
-        if (self.dependencies or self.external_dependencies) and not self.verify_subject(self.principal):
+        if (targets or self.external_dependencies) and not self.verify_subject(self.principal):
             raise AccessDenied("KM_SUBJECT_REVOKED")
+
+    @measured('authority_acl')
+    def require_all(self, sources):
+        """Freshly authorize a batch of unique sources with entry/exit subject fencing."""
+        targets = list(dict.fromkeys((k, r) for k, r in sources))
+        if not self.verify_subject(self.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
+        grants = {}
+        for source_key, revision in targets:
+            grants[source_key, revision] = self._require(source_key, revision, verify_subject=False)
+        if targets and not self.verify_subject(self.principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
+        return grants
+
+    @contextmanager
+    def egress_verified(self):
+        """Mark one immediately-following model egress call as just-revalidated for this exact context."""
+        token = _egress_revalidated.set(self)
+        try:
+            yield
+        finally:
+            _egress_revalidated.reset(token)
 
     @measured('source_acl')
     def require(self, source_key: str, revision: str) -> ResourceGrant:
@@ -156,6 +179,23 @@ class AccessContext:
 
 
 _execution_check=ContextVar('km_source_execution_check',default=None)
+_egress_revalidated=ContextVar('km_egress_revalidated',default=None)
+_central_verified=ContextVar('km_central_verified',default=None)
+
+
+def consume_egress_verified(context: AccessContext) -> bool:
+    if _egress_revalidated.get() is context:
+        _egress_revalidated.set(None)
+        return True
+    return False
+
+
+def consume_central_verified(base_url: str, principal: Principal) -> bool:
+    entry = _central_verified.get()
+    if entry is not None and entry == (base_url, principal):
+        _central_verified.set(None)
+        return True
+    return False
 
 
 _context: ContextVar[AccessContext | None] = ContextVar("km_knowledge_access", default=None)
@@ -215,8 +255,10 @@ def revalidate_result(value):
     for key, revision, ref in value.get("_authority_references", []):
         current_access().register(key, revision, ResourceRef(**ref))
     generations={(key,revision):version for key,revision,version in value.get('_authority_generations',[])}
-    for source_key, revision in value.get("_authority_sources", []):
-        grant=current_access().require(source_key, revision)
+    sources=list(dict.fromkeys((source_key,revision) for source_key,revision in value.get("_authority_sources", [])))
+    grants=current_access().require_all(sources)
+    for source_key, revision in sources:
+        grant=grants[source_key, revision]
         if (source_key,revision) not in generations or generations[source_key,revision]!=grant.policy_version:
             raise AccessDenied('KM_CACHED_SOURCE_GENERATION_STALE')
     if value.get("_authority_userfiles"):
@@ -225,8 +267,8 @@ def revalidate_result(value):
             record = _user_file_store().get(value["owner"], file_id)
             if not record or record.get("sha256") != digest:
                 raise AccessDenied("KM_USER_FILE_REVOKED")
-    if not current_access().verify_subject(current_access().principal):
-        raise AccessDenied("KM_SUBJECT_REVOKED")
+        if not current_access().verify_subject(current_access().principal):
+            raise AccessDenied("KM_SUBJECT_REVOKED")
     return value
 
 
@@ -235,15 +277,18 @@ def source_context(identity):
     from .central_identity import principal_from_session
     from .csit_access import authority_client
     principal=principal_from_session(identity)
+    client=authority_client()
+    if not client.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
     registry=ControlRegistry.from_environment()
+    token=_central_verified.set((getattr(client,'base',None),principal))
     try:
         registry.validate_entry_claims(identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
     except ControlAuthorityUnavailable:
         raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
     except (KeyError,RuntimeError) as exc:
         raise AccessDenied('KM_SYSTEM_ACCESS_DENIED') from exc
-    client=authority_client()
-    if not client.verify(principal): raise AccessDenied('KM_SUBJECT_REVOKED')
+    finally:
+        _central_verified.reset(token)
     def resolve(who,key,revision):
         ref=context.references.get((key,revision))
         if ref is None: raise AccessDenied('KM_SOURCE_REFERENCE_REQUIRED')
@@ -251,9 +296,15 @@ def source_context(identity):
     def verify(who):
         from .km_control import ControlError
         try:
-            ControlRegistry.from_environment().validate_entry_claims(
-                identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
-            return who==principal_from_session(identity) and client.verify(who)
+            if who!=principal_from_session(identity) or not client.verify(who):
+                return False
+            tok=_central_verified.set((getattr(client,'base',None),who))
+            try:
+                ControlRegistry.from_environment().validate_entry_claims(
+                    identity['sub'],identity['instance_id'],identity['role'],identity['epoch'],identity)
+            finally:
+                _central_verified.reset(tok)
+            return True
         except ControlAuthorityUnavailable:
             raise AccessDenied('KM_SUBJECT_AUTHORITY_UNAVAILABLE') from None
         except AccessDenied as exc:

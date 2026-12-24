@@ -119,7 +119,10 @@ def principal_from_session(claims):
 def authorize(claims, instance=None):
     p=principal_from_session(claims)
     from .csit_access import central_client
-    if not central_client().verify(p): raise AccessDenied('KM_CENTRAL_ACCESS_DENIED')
+    from .knowledge_access import consume_central_verified
+    client=central_client()
+    if not consume_central_verified(getattr(client,'base',None),p):
+        if not client.verify(p): raise AccessDenied('KM_CENTRAL_ACCESS_DENIED')
     instances,receipt=instance_policy(p)
     if claims.get('policy_receipt')!=receipt: raise AccessDenied('KM_INSTANCE_POLICY_CHANGED')
     if instance is not None and instance not in instances:

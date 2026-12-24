@@ -148,8 +148,9 @@ class OpenAICompatibleClient:
         timeout=self.timeout
         if budget is not None:
             budget.check()
-            from ..knowledge_access import _context
-            if _context.get() is not None:_context.get().revalidate()
+            from ..knowledge_access import _context, consume_egress_verified
+            ctx=_context.get()
+            if ctx is not None and not consume_egress_verified(ctx):ctx.revalidate()
             payload['max_tokens'],remaining=budget.reserve(messages,payload['max_tokens'],self.max_tokens_floor)
             timeout=min(timeout,remaining)
         try:

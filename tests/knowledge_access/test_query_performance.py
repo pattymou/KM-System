@@ -107,3 +107,211 @@ class ExactFacts(unittest.TestCase):
             self.assertIsNone(extract_fact(q,[self.passage()]))
         for change in [{'source_reference':None},{'evidence_kind':'graph_association'},{'analysis_eligible':False}]:
             self.assertIsNone(extract_fact('ALPHA Reach 是多少？',[{**self.passage(),**change}]))
+
+
+class PerRequestAclDeduplicationSafety(unittest.TestCase):
+    def _catalog_fixture(self, *, dept_b_secret='SECRET_RD_B'):
+        import uuid
+        from qdrant_client import QdrantClient, models
+        from src.zone_pages.catalog import ZoneCatalog
+        from src.csit_access import ResourceRef
+        client = QdrantClient(':memory:')
+        self.addCleanup(client.close)
+        col = 'p2_acl_fixture'
+        client.create_collection(col, vectors_config=models.VectorParams(size=3, distance=models.Distance.COSINE))
+        specs = [
+            ('shared-doc', 'shared', '', False, 'Shared tech spec 42 dBm'),
+            ('rda-doc', 'department', 'RD-A', False, 'RD-A spec 55 dBm'),
+            ('rdb-doc', 'department', 'RD-B', True, dept_b_secret),
+            ('csit-doc', 'csit_internal', 'CSIT', False, 'CSIT internal procedure 77 dBm'),
+        ]
+        grants = {}
+        points = []
+        refs = {}
+        for idx, (name, scope, dept, is_report, text) in enumerate(specs, 1):
+            did = str(uuid.uuid5(uuid.NAMESPACE_DNS, f'p2-{name}'))
+            rev = f'{did}:v1'
+            key = f'{col}:{rev}'
+            stype = 'TestReport' if is_report else 'VendorFile'
+            refs[key] = ResourceRef(did, 1, stype, did)
+            grants[key] = ResourceGrant(key, rev, scope, dept, True, True, True, 'pv1', report=is_report)
+            points.append(models.PointStruct(
+                id=did, vector=[1.0, 0.0, 0.0],
+                payload={'source_entity_id': did, 'document_id': did, 'document_version': 1, 'source_type': stype,
+                         'doc_name': name, 'topic_zone': 'Wi-Fi', 'index_state': 'Current', 'content': text}
+            ))
+        client.upsert(col, points)
+        catalog = ZoneCatalog(client, lambda _: [[1.0, 0.0, 0.0]], sources=((col, None, 'content', ()),))
+        return catalog, grants, refs
+
+    def test_documents_and_search_fence_mid_scan_revocation_and_preserve_isolation(self):
+        catalog, grants, _ = self._catalog_fixture()
+        # 1. Cross-department & cross-role isolation with fenced batch check
+        rd_a = subject('RD-A', roles='RdApplicant')
+        id_calls = []; pol_calls = []
+        ctx_a = AccessContext(
+            rd_a,
+            lambda p: id_calls.append(p.account) or True,
+            lambda p, k, r: pol_calls.append(k) or grants.get(k),
+        )
+        with knowledge_scope(ctx_a):
+            docs = catalog.documents(['Wi-Fi'])
+        self.assertEqual({d['title'] for d in docs}, {'shared-doc', 'rda-doc'})
+        # Entry + exit fence = 2 identity checks total (not 2*N), 1 policy per unique doc = 4
+        self.assertEqual(len(id_calls), 2)
+        self.assertEqual(len(pol_calls), 4)
+
+        # 2. Mid-scan subject revocation must fail closed before returning any doc
+        active = [True]
+        def revoke_on_second(p, k, r):
+            if len(pol_calls) >= 5: active[0] = False
+            pol_calls.append(k)
+            return grants.get(k)
+        ctx_rev = AccessContext(rd_a, lambda p: active[0], revoke_on_second)
+        with knowledge_scope(ctx_rev), self.assertRaisesRegex(AccessDenied, 'KM_SUBJECT_REVOKED'):
+            catalog.documents(['Wi-Fi'])
+
+        # 3. Authority outage mid-scan remains fail-closed (never empty list)
+        def outage(p, k, r):
+            raise AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')
+        ctx_err = AccessContext(rd_a, lambda p: True, outage)
+        with knowledge_scope(ctx_err), self.assertRaisesRegex(AccessDenied, 'KM_SOURCE_AUTHORITY_UNAVAILABLE'):
+            catalog.documents(['Wi-Fi'])
+
+        # 4. Different account (RD-B) sees only shared + RD-B, never RD-A or CSIT internal
+        rd_b = subject('RD-B', roles='RdApplicant')
+        ctx_b = AccessContext(rd_b, lambda p: True, lambda p, k, r: grants.get(k))
+        with knowledge_scope(ctx_b):
+            docs_b = catalog.documents(['Wi-Fi'])
+        self.assertEqual({d['title'] for d in docs_b}, {'shared-doc', 'rdb-doc'})
+
+    def test_central_verified_token_is_single_shot_and_principal_and_base_bound(self):
+        from src.knowledge_access import _central_verified, consume_central_verified
+        p1 = subject('RD-A'); p2 = subject('RD-B')
+        tok = _central_verified.set(('https://csit.example.test', p1))
+        try:
+            # Wrong base or wrong principal must NEVER consume or match
+            self.assertFalse(consume_central_verified('https://other.example.test', p1))
+            self.assertFalse(consume_central_verified('https://csit.example.test', p2))
+            # Exact match succeeds once, then immediately consumed (single-shot)
+            self.assertTrue(consume_central_verified('https://csit.example.test', p1))
+            self.assertFalse(consume_central_verified('https://csit.example.test', p1))
+        finally:
+            _central_verified.reset(tok)
+
+    def test_egress_verified_is_single_shot_context_bound_and_never_skips_failover_retry(self):
+        import os
+        from unittest.mock import Mock
+        from src.web_api.openai_compatible_client import OpenAICompatibleClient, rag_budget
+        calls_1 = []; calls_2 = []
+        ctx1 = AccessContext(subject('RD-A'), lambda p: calls_1.append(1) or True, lambda *a: None)
+        ctx2 = AccessContext(subject('RD-B'), lambda p: calls_2.append(1) or True, lambda *a: None)
+        resp = Mock(); resp.json.return_value = {'choices': [{'message': {'content': 'ok'}}]}
+        budget = RagBudget()
+        with patch.dict(os.environ, {'P2_TEST_KEY': 'synthetic'}), patch('requests.post', return_value=resp), rag_budget(budget):
+            client = OpenAICompatibleClient('approved', 'https://model.example.test/v1', api_key_env='P2_TEST_KEY')
+            with knowledge_scope(ctx1), ctx1.egress_verified():
+                # 1st chat consumes the single-shot token (0 extra revalidate)
+                client.chat([])
+                self.assertEqual(len(calls_1), 0)
+                # 2nd chat inside same block (e.g., retry/failover) MUST revalidate freshly!
+                client.chat([])
+                self.assertEqual(len(calls_1), 1)
+            # Outside egress_verified, chat ALWAYS revalidates freshly
+            budget2 = RagBudget()
+            with rag_budget(budget2), knowledge_scope(ctx1):
+                client.chat([])
+                self.assertEqual(len(calls_1), 2)
+            # Token bound to ctx1 never applies to ctx2
+            budget3 = RagBudget()
+            with rag_budget(budget3), knowledge_scope(ctx2), ctx1.egress_verified():
+                client.chat([])
+                self.assertEqual(len(calls_2), 1)
+
+    def test_cached_result_revalidation_and_task_save_preserve_all_revocation_and_generation_gates(self):
+        from dataclasses import asdict
+        from src.zone_pages.agent import TaskStore
+        from src.csit_access import ResourceRef
+        from tests.knowledge_access import test_phase4_rag as fixtures
+        ref = ResourceRef('33333333-3333-4333-8333-333333333333', 1, 'VendorFile', '33333333-3333-4333-8333-333333333333')
+        state = {'active': True, 'gen': 'pv1', 'allows': True}
+        id_calls = []; pol_calls = []
+        p = subject('RD-A')
+        def make_ctx(who=p):
+            c = AccessContext(
+                who,
+                lambda w: id_calls.append(w.account) or state['active'],
+                lambda w, k, r: pol_calls.append(k) or ResourceGrant(k, r, 'department', 'RD-A', state['allows'], state['allows'], True, state['gen']),
+            )
+            c.register('col:v1', 'v1', ref)
+            return c
+        store = TaskStore(fixtures.Redis())
+        owner = {'user_id': 'u1'}
+        # Save in request 1 (single fenced pass instead of double)
+        with knowledge_scope(make_ctx()):
+            store.save('t1', {'task_id': 't1', 'owner': owner, 'answer_main': 'ok', '_authority_sources': [('col:v1', 'v1')]})
+        self.assertEqual(len(id_calls), 2)
+        self.assertEqual(len(pol_calls), 1)
+
+        # Load in request 2 (fresh, zero cross-request cache!)
+        id_calls.clear(); pol_calls.clear()
+        with knowledge_scope(make_ctx()):
+            loaded = store.get('t1', owner=owner)
+            self.assertEqual(loaded['answer_main'], 'ok')
+        self.assertEqual(len(id_calls), 2)
+        self.assertEqual(len(pol_calls), 1)
+
+        # Different account owner gets None
+        with knowledge_scope(make_ctx()):
+            self.assertIsNone(store.get('t1', owner={'user_id': 'u2'}))
+
+        # Stale session version rejected
+        stale_p = replace(p, security_version=p.security_version + 1)
+        with knowledge_scope(make_ctx(stale_p)), self.assertRaisesRegex(AccessDenied, 'KM_CACHED_AUTHORITY_STALE'):
+            store.get('t1', owner=owner)
+
+        # Source generation changed rejected
+        state['gen'] = 'pv2'
+        with knowledge_scope(make_ctx()), self.assertRaisesRegex(AccessDenied, 'KM_CACHED_SOURCE_GENERATION_STALE'):
+            store.get('t1', owner=owner)
+        state['gen'] = 'pv1'
+
+        # Source revoked rejected
+        state['allows'] = False
+        with knowledge_scope(make_ctx()), self.assertRaisesRegex(AccessDenied, 'KM_SOURCE_ACCESS_DENIED'):
+            store.get('t1', owner=owner)
+        state['allows'] = True
+
+        # Subject disabled rejected
+        state['active'] = False
+        with knowledge_scope(make_ctx()), self.assertRaisesRegex(AccessDenied, 'KM_SUBJECT_REVOKED'):
+            store.get('t1', owner=owner)
+
+    def test_zero_model_agent_request_reduces_redundant_acl_calls_while_keeping_all_boundaries(self):
+        from src.zone_pages.agent import ZoneAgent, TaskStore
+        from tests.knowledge_access import test_phase4_rag as fixtures
+        catalog, grants, refs = self._catalog_fixture()
+        id_calls = []; pol_calls = []
+        p = subject('RD-A', roles='RdApplicant')
+        ctx = AccessContext(
+            p,
+            lambda w: id_calls.append(1) or True,
+            lambda w, k, r: pol_calls.append(k) or grants.get(k),
+        )
+        # Stub model (0 real LLM network calls) returns valid cited answer
+        agent = ZoneAgent(catalog, lambda msgs: 'Shared tech spec 42 dBm。[S1]')
+        store = TaskStore(fixtures.Redis())
+        with knowledge_scope(ctx), measurements():
+            res = agent.answer(
+                task_id='p2-zero-llm', zone_label='WiFi 知識專區', zone_names=['Wi-Fi'],
+                question='Shared tech spec 是多少？', history=[], owner={'user_id': 'u1'},
+                file_records={}, emit=lambda _: None,
+            )
+            store.save('p2-zero-llm', res)
+        self.assertEqual(res['grounding']['status'], 'source_referenced')
+        self.assertTrue(res['citations'])
+        # Previously: documents (8 id + 8 pol) + search line 248 (2 id + 2 pol) + search line 319 + tool post +
+        # agent:984 + agent:1090/1092 + agent:1145/1146 + save (2 passes) = ~24+ id & ~22+ pol for 2 visible + 2 denied docs.
+        # Now with every boundary preserved: <= 12 identity checks & <= 14 policy checks!
+        self.assertLessEqual(len(id_calls), 12)
+        self.assertLessEqual(len(pol_calls), 14)
