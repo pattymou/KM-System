@@ -78,7 +78,7 @@ def file_passages(records: dict[str, dict], question: str, limit: int = FILE_PAS
 def split_followups(reply: str) -> tuple[str, list[str]]:
     lines = (reply or "").strip().splitlines()
     for i in range(len(lines) - 1, -1, -1):
-        m = re.match(r"^\s*追問[:：]\s*(.+)$", lines[i])
+        m = re.match(r"^\s*(?:\*\*)?追問[:：](?:\*\*)?\s*(.+)$", lines[i])
         if m:
             asks = [a.strip(" 　-•") for a in re.split(r"[｜|]", m.group(1)) if a.strip(" 　-•")]
             return "\n".join(lines[:i]).strip(), asks[:3]
@@ -475,6 +475,8 @@ def question_key(value):
 
 def resets_context(question, previous):
     if re.match(r'^\s*(?:(?:那|現在|接著)[，, ]*)?(?:換個|切換|改談|改問|新主題|新問題|再問一個獨立|new topic|switch to)',question,re.I):return True
+    from .planning import ENTERPRISE_EXCLUSION
+    if previous.get('_authority_passages') and ENTERPRISE_EXCLUSION.search(question) and not document_reference(question):return True
     if str(previous.get('stop_reason','')).startswith('clarification') and question_key(question) in {question_key(q) for q in previous.get('extension',{}).get('followups',[])}:return False
     from .relevance import model_identifiers
     current=set(model_identifiers(question))
@@ -653,7 +655,7 @@ class _GeneralStreamEmitter:
     """Bounded streaming sanitizer for verified pure-general-knowledge answers."""
 
     _FOOTER = '\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
-    _FOLLOWUP_RE = re.compile(r'\n[ \t]*追問[:：]')
+    _FOLLOWUP_RE = re.compile(r'\n[ \t]*(?:\*\*)?追問[:：]')
     _LINK_RE = re.compile(r'\[([^]\n]+)\]\(https?://[^)]+\)')
 
     def __init__(self, emit: Callable[[dict], None]) -> None:
@@ -1064,7 +1066,7 @@ class ZoneAgent:
         explicit_cross=bool(re.search(r'跨專區|跨領域|cross[- ](?:zone|domain)|across\s+(?:zones|domains)',question,re.I))
         explicit_destination=bool(re.search(r'前往|轉到|切換|改到|帶我|換到|go to|switch to|open',question,re.I)) and any(z['id']!=current and z['name'] in question for z in config['zones'])
         document_followup=bool(previous and previous.get('_authority_passages') and plan['strategy'] not in {'live_business','system_time'}
-                               and not explicit_cross and not explicit_destination)
+                               and not plan.get('general_only') and not explicit_cross and not explicit_destination)
         document_refs=set()
         if document_followup:
             plan['zone_scope']='current_document'

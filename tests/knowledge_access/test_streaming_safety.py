@@ -749,6 +749,106 @@ class GeneralStreamingAndEnterpriseProgressTests(unittest.TestCase):
         self.assertNotIn("模型一般知識，未經KM文件驗證", saved["answer_main"])
         self.assertEqual(fresh_ctx.dependencies, set())
 
+    def test_hyphenated_public_acronyms_and_same_tab_discourse_switch_to_general_stream(self):
+        from src.zone_pages.planning import query_plan
+        from src.zone_pages.agent import resets_context, continues_question, split_followups
+        from src.zone_pages.agent import _GeneralStreamEmitter
+
+        # 1. Pure-letter hyphenated standard telecom acronyms (EN-DC, MU-MIMO, CSMA-CA) must remain public technical
+        for q in (
+            "不查企業內部文件，請依一般技術知識說明 5G NR 載波聚合（CA）與雙連線（EN-DC）的運作差異與應用情境。",
+            "請以一般技術知識說明 Wi-Fi MU-MIMO 與 CSMA-CA 的運作原理，不需要查詢企業內部文件。",
+        ):
+            plan = query_plan(q, numeric_available=True, current_zone="mobile")
+            self.assertTrue(plan["general_allowed"], q)
+            self.assertTrue(plan["general_only"], q)
+            self.assertEqual(plan["strategy"], "public_technical", q)
+            self.assertEqual(plan["tools"], ["general_knowledge"], q)
+
+        # Product / internal identifiers with digits or underscores stay blocked from general_only
+        for q in (
+            "不查企業內部文件，請說明 DEV-A100 與 DEV-B200 的差異。",
+            "不查企業內部文件，請說明 AP-100 與 DEV_TEST 的原理。",
+        ):
+            plan = query_plan(q, numeric_available=True, current_zone="mobile")
+            self.assertFalse(plan["general_only"], q)
+            self.assertIn("qdrant", plan["tools"], q)
+
+        # 2. Discourse-marked switch from prior enterprise document turn to explicit general knowledge resets context
+        prior_enterprise = {
+            "question": "依企業內部文件說明 5G NR 訊號品質指標（RSRP、RSRQ、SINR）",
+            "answer_main": "依目前提供的企業內部文件...",
+            "_authority_passages": [{"source": "S1", "content": "RSRP"}],
+        }
+        switch_q = "那請以一般技術知識說明 RSRP 與 SINR 的原理，不需要查詢企業內部文件。"
+        self.assertTrue(resets_context(switch_q, prior_enterprise))
+        self.assertFalse(continues_question(switch_q, prior_enterprise))
+        # Normal enterprise follow-ups and document references still continue context
+        self.assertFalse(resets_context("那請把上述 5G NR 指標整理成表格。", prior_enterprise))
+        self.assertTrue(continues_question("那請把上述 5G NR 指標整理成表格。", prior_enterprise))
+        self.assertFalse(resets_context("這份文件不要查其他企業報告，只列出裡面的門檻。", prior_enterprise))
+
+        # 3. Bolded follow-up marker is parsed and stripped from live stream deltas
+        body, asks = split_followups("一般技術說明內容。\n**追問：**比較 CA 與 EN-DC 延遲｜說明 NSA 切換流程")
+        self.assertEqual(body, "一般技術說明內容。")
+        self.assertEqual(asks, ["比較 CA 與 EN-DC 延遲", "說明 NSA 切換流程"])
+        emitted = []
+        em = _GeneralStreamEmitter(emitted.append)
+        em.feed("一般技術說明內容，重點整理如下。")
+        em.feed("\n**追問：**比較 CA 與 EN-DC 延遲｜說明 NSA 切換流程")
+        em.finish()
+        joined = "".join(e["text"] for e in emitted if e.get("type") == "delta")
+        self.assertNotIn("追問", joined)
+
+        # 4. End-to-end _run: enterprise turn in same tab followed by discourse-marked EN-DC general turn streams safely
+        doc_id = str(uuid.uuid4())
+        rev = f"{doc_id}:v1"
+        key = f"col:{rev}"
+        grant = ResourceGrant(key, rev, "shared", "", True, True, True, "pv1")
+        ctx = AccessContext(subject(), lambda p: True, lambda p, k, r: grant if k == key else None, permissions=Permissions(False, "user"))
+        cid = str(uuid.uuid4())
+        prior_tid = str(uuid.uuid4())
+        new_tid = str(uuid.uuid4())
+        with knowledge_scope(ctx):
+            ctx.require(key, rev)
+            TaskStore(self.redis).save(prior_tid, {
+                "task_id": prior_tid,
+                "owner": self.owner,
+                "status": "completed",
+                "question": "依企業內部文件說明 5G NR 訊號品質指標",
+                "answer_main": "依企業內部文件說明 RSRP...",
+                "_authority_zone": "行動通訊知識專區",
+                "_authority_sources": [[key, rev]],
+                "_authority_passages": [{"source": "S1", "content": "5G NR"}],
+                "conversation_id": cid,
+            })
+        fresh_ctx = AccessContext(subject(), lambda p: True, lambda p, k, r: grant if k == key else None, permissions=Permissions(False, "user"))
+        calls = []
+        complete = self._streaming_complete(
+            ["CA 是同制式載波聚合，", "EN-DC 則是 LTE 與 5G NR 雙連線。\n追問：比較 SA 與 NSA 的核心網架構差異"],
+            on_call=lambda kind, _: calls.append(kind),
+        )
+        body = routes.AgentBody(
+            question="那不查企業內部文件，請依一般技術知識說明 5G NR 載波聚合（CA）與雙連線（EN-DC）的運作差異。",
+            conversation_id=cid,
+            request_id=str(uuid.uuid4()),
+            history=[routes.Turn(role="assistant", task_id=prior_tid, content="")],
+        )
+        progress.register(self.redis, new_tid, self.owner)
+        with knowledge_scope(fresh_ctx), \
+                patch.object(routes, "_redis", return_value=self.redis), \
+                patch.object(routes, "_catalog", return_value=Mock()), \
+                patch.object(routes, "_complete", return_value=complete):
+            routes._run(new_tid, "行動通訊知識專區", ["行動通訊知識專區"], body, self.owner, {})
+
+        self.assertEqual(calls, ["stream"])
+        self.assertEqual(progress.stream_mode(self.redis, new_tid), "pure_general_knowledge")
+        with knowledge_scope(fresh_ctx):
+            saved = TaskStore(self.redis).get(new_tid, owner=self.owner)
+        self.assertEqual(saved["status"], "completed")
+        self.assertEqual(saved["extension"]["followups"], ["比較 SA 與 NSA 的核心網架構差異"])
+        self.assertEqual(fresh_ctx.dependencies, set())
+
 
 if __name__ == "__main__":
     unittest.main()

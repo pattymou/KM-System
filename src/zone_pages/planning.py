@@ -154,7 +154,7 @@ def public_question(question, zones, *, current_zone=None):
     if NUMERIC.search(core) and not GENERAL_CONCEPT.search(core):return ''
     known={str(k).casefold() for z in zones if z['id'] in {'wifi','mobile','broadband'} for k in z.get('keywords',[])}
     names=re.findall(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)+',core)
-    if any(n.casefold() not in known and n.replace('-','').casefold() not in known for n in names):return ''
+    if any(('_' in n or any(ch.isdigit() for ch in n)) and n.casefold() not in known and n.replace('-','').casefold() not in known for n in names):return ''
     domains=[z for z,_ in routing.keyword_scores(core,zones) if z['id'] in {'wifi','mobile','broadband'}]
     if domains:return core
     if current_zone in {'wifi','mobile','broadband'} and GENERAL_CONCEPT.search(core):return core
