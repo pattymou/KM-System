@@ -12,7 +12,7 @@
 |---|---|---|
 | 一、系統基礎及權限治理 | PARTIAL | 核心流程已完成；真人安全驗收（角色／部門／撤權）未齊 |
 | 二、通用 RAG、對話品質及推論效能 | PARTIAL（問答核心凍結） | 2026-12-28 真人 UI 驗證通過後**凍結第二階段問答核心功能**；整體維持 PARTIAL，保留跨帳號／角色／部門隔離、撤權及原始報告驗收待辦 |
-| 三、深度工程分析 | PARTIAL（Stage 3A 候選完成，待 Owner 核准部署） | Stage 3A Compile-time RAG 深化候選實作與隔離四庫（Storage／Qdrant／Neo4j／TimescaleDB）對帳驗收完成（預設關閉開關，未部署）；Stage 3B–3D 尚未啟動 |
+| 三、深度工程分析 | PARTIAL（Stage 3A 主 DEV 3030 受控部署完成，開關預設關閉） | Stage 3A Compile-time RAG 深化已完成 Web＋Worker 候選映像核對、隔離四庫驗證與主 DEV 3030 協調部署（`28c6315e`，`KM_STAGE3A_COMPILE_RECONCILE=0`）；全域編譯對帳未開啟，Stage 3B–3D 尚未啟動 |
 | 四、業務系統即時整合 | PARTIAL | 設備搜尋／部分即時投影已有接線，其餘業務及企業來源尚待介接 |
 | 五、系統成熟化與長期穩定性 | PARTIAL | 共用 UI、量測、恢復與維護工具已有成果，完整操作及維運驗收未齊 |
 | 六、正式上線 | NOT_RUN | 已有規劃，正式建置、乾淨資料庫及上線驗收尚未執行 |
@@ -67,17 +67,17 @@
 - **按需啟用 GraphRAG 及 Agentic RAG**：僅於多跳關聯與複雜跨來源分析時受控啟用。
 - **跨文件、跨產品及跨案件深度工程分析**：涵蓋 Benchmark、歷史趨勢、設備綜合分析、異常／RCA、風險與改善驗證建議。
 
-**目前狀態：PARTIAL（Stage 3A 候選實作與隔離四庫驗收已完成，待 Owner 核准部署；Stage 3B–3D 未啟動）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
+**目前狀態：PARTIAL（Stage 3A 已完成 Web＋Worker 協調部署至主 DEV 3030，開關 `KM_STAGE3A_COMPILE_RECONCILE=0` 預設關閉；Stage 3B–3D 未啟動）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
 
 **最小增量開發順序（依序推進，皆採可開關受控接入並保留 Qdrant／Neo4j／TimescaleDB）：**
-1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（候選完成，待 Owner 核准部署）**：沿用 `incremental_compile.py`（`prepare/publish/rollback`）與 `COMPILE_ACTIVE`，已完成隔離四庫（Storage／Timescale／Neo4j／Qdrant）生命週期、換版／刪除、中斷回復與無損回退實測，補齊 `km_csit_v2_jobs` `index_state='Active'` 阻擋已取代版本回退、回退 TOCTOU 鎖定及預設關閉開關 `KM_STAGE3A_COMPILE_RECONCILE` 控制之深度 `document_intelligence`／四庫唯讀對帳；尚未替換 DEV 3030 Web／Worker。
+1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（主 DEV 3030 受控部署完成，預設關閉開關）**：已完成 Web／Worker 版本差異與相依核對、隔離四庫完整 Worker 映像驗收及主 DEV 3030 協調部署（`km-da40-web:stage3a-28c6315e-3030`＋`km-csit-worker:stage3a-28c6315e-3030`，維持 `KM_STAGE3A_COMPILE_RECONCILE=0`）；換版 `index_state='Active'` 與撤權／TOCTOU 回退防護已上線生效，未開啟全域編譯對帳、未異動現有資料與索引。
 2. **Stage 3B｜Structured RAG 強化（尚未啟動）**：擴充 `document_tables.py`／`pdf_projection.py`（複雜合併格、無顯式續表字樣之幾何跨頁表頭、多行巢狀表頭、非括號單位與表外測試條件綁定），產出標準化 `(metric, value, unit, conditions, source_cell)` 證據並建立跨文件條件可比性檢查（缺單位／條件維持 `unresolved`，不推測）。
 3. **Stage 3C｜Multimodal RAG 受控接入（尚未啟動）**：先於 Worker 驗證 `KM_CSIT_PDF_OCR=1` 稀少文字含圖 PDF 頁之有界 OCR（附風險標示與原頁快照），再以可開關方式複用 `image_reader.py` 接入核准視覺模型解析圖表／曲線圖／方塊圖（明確區分「視覺描述」與「原文實測」並串接原文檢視器）。
 4. **Stage 3D｜按需 Hybrid／Reranking、GraphRAG 與 Agentic 深度工程分析（尚未啟動）**：依實測召回與延遲評估 Qdrant 原生全文索引／受控 Cross-Encoder Reranking（不拖慢第二階段簡單查詢與串流），補齊 Neo4j 工程關聯（`Product`/`Firmware`/`TestRun` ↔ `CsitKnowledgeEntity`）與 TimescaleDB 跨版本趨勢比較。
 
-**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`、Excel 合併格座標、PDF 有框線與對齊文字格）、受控增量編譯發布與 Stage 3A 候選強化（`incremental_compile.py`／`report_publication.py`、`KM_STAGE3A_COMPILE_RECONCILE` 預設關閉開關、隔離四庫發布／換版／刪除／撤權回退與讀回對帳實證）、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
+**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`、Excel 合併格座標、PDF 有框線與對齊文字格）、Stage 3A 增量編譯與四庫對帳強化及主 DEV 3030 Web＋Worker 協調部署（`28c6315e`、`KM_STAGE3A_COMPILE_RECONCILE=0`、隔離四庫發布／換版／刪除／撤權回退與讀回對帳實證）、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
 
-**未完成項目：**Stage 3A 經 Owner 核准後之 DEV 3030 Web＋Worker 協調部署與受控實境複驗、Stage 3B 複雜非標準工程表格與跨文件條件可比層、Stage 3C Worker OCR／核准視覺模型與原圖閉環啟用、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析，以及各階段對應之第二階段防退化整合回歸。
+**未完成項目：**Stage 3A 經 Owner 核准後之受控單源試開對帳（正式編譯對帳開關維持關閉）、Stage 3B 複雜非標準工程表格與跨文件條件可比層、Stage 3C Worker OCR／核准視覺模型與原圖閉環啟用、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析，以及各階段對應之第二階段防退化整合回歸。
 
 **完成條件：**代表格式的數值、單位、適用條件及位置核對原文；不相容條件不混排或排名；推論與建議附前提及缺口；增量更新、重試、中斷／換版／刪除在相關儲存體對帳，保留既有成功行為。
 
