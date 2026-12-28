@@ -16,6 +16,11 @@ from src.document_tables import EXTRACTION_VERSION
 from .pipeline import Extraction, enrich_extraction
 
 
+def stage3a_reconcile_enabled() -> bool:
+    """Feature flag for Stage 3A deep document_intelligence & 4-store reconciliation (default OFF)."""
+    return os.getenv('KM_STAGE3A_COMPILE_RECONCILE', '0').strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
 def _digest(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
@@ -208,10 +213,51 @@ def rollback_revision(ref, expected_revision, job, authorize, connect, stores):
             data=_read_revision(previous['stores']['Storage']['artifact'])
             if data['revision']!=previous['revision']:raise ValueError('COMPILE_PREDECESSOR_INVALID')
             for name in ('Storage','Timescale','Neo4j','Qdrant'):stores.verify(name,previous['stores'][name],data,job)
-        authorize(job);table,column,key,_=binding
+        authorize(job)
+        if compilation_binding(c,ref)!=binding:raise ValueError('COMPILE_SOURCE_CHANGED')
+        table,column,key,_=binding
         if previous:c.execute(f'UPDATE {table} SET result=%s WHERE {column}=%s AND phase=%s',(Jsonb(previous),key,COMPILE_ACTIVE))
         else:c.execute(f'DELETE FROM {table} WHERE {column}=%s AND phase=%s',(key,COMPILE_ACTIVE))
     return {'status':'ROLLED_BACK','revision':previous['revision'] if previous else None}
+
+
+def reconcile_revision(ref, job, authorize, connect, stores):
+    """Read-only 4-store reconciliation for an active compiled generation (Feature Flag gated, default OFF)."""
+    if not stage3a_reconcile_enabled():
+        raise RuntimeError('STAGE3A_RECONCILE_DISABLED')
+    from .report_publication import compilation_binding, compile_checkpoint, COMPILE_ACTIVE, compile_ready
+    if (str(job.get('document_id') or job.get('document_file_id'))!=ref.document_id or int(job.get('version') or 1)!=ref.version or
+        (job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'))!=ref.source_type or
+        (str(job['source_entity_id']) if job.get('source_entity_id') else None)!=ref.source_entity_id):
+        raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
+    authorize(job)
+    with connect() as c:
+        binding=compilation_binding(c,ref)
+        if not binding:raise ValueError('COMPILE_COMPLETED_SOURCE_REQUIRED')
+        if str(job.get(binding[1]))!=binding[2]:raise ValueError('COMPILE_JOB_IDENTITY_MISMATCH')
+        active=compile_checkpoint(c,binding,COMPILE_ACTIVE)
+        if not active or not compile_ready(active) or active.get('source_digest')!=binding[3]:
+            raise ValueError('COMPILE_PUBLICATION_INVALID')
+        data=_read_revision(active['stores']['Storage']['artifact'])
+        if data['revision']!=active['revision']:raise ValueError('COMPILE_PUBLICATION_INVALID')
+        for name in ('Storage','Timescale','Neo4j','Qdrant'):
+            authorize(job)
+            stores.verify(name,active['stores'][name],data,job)
+        authorize(job)
+        if compilation_binding(c,ref)!=binding:raise ValueError('COMPILE_SOURCE_CHANGED')
+    intel=(data['extraction'].get('intelligence') or {})
+    return {
+        'status':'RECONCILED',
+        'revision':active['revision'],
+        'source_digest':binding[3],
+        'intelligence':{
+            'sections':len(intel.get('sections',[])),
+            'observations':len(intel.get('observations',[])),
+            'properties':len(intel.get('properties',[])),
+            'engineering_records':len((intel.get('engineering_tables') or {}).get('records',[])),
+        },
+        'stores':{k:active['stores'][k] for k in ('Storage','Timescale','Neo4j','Qdrant')},
+    }
 
 
 class CompilationStores:
@@ -292,12 +338,19 @@ class CompilationStores:
             points=self.vector.client.retrieve(receipt['collection'],ids=receipt['pointIds'],with_payload=True,with_vectors=False)
             if len(points)!=receipt['pointCount'] or not points:raise ValueError('COMPILE_VECTOR_INCOMPLETE')
             text=data['extraction']['text']
-            chunks=[text[i:i+self.vector.chunk_size] for i in range(0,len(text),self.vector.chunk_size) if text[i:i+self.vector.chunk_size].strip()]
+            spans=[(i,text[i:i+self.vector.chunk_size]) for i in range(0,len(text),self.vector.chunk_size) if text[i:i+self.vector.chunk_size].strip()]
+            chunks=[value for _,value in spans]
             source=data['identity']['source']
             from .pipeline import stable_id
             expected_ids={stable_id('CSIT',source['source_type'],str(source['source_entity_id']),source['document_id'],source['version'],data['identity']['source_digest'],'chunk',i,data['revision']) for i in range(len(chunks))}
             if set(map(str,receipt['pointIds']))!=expected_ids or {str(p.id) for p in points}!=expected_ids:
                 raise ValueError('COMPILE_VECTOR_INCOMPLETE')
+            check_intel=stage3a_reconcile_enabled()
+            analysis=data['extraction'].get('intelligence') if check_intel else None
+            chunk_understanding=None
+            if analysis:
+                from src.document_intelligence import chunk_understanding as _cu
+                chunk_understanding=_cu
             for point in points:
                 p=point.payload or {}
                 index=p.get('chunk_index')
@@ -306,6 +359,16 @@ class CompilationStores:
                     p.get('source_type')!=source['source_type'] or p.get('source_entity_id')!=source['source_entity_id'] or
                     p.get('document_id')!=source['document_id'] or p.get('document_version')!=source['version'] or p.get('sha256')!=data['identity']['source_digest']):
                     raise ValueError('COMPILE_VECTOR_SOURCE_MISMATCH')
+                if analysis and chunk_understanding is not None:
+                    start,chunk_text=spans[index]
+                    expected_di=chunk_understanding(analysis,start,start+len(chunk_text),chunk_text)
+                    if _digest(p.get('document_intelligence'))!=_digest(expected_di):
+                        raise ValueError('COMPILE_VECTOR_INTELLIGENCE_MISMATCH')
+                    positions=[r for r in analysis.get('source_locations',[]) if r['start']<start+len(chunk_text) and r['end']>start]
+                    pages=sorted({r['page'] for r in positions if type(r.get('page')) is int}|
+                                 {r['header_origin']['page'] for r in positions if isinstance(r.get('header_origin'),dict) and type(r['header_origin'].get('page')) is int})
+                    if pages and p.get('location')!={'kind':'pdf_page','pages':pages}:
+                        raise ValueError('COMPILE_VECTOR_LOCATION_MISMATCH')
         elif name=='Timescale':
             pkg=self._package(data)
             if not pkg:

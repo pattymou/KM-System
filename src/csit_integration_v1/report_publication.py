@@ -17,7 +17,7 @@ def compilation_bindings(c, ref):
                  (ref.source_type,ref.document_id,f'{ref.document_id}:{ref.version}:%')).fetchone():
         raise AccessDenied('KM_COMPILE_SOURCE_RETIRED')
     candidates=[]
-    queries=[('km_csit_v2_checkpoints','event_id',"SELECT event_id,expected_sha256 FROM km_csit_v2_jobs WHERE document_id=%s AND version=%s AND source_type=%s AND status='Completed'",(ref.document_id,ref.version,ref.source_type))]
+    queries=[('km_csit_v2_checkpoints','event_id',"SELECT event_id,expected_sha256 FROM km_csit_v2_jobs WHERE document_id=%s AND version=%s AND source_type=%s AND status='Completed' AND index_state='Active'",(ref.document_id,ref.version,ref.source_type))]
     if ref.source_type=='TestReport':
         queries.append(('km_csit_phase_checkpoints','job_id',"SELECT job_id,content_sha256 FROM km_csit_ingestion_jobs WHERE document_id=%s AND version=%s AND status='Completed'",(ref.document_id,ref.version)))
     if ref.source_type=='DocumentLibraryFile' and ref.version==1:

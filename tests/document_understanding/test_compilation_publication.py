@@ -123,3 +123,40 @@ class CompilationTests(unittest.TestCase):
         self.assertEqual(match['document_version'],1)
         self.assertEqual(match['source_type'],self.ref.source_type)
         self.assertTrue(flt.must_not)
+
+    def test_stage3a_superseded_v2_and_revoked_rollback_fail_closed_and_flag_default_off(self):
+        import os
+        # 1. Feature flag is OFF by default; reconcile_revision fails closed when OFF
+        self.assertFalse(inc.stage3a_reconcile_enabled())
+        self.assertTrue(self.publish()['published'])
+        with self.assertRaisesRegex(RuntimeError, 'STAGE3A_RECONCILE_DISABLED'):
+            inc.reconcile_revision(self.ref, self.job, lambda _: None, lambda: self.conn, self.stores)
+
+        # 2. When KM_STAGE3A_COMPILE_RECONCILE=1, reconcile_revision verifies all 4 stores read-only
+        with patch.dict(os.environ, {'KM_STAGE3A_COMPILE_RECONCILE': '1'}):
+            self.assertTrue(inc.stage3a_reconcile_enabled())
+            rec = inc.reconcile_revision(self.ref, self.job, lambda _: None, lambda: self.conn, self.stores)
+            self.assertEqual(rec['status'], 'RECONCILED')
+            self.assertEqual(rec['revision'], self.prepared['revision'])
+            self.assertEqual(set(rec['stores'].keys()), {'Storage', 'Timescale', 'Neo4j', 'Qdrant'})
+
+        # 3. Rollback MUST fail closed when source is revoked, tombstoned, or superseded
+        with self.assertRaises(AccessDenied):
+            inc.rollback_revision(self.ref, self.prepared['revision'], self.job,
+                                  lambda _: (_ for _ in ()).throw(AccessDenied('KM_SOURCE_ACCESS_DENIED')),
+                                  lambda: self.conn, self.stores)
+        self.conn.retired = True
+        with self.assertRaisesRegex(AccessDenied, 'KM_COMPILE_SOURCE_RETIRED'):
+            inc.rollback_revision(self.ref, self.prepared['revision'], self.job, lambda _: None, lambda: self.conn, self.stores)
+        self.conn.retired = False
+
+        # Verify SQL binding requires index_state='Active' (rejects Superseded v2 rows)
+        seen_sql = []
+        orig_exec = self.conn.execute
+        def spy_exec(sql, params=()):
+            seen_sql.append(sql)
+            return orig_exec(sql, params)
+        with patch.object(self.conn, 'execute', side_effect=spy_exec):
+            ReportPublication(lambda: self.conn).compilation(self.ref)
+        v2_queries = [q for q in seen_sql if 'FROM km_csit_v2_jobs' in q]
+        self.assertTrue(v2_queries and all("index_state='Active'" in q for q in v2_queries))
