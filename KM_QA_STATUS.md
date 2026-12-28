@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**目前第二階段，整體 PARTIAL。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能已凍結（整體維持 PARTIAL）；第三階段唯讀盤點與規劃已完成，待 Owner 確認後始啟動實作。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,12 +8,12 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `d84353192c0e67ecb48e4717ad6d0ce4e37a9588`；開始 Runtime 為 `a682591e6be0a2f4e9a3f500903623067c34dd74` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `7baf5df90021595fd37ef23556886dbe6c96168f`；Runtime `17c4c8ff216de8c6a701263bf52e113ea49b91fe`；已安全清理 12/24 中斷殘留測試容器，工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `b41202e91950bbd91b501585798b2b803bf98218`（第二階段整合回歸最小共用修正：連字號標準技術術語辨識、同分頁企業轉純一般知識之上下文重置與 `document_followup` 防覆寫、粗體 `**追問：**` 解析）；image revision、環境 SHA、35 份 Web overlay 通過，14 份既掛載靜態檔（`km-conversation.25972c09e573.js`、`knowledge-browser.a5132fe41a65.js`＋12 份 `index.html`）零異動核對通過 |
-| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本次路線圖與驗收增量另行普通提交，不因文件 Commit 不同重部署 |
-| Runtime 狀態 | 本輪主 DEV Web 單次部署至 READY（無前端靜態檔變更）；health 200、restart 0，35 份 overlay、14 份既掛載靜態檔、設定／政策／掛載／網路及 88 個非目標容器指紋保護通過 |
-| 本輪變更 | 續接 12/24 中斷之第二階段九大情境整合回歸，安全清理單一殘留測試容器、歸因 12 個非通過套件並補足真實 `knowledge_browse.router` 原文開啟與同分頁多輪串流驗證；針對實測揭露之 2 項實證缺陷完成最小共用機制修正（[planning.py](src/zone_pages/planning.py)、[agent.py](src/zone_pages/agent.py)、[test_streaming_safety.py](tests/knowledge_access/test_streaming_safety.py)），通過全套單元、不可變候選映像與真實 Chromium＋後端整合回歸後單次部署至 `b41202e9` |
+| 前輪開始 HEAD／Remote SHA | `7baf5df90021595fd37ef23556886dbe6c96168f`；開始 Runtime 為 `17c4c8ff216de8c6a701263bf52e113ea49b91fe` |
+| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `6b75d02e9964ccf17424aabb2132a6221fd6ab53`；Runtime `b41202e91950bbd91b501585798b2b803bf98218`；工作樹乾淨 |
+| 目前應用程式／DEV Runtime SHA | `b41202e91950bbd91b501585798b2b803bf98218`（**第二階段核心凍結版本**，本輪零程式、零靜態資產、零設定、零容器異動）；image `km-da40-web:p2-final-b41202e9-3030`、`RestartCount=0`、`/health` HTTP 200、14 份既掛載靜態檔零異動核對通過 |
+| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本輪屬純唯讀盤點與文件增量提交，禁止重部署或重啟服務 |
+| Runtime 狀態 | `km-da40-web-1` 持續運行中（`StartedAt=2026-12-28T02:01:22Z`、`RestartCount=0`、`/health` HTTP 200），與執行前指紋 100% 一致；Production、CSIT、Shared Identity、資料庫與索引完全未動 |
+| 本輪變更 | 1) 登錄 2026-12-28 Owner 真人瀏覽器 UI 驗收結果（`EN-DC` 一般知識 24s 串流／標示／3 延伸 PASS、點擊延伸續問 20s 回答／表格／延伸 PASS；多輪追問未逐步輸出列後續 UX 優化、非阻擋項），正式凍結第二階段問答核心；2) 完成第三階段（Compile-time／Structured／Multimodal RAG 與 Qdrant／Neo4j／TimescaleDB）唯讀盤點、最小增量順序（Stage 3A–3D）與防退化整合回歸規劃；僅更新三份專案管理文件 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -31,14 +31,45 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 |---|---|---|
 | 離線單元／固定回歸 | PARTIAL | 本輪 `b41202e9` 工作樹 35 個無阻擋 `knowledge_access` 套件 **458/458 PASS**（含 `test_central_only` 27/27、`test_central_access` 8/8、`test_streaming_safety` 14/14）、不可變候選映像 `--network none --read-only` 21 個 Web 適用套件 **304/304 PASS**；其餘 12 個套件逐一核對皆為主機 venv 缺 `jsonschema`/`psycopg`（4 套件＋3 方法）或既有歷史預中央授權／退役 `zones-mock` 漂移（8 套件），無產品退化；Chromium Playwright 3 套現行腳本（[streaming_display.cjs](tests/frontend/streaming_display.cjs)、[task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs)、[extension_actions.cjs](tests/frontend/extension_actions.cjs)）全數 PASS（3 套歷史舊斷言腳本零 JS `pageerror`） |
 | 內部真實 RAG／模型／來源 | PARTIAL | 本輪於 `b41202e9` 不可變候選映像完成真實 Chromium＋實裝靜態前端＋真實 FastAPI／Qdrant／Neo4j／TimescaleDB／CSIT ACL／Sub2API／`knowledge_browse.router` 九大情境整合回歸 **PASS**（零 JS `pageerror`）：包含企業檢索＋真實 `開啟原文` 三支 API 全 HTTP 200 顯示標題與 `來源段落`、同分頁企業轉 `EN-DC` 一般知識串流（首次 DOM 輸出 **4.05s**、71 階段漸進更新、153 `delta`、「知識來源：AI 一般知識」、0 企業污染且真實模型產出 **3 項**一般延伸建議）、產品比較（39.99s、10/10 事實、9/9 數值、0 旗標、0 `/events`）、點選真實延伸按鈕續問（10.38s、10/10 事實、沿用 12/24 實證）與跨專區取消 404／`reset`/`done`；**仍屬內部授權瀏覽器 E2E，非真人 UI 驗收** |
-| 真人登入 UI | PARTIAL（`a682591e` 實測一般知識內容 PASS；`17c4c8ff`/`b41202e9` 尚未真人複驗） | Owner 尚未於瀏覽器複驗 `17c4c8ff`/`b41202e9` 之漸進串流、下方來源標示與延伸建議（`NOT_RUN`，不得以內部授權瀏覽器 E2E 冒充真人驗收）；另尚缺跨帳號／撤權與原件下載 UI |
+| 真人登入 UI | PARTIAL（**2026-12-28 `b41202e9` 問答核心驗收 PASS 並凍結**） | Owner 於 `b41202e9` 實測：`EN-DC` 一般知識（24s）逐步串流／來源標示／3 項延伸知識 **PASS**；點擊「EN-DC 與 5G SA」延伸知識（20s）完整回答／表格／延伸知識 **PASS**；併用 12/24 `38b4a708` 產品比較與多輪追問 PASS，**凍結第二階段問答核心**。多輪追問未逐步輸出列後續 UX 優化（非第三階段阻擋項）；尚保留跨帳號／撤權與原始報告／原文下載 UI 待辦 |
 | 跨帳號／跨角色／跨部門及實際撤權 | BLOCKED | 離線單元與負向隔離證據齊備，但欠缺合法多角色／多部門真人測試帳號、登入 Session 與即時停用／撤權聯測窗口，明確列為外部待辦 |
 | 已部署修正的完整新版題庫 | PARTIAL | 本輪最終 131 項針對性回歸與五項保存答案／負向重檢；沿用先前完整鏈與未受影響案例，不代表整組十三類最新版本皆已重驗 |
 | 原始產品附件比較 | BLOCKED | 既有內部驗收身分被來源部門 ACL 拒絕；不能把可讀指南數值當兩份產品原件驗證 |
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 第二階段一次性整合回歸與中斷續接收尾（目前優先）
+## 2026-12-28 第二階段核心凍結與第三階段唯讀盤點規劃（目前優先）
+
+證據 ID：`KM-QA-20261228-PHASE2-FREEZE-AND-PHASE3-PLAN`。本輪嚴格唯讀、零改碼、零重啟、零部署，維持主 DEV 3030 Runtime `b41202e9` 原封不動。
+
+### 一、2026-12-28 Owner 真人 UI 驗收與第二階段核心凍結
+
+| 真人驗收項目（`b41202e9`，主 DEV 3030 瀏覽器） | 結果 | 耗時與實測紀錄 |
+|---|---|---|
+| **EN-DC 一般技術知識** | **PASS** | **24 秒**；逐步輸出（Streaming）正常、下方來源標示（「知識來源：AI 一般知識」）正常、顯示 3 項延伸知識 |
+| **點擊「EN-DC 與 5G SA」延伸知識續問** | **PASS** | **20 秒**；完整回答、表格及新延伸知識正常 |
+| **多輪追問逐步輸出** | 後續 UX 優化（非阻擋） | 現行設計因保守安全門檻（帶歷史上下文不開串流）一次呈現；本輪不修正，不列為第三階段阻擋項目 |
+
+- **凍結結論**：**第二階段問答核心功能凍結**（`b41202e9`）；整體階段維持 **PARTIAL**，保留跨帳號／跨角色／部門隔離、即時停用撤權及合法同部門原始測試報告驗收待辦。
+
+### 二、第三階段唯讀盤點（既有能力與缺口）
+
+| 面向 | 既有能力（已驗證於程式碼與 DEV 活體） | 實際缺口（僅記錄，本輪不修正） |
+|---|---|---|
+| **1. Compile-time RAG** | `incremental_compile.py` 已具 `prepare_revision`／`publish_revision`（`pg_advisory_xact_lock`＋四庫不可變 shadow generation＋讀回驗證＋`COMPILE_ACTIVE` 原子切換）／`rollback_revision`；`catalog.py` 支援 `compilation_visible()`；`agent.py`＋`facts.py` 可消費 `_compiled_properties` | (1) DEV 活體主集合 `km_csit_docs`（170 pts）／`ai_km_knowledge_v1`（157 pts）尚未普遍寫入 `document_intelligence`/`compilation_revision`（僅 `knowledge_base` 3 pts 含此欄）；(2) 查詢側僅單一簡單屬性走 `extract_fact()`，複雜比較尚未消費編譯屬性與條件摘要；(3) 缺真實 DEV 多文件四庫增量發布／中斷回復對帳證據 |
+| **2. Structured RAG** | `document_tables.py`（`km-tables-2`）支援 PDF 有框線＋對齊文字格、顯式續表跨頁續接、Excel OOXML 合併格實體座標、`table_cells` 無損格證據與 `table_properties`；`pdf_projection.py`＋`report_numeric`＋`zone_pages/stats.py` 支援 4 類報告固定 SQL 彙總；`agent.py` 具括號欄頭單位對齊與公式驗算 | (1) 非 `TestReport` 工程文件表格仍主靠文字 chunk，複雜合併格、無「續表」字樣之跨頁表、多行巢狀表頭、非括號單位與表外註腳／測試條件綁定易被切散；(2) `pdf_projection.py` 僅限固定標籤格式 `labeled_pdf_report`；(3) `zone_routes.py` 僅於 `verification` 專區注入 `_stats`，且一般表格缺自動化跨文件條件可比性檢查 |
+| **3. Multimodal RAG** | `converter/__init__.py` 已具 PDF `pdftoppm` 頁快照／`pdfimages` 內嵌圖抽取與 Excel 圖表／圖片摘要；`pdf_ocr.py` 具受控稀少文字頁有界 Tesseract OCR；`image_reader.py` 具安全解碼、OCR 優先與低字數轉視覺模型（`Visual`/`Mixed`，明標描述非轉錄）；Worker 容器已預裝 `tesseract`/`pdftoppm`/`pdfimages` | (1) DEV Worker 預設未啟用 `KM_CSIT_PDF_OCR` 且未接視覺模型端點，入庫 `DeterministicConverter` 關閉隱式 LLM/OCR；(2) 圖表／曲線圖／方塊圖尚無結構化理解與索引，缺「視覺描述 vs 原文實測」區隔與原文檢視器原圖回連；(3) 缺多欄版面閱讀順序與圖說關聯；容器無 `soffice`（舊版 Office 格式受限） |
+| **4. Qdrant／Neo4j／TimescaleDB 支援現況** | **Qdrant**：`km_csit_docs`(170)、`ai_km_knowledge_v1`(157，含頻段／頻寬／DUT 等 payload)、`wifi8_chunks`(32,380)、`knowledge_base`(3)，`catalog.py` 具 Hybrid RRF＋`spread()`。<br>**Neo4j**：已有 `Wifi8Concept`(5,670)、`CsitKnowledgeEntity`(465)、`CsitKnowledgeRelation`(438)、`TestCase`(51)、`TestResult`(21)、`Product`/`Firmware`(各 8)、`TestRun`(3)，`agent.py` 支援按需有界 3 跳 `graph_search`。<br>**TimescaleDB**：`km_test` 完整建表並已有 3 份 `test_run`、1,233 筆 `test_measurement`、189 筆 `test_item_result`、57 筆 `criteria_reference`、24 筆 `metric_dictionary` | **Qdrant**：詞法搜尋靠 2,000 筆 scroll 而非原生全文／sparse 索引；`wifi8/rerank.py` Cross-Encoder 預設關閉且未接入九專區。<br>**Neo4j**：`CsitKnowledgeEntity` 與 `TestRun`/`Product`/`Firmware`/`Equipment` 工程圖譜尚未完整串接，缺結構化多跳證據鏈。<br>**TimescaleDB**：僅 3 份 `test_run` 且僅 `verification` 專區掛接，缺非標準工程表格與跨版本趨勢查詢模板 |
+
+### 三、第三階段最小增量開發順序與整合回歸方案（待 Owner 核准始啟動）
+
+1. **Stage 3A（Compile-time RAG 深化）**：沿用 `incremental_compile.py` 驗證受控 DEV 樣本之四庫不可變世代發布、讀回與回退，補齊 `document_intelligence` 編譯覆蓋率與對帳證據。
+2. **Stage 3B（Structured RAG 強化）**：擴充 `document_tables.py`／`pdf_projection.py` 覆蓋複雜合併格、幾何跨頁表頭、非括號單位與測試條件綁定，導入標準化 `(metric, value, unit, conditions, source_cell)` 與跨文件條件可比性閘門（不推測、不混排）。
+3. **Stage 3C（Multimodal RAG 受控接入）**：先於 Worker 驗證 `KM_CSIT_PDF_OCR=1` 有界 OCR 與頁快照定位，再以可開關方式複用 `image_reader.py` 接入核准視覺模型解析圖表並回連原文檢視器（視覺描述不冒充實測）。
+4. **Stage 3D（按需 Hybrid／Reranking、GraphRAG 與跨文件深度分析）**：依實測召回與延遲按需啟用全文索引／Reranking，補齊 Neo4j 工程關聯與 TimescaleDB 跨版本趨勢比較。
+5. **防退化整合回歸方案**：所有 Stage 3 功能採 Feature Flag 可回退設計；每階段交付前均須全數重過第二階段凍結保護網（工作樹 458/458＋不可變映像 304/304＋Playwright 現行 3 套＋真實 Chromium＋後端整合回歸與 90s／2 次模型預算）外加 Stage 3 專屬四庫對帳、複雜表格負向攔截與 OCR／圖表定位測試。
+
+## 2026-12-28 第二階段一次性整合回歸與中斷續接收尾（前輪保留）
 
 證據 ID：`KM-QA-20261228-PHASE2-FINAL-REGRESSION`。續接 12/24 中斷之九大情境整合回歸（已安全中止原殘留測試任務與單一測試容器，未動 KM 正常服務或其他系統），逐一歸因 `knowledge_access` 12 個非通過套件，並針對實測揭露之 2 項共用機制缺陷一次完成最小修正（[planning.py](src/zone_pages/planning.py)、[agent.py](src/zone_pages/agent.py)、[test_streaming_safety.py](tests/knowledge_access/test_streaming_safety.py)），通過全套整合回歸後單次部署主 DEV 3030 READY（`b41202e9`）：
 
