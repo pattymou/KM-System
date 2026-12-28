@@ -108,3 +108,49 @@ def compare_passage_evidence(passages) -> list[dict]:
         verdict = assess_comparability(items)
         out.append({**verdict, 'claims': items})
     return out[:60]
+
+
+def multimodal_evidence_records(passages, *, include_unresolved: bool = False) -> list[dict]:
+    """Read-only Stage 3C multimodal evidence projection over already-ACL-authorized passages.
+
+    Strictly gated by KM_STAGE3C_MULTIMODAL_RAG (default OFF). Never invokes Vision AI at query time,
+    never bypasses ACL/source_version/digest validation, and strictly preserves non-official status
+    (formal_measurement_eligible=False, pass_fail_eligible=False) with original viewer anchors.
+    """
+    from ..multimodal_evidence import stage3c_multimodal_enabled
+    from ..document_intelligence import compiled_multimodal_evidence
+    if not stage3c_multimodal_enabled():
+        return []
+    out = []
+    seen = set()
+    for index, p in enumerate(passages or ()):
+        if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
+            continue
+        di = p.get('document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
+        content = p.get('content') if 'content' in p else (p.get('chunk') or {}).get('content', '')
+        source = p.get('source_reference')
+        if not isinstance(di, dict) or not isinstance(source, dict):
+            continue
+        validated = compiled_multimodal_evidence(di, content, source, include_unresolved=include_unresolved)
+        if validated is None:
+            continue
+        for item in validated:
+            dedupe_key = (item.get('image_id'), item.get('page'), source.get('document_id'), source.get('version'))
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+            out.append({
+                **item,
+                'passage_index': index,
+                'source': source,
+                'location_label': p.get('location_label') or (p.get('chunk') or {}).get('location_label'),
+                'original_viewer_anchor': {
+                    'revision_id': p.get('revision_id'),
+                    'page': item.get('page'),
+                    'asset_locator': item.get('asset_locator'),
+                    'bounding_box': item.get('bounding_box'),
+                },
+                'validity': 'current_authorized_source_required',
+                'method': 'validated_stage3c_multimodal_evidence',
+            })
+    return out

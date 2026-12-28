@@ -86,6 +86,40 @@ class ImageReader:
         text="\n".join(line.rstrip() for line in r.stdout.decode("utf-8","replace").replace("\r\n","\n").split("\n"))
         return re.sub(r"\n{3,}","\n\n",text).strip(),None
 
+    def _ocr_with_tsv(self,png):
+        """Additive TSV OCR returning (text, mean_confidence, aggregate_bbox, error) for Stage 3C."""
+        if not self.tesseract:return None,None,None,"OCR engine is not installed in this KM"
+        env={"PATH":os.environ.get("PATH",""),"OMP_THREAD_LIMIT":"2","LC_ALL":"C"}
+        if os.environ.get("TESSDATA_PREFIX"):env["TESSDATA_PREFIX"]=os.environ["TESSDATA_PREFIX"]
+        try:
+            r=subprocess.run([self.tesseract,str(png),"stdout","-l",self.langs,"--psm","3","tsv"],capture_output=True,timeout=self.timeout,env=env,cwd=str(Path(png).parent),shell=False)
+        except subprocess.TimeoutExpired:return None,None,None,"OCR timed out"
+        except OSError:return None,None,None,"OCR engine could not start"
+        if r.returncode!=0:return None,None,None,"OCR engine failed ("+(r.stderr.decode("utf-8","replace").strip().splitlines() or ["no message"])[-1][:120]+")"
+        lines_by_key={}
+        confs=[]
+        x0s,y0s,x1s,y1s=[],[],[],[]
+        raw_rows=r.stdout.decode("utf-8","replace").replace("\r\n","\n").split("\n")
+        for row in raw_rows[1:]:
+            cols=row.split("\t")
+            if len(cols)<12:continue
+            word=cols[11].strip()
+            if not word:continue
+            try:
+                conf=float(cols[10])
+                left,top,width,height=int(cols[6]),int(cols[7]),int(cols[8]),int(cols[9])
+            except ValueError:continue
+            if conf<0:continue
+            confs.append(conf)
+            if width>0 and height>0:
+                x0s.append(left);y0s.append(top);x1s.append(left+width);y1s.append(top+height)
+            key=(cols[2],cols[3],cols[4])
+            lines_by_key.setdefault(key,[]).append(word)
+        text="\n".join(" ".join(words) for words in lines_by_key.values()).strip()
+        mean_conf=(sum(confs)/len(confs)) if confs else None
+        bbox=[min(x0s),min(y0s),max(x1s),max(y1s)] if x0s else None
+        return text,mean_conf,bbox,None
+
     def read(self,path,workdir):
         workdir=Path(workdir);workdir.mkdir(parents=True,exist_ok=True)
         warnings=[]

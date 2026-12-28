@@ -406,11 +406,11 @@ class Pipeline:
         self.repo.finish(job,references,PARSER_VERSION,EXTRACTION_VERSION)
 
 
-def enrich_extraction(extraction, semantic=None, job=None):
+def enrich_extraction(extraction, semantic=None, job=None, multimodal_evidence=None):
     """Project quoted observations into the existing source-version graph model."""
     from src.document_intelligence import understand
     structured=[t for t in extraction.tables if t.get('row_spans')]
-    analysis=understand(extraction.text,semantic,extraction.locations,tables=structured or None)
+    analysis=understand(extraction.text,semantic,extraction.locations,tables=structured or None,multimodal_evidence=multimodal_evidence)
     if job is not None:
         from src.document_intelligence import compile_document
         ref={'document_id':str(job.get('document_id') or job.get('document_file_id')),'version':int(job.get('version') or 1),'source_type':job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'),'source_entity_id':str(job['source_entity_id']) if job.get('source_entity_id') else None}

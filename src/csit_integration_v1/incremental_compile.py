@@ -51,13 +51,14 @@ def _read_revision(path):
     return data
 
 
-def prepare_revision(artifact, destination, job, authorize, source_file=None):
+def prepare_revision(artifact, destination, job, authorize, source_file=None, *, vision_adapter=None, vision_meta=None, multimodal_budget=None):
     """One explicit source/version per call; fresh ACL before reads and commit.
 
     No glob, batch scheduler, embedding, model, DB write or active-pointer update.
     A crash can leave only an uncommitted temp file; retry has a stable revision
     identity and validates the complete stored output rather than trusting a name.
     """
+    from src.multimodal_evidence import stage3c_multimodal_enabled, STAGE3C_MULTIMODAL_VERSION
     source_policy=authorize(job)
     path=Path(artifact);raw=path.read_bytes();original_digest=hashlib.sha256(raw).hexdigest()
     original=json.loads(raw)
@@ -75,8 +76,11 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None):
         raise ValueError('COMPILE_SOURCE_DIGEST_MISMATCH')
     if source_file is not None and ref['source_type']=='TestReport' and not isinstance(source_policy,dict):
         raise ValueError('COMPILE_REPORT_ADAPTER_REQUIRED')
+    use_stage3c=stage3c_multimodal_enabled() and source_file is not None and Path(source_file).suffix.lower() in {
+        '.pdf','.png','.jpg','.jpeg','.gif','.bmp','.tif','.tiff','.webp'}
     identity={'source':ref,'source_digest':source_digest,'artifact_digest':original_digest,'extraction_version':EXTRACTION_VERSION,
-              'reparsed':source_file is not None,**({'report_input_digest':_digest(report_package)} if report_package else {})}
+              'reparsed':source_file is not None,**({'report_input_digest':_digest(report_package)} if report_package else {}),
+              **({'multimodal_version':STAGE3C_MULTIMODAL_VERSION} if use_stage3c else {})}
     revision=_digest(identity)
     directory=Path(destination);directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     output=directory/(revision+'.json')
@@ -101,17 +105,45 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None):
         generated.update(prefix+'property:'+str(i) for i,_ in enumerate(old.get('engineering_tables',{}).get('records',[])))
     base=extraction.model_copy(update={'entities':[x for x in extraction.entities if x.key not in generated],
                                        'relations':[x for x in extraction.relations if x.source not in generated and x.target not in generated]})
+    multimodal_evidence=None
     if source_file is not None:
         from .pipeline import Parser, normalize
         file=Path(source_file)
-        base=normalize(Parser().parse(file,file.suffix.lower()),job,())
+        suffix=file.suffix.lower()
+        if suffix in {'.png','.jpg','.jpeg','.gif','.bmp','.tif','.tiff','.webp'}:
+            base=Extraction(text='')
+        else:
+            base=normalize(Parser().parse(file,suffix),job,())
+        if use_stage3c:
+            from src.multimodal_evidence import (
+                extract_document_multimodal_evidence,
+                make_vision_adapter,
+                render_multimodal_blocks,
+                ScopedMultimodalCache,
+            )
+            v_adapter,v_meta=(vision_adapter,vision_meta) if vision_adapter is not None else make_vision_adapter()
+            acl_hash=(source_policy.get('policyHash') if isinstance(source_policy,dict) else None) or _digest(source_policy or ref)
+            mm_cache=ScopedMultimodalCache(directory/'.multimodal-cache')
+            multimodal_evidence=extract_document_multimodal_evidence(
+                source_file=file,
+                native_text=base.text,
+                source_version={**ref,'source_digest':source_digest},
+                vision_adapter=v_adapter,
+                vision_meta=v_meta,
+                budget=multimodal_budget,
+                cache=mm_cache,
+                acl_scope_hash=str(acl_hash),
+            )
+            merged_text,mm_locs=render_multimodal_blocks(base.text,multimodal_evidence)
+            if mm_locs:
+                base=base.model_copy(update={'text':merged_text,'locations':[*base.locations,*mm_locs]})
         if ref['source_type']=='TestReport':
             from .v2_reports import prepare
             bridge={**job,'original_file_name':job.get('original_file_name') or job['file_name'],
                     'source_entity_id':job.get('source_entity_id'),
                     'request_payload':{**job['request_payload'],'occurredAt':job['request_payload'].get('occurredAt') or job['request_payload']['committedAt']}}
             report_package,base,_=prepare(file,base,bridge,source_policy)
-    updated=enrich_extraction(base,job=job).model_dump(mode='json')
+    updated=enrich_extraction(base,job=job,multimodal_evidence=multimodal_evidence).model_dump(mode='json')
     result={'identity':identity,'revision':revision,'status':'PREPARED','published':False,
             'previous_compiled':compiled,'extraction':updated,'payload_digest':_digest(updated)}
     if report_package:result.update(reportPackage=report_package,package_digest=_digest(report_package))
@@ -257,6 +289,14 @@ def reconcile_revision(ref, job, authorize, connect, stores):
     if se is not None:
         intel_summary['structured_evidence_resolved']=sum(1 for x in se if x.get('status')=='resolved')
         intel_summary['structured_evidence_unresolved']=sum(1 for x in se if x.get('status')=='unresolved')
+    mm=intel.get('multimodal') if isinstance(intel.get('multimodal'),dict) else None
+    if mm is not None:
+        ms=mm.get('summary') or {}
+        intel_summary['multimodal_ocr_candidates']=int(ms.get('ocr_candidates',0))
+        intel_summary['multimodal_vision_descriptions']=int(ms.get('vision_descriptions',0))
+        intel_summary['multimodal_unresolved']=int(ms.get('unresolved',0))
+        intel_summary['multimodal_vision_calls']=int(ms.get('vision_calls',0))
+        intel_summary['multimodal_cache_hits']=int(ms.get('cache_hits',0))
     return {
         'status':'RECONCILED',
         'revision':active['revision'],

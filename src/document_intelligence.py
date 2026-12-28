@@ -408,7 +408,7 @@ def remap_locations(before: str, after: str, locations: list[dict]) -> list[dict
     return out
 
 
-def understand(text: str, semantic: dict | None = None, locations: list[dict] | None = None, tables: list[dict] | None = None) -> dict:
+def understand(text: str, semantic: dict | None = None, locations: list[dict] | None = None, tables: list[dict] | None = None, multimodal_evidence: dict | None = None) -> dict:
     """Evidence-first technical view. No generation, unit conversion or guessed dates."""
     import re
     semantic=semantic if isinstance(semantic,dict) else {}
@@ -433,7 +433,18 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
         seen.add(key)
         observations.append({'id':'F'+str(len(observations)+1),'kind':kind,'label':label,'value':value,
                              'unit':unit,'operator':operator,'evidence':anchor(proof),'status':'source_quote'})
+    from .multimodal_evidence import stage3c_multimodal_enabled
+    mm_ranges: list[tuple[int, int]] = []
+    if stage3c_multimodal_enabled() and isinstance(multimodal_evidence, dict):
+        for _mi in multimodal_evidence.get('items') or []:
+            _sp = _mi.get('text_span') if isinstance(_mi, dict) else None
+            if isinstance(_sp, dict) and type(_sp.get('start')) is int and type(_sp.get('end')) is int:
+                mm_ranges.append((_sp['start'], _sp['end']))
+    def _in_mm(pos: int) -> bool:
+        return any(a <= pos < b for a, b in mm_ranges)
     for number,line in enumerate(text.splitlines(keepends=True),1):
+        if _in_mm(offset):
+            offset+=len(line);continue
         raw=line.rstrip('\r\n');proof={'quote':raw,'start':offset,'end':offset+len(raw),'line':number}
         m=heading.match(raw)
         if m and len(sections)<100:
@@ -486,7 +497,7 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
         if proof and isinstance(quote,str) and quote and quote in proof['quote']:
             relations.append({**{k:rel[k] for k in ('source','predicate','target')},'evidence':anchor(proof),'status':'quoted_relation'})
     summary=semantic.get('summary')
-    properties=technical_properties(text,observations)
+    properties=technical_properties(text,observations,skip_ranges=mm_ranges)
     from .document_tables import (
         table_properties, table_cells, EXTRACTION_VERSION,
         stage3b_structured_rag_enabled, structured_table_evidence, STRUCTURED_RAG_VERSION,
@@ -515,24 +526,29 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
                         break
         engineering_tables['structured_rag_version']=STRUCTURED_RAG_VERSION
         engineering_tables['structured_evidence']=se
-    return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
-            'source_locations':locations[:2000],
-            'engineering_tables':engineering_tables,
-            'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
-            'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
-                        'page_locations_available':any('page' in x for x in locations)},
-            'notes':['沒有原文位置的頁碼、單位、時間與因果關係保持未知。','模型摘要另列為推論，不寫入數值或作為圖譜事實。']}
+    out={'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
+         'source_locations':locations[:2000],
+         'engineering_tables':engineering_tables,
+         'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
+         'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
+                     'page_locations_available':any('page' in x for x in locations)},
+         'notes':['沒有原文位置的頁碼、單位、時間與因果關係保持未知。','模型摘要另列為推論，不寫入數值或作為圖譜事實。']}
+    from .multimodal_evidence import stage3c_multimodal_enabled
+    if stage3c_multimodal_enabled() and isinstance(multimodal_evidence,dict):
+        out['multimodal']=multimodal_evidence
+    return out
 
 
-def technical_properties(text: str, observations: list[dict]) -> list[dict]:
+def technical_properties(text: str, observations: list[dict], *, skip_ranges: list[tuple[int, int]] | None = None) -> list[dict]:
     """Literal entity/property records, using the existing DI identity/context roles.
 
     Labels come from the source, never from a metric dictionary. Unknown scope or
     multiple identities stay unresolved, so consumers cannot guess an entity.
     """
     import re
-    rows=[];offset=0
+    rows=[];offset=0;skips=skip_ranges or []
     for number,line in enumerate(text[:MAX_ANALYSIS_CHARS].splitlines(keepends=True),1):
+        if any(a<=offset<b for a,b in skips):offset+=len(line);continue
         raw=line.rstrip('\r\n');match=re.fullmatch(r'\s*(?:[-*]\s*)?([^\n:=：|]{1,80})\s*[:=：]\s*(.{1,800})',raw)
         cells=[x.strip() for x in raw.strip().strip('|').split('|')]
         while cells and not cells[-1]:cells.pop()
@@ -577,14 +593,31 @@ def chunk_understanding(analysis: dict, start: int, end: int, content: str = '')
             o for o in et.get('structured_evidence',[])
             if isinstance(o.get('source_cell'),dict) and start<=o['source_cell'].get('start',-1)<o['source_cell'].get('end',-1)<=end
         ]
-    return {'version':analysis['version'],'chunk_start':start,
-            'source_locations':[x for x in analysis.get('source_locations',[]) if x['start']<end and x['end']>start],
-            **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
-            'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
-            'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
-            'engineering_tables':projected_et,
-            'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
-            'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
+    chunk_locs=[x for x in analysis.get('source_locations',[]) if x['start']<end and x['end']>start]
+    out={'version':analysis['version'],'chunk_start':start,
+         'source_locations':chunk_locs,
+         **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
+         'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
+         'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
+         'engineering_tables':projected_et,
+         'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
+         'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
+    if isinstance(analysis.get('multimodal'),dict):
+        mm=analysis['multimodal']
+        chunk_pages={r['page'] for r in chunk_locs if type(r.get('page')) is int}
+        projected_mm=[]
+        for item in mm.get('items',[]):
+            if not isinstance(item,dict):continue
+            span=item.get('text_span')
+            if isinstance(span,dict) and type(span.get('start')) is int and type(span.get('end')) is int:
+                if span['start']<end and span['end']>start:
+                    projected_mm.append(item);continue
+            elif item.get('page') is not None and item.get('page') in chunk_pages:
+                projected_mm.append(item);continue
+            elif item.get('page') is None and start==0:
+                projected_mm.append(item);continue
+        out['multimodal']={'version':mm.get('version'),'items':projected_mm,'summary':mm.get('summary')}
+    return out
 
 
 def comparison(analyses: list[dict]) -> dict:
@@ -628,6 +661,14 @@ def compile_document(analysis: dict, source: dict, source_digest: str | None = N
             if isinstance(item,dict):
                 item['source_version']=dict(sv)
         extra['structured_schema']=STRUCTURED_RAG_VERSION
+    from .multimodal_evidence import stage3c_multimodal_enabled, STAGE3C_MULTIMODAL_VERSION
+    mm=analysis.get('multimodal')
+    if stage3c_multimodal_enabled() and isinstance(mm,dict) and isinstance(mm.get('items'),list):
+        sv={**source,'source_digest':source_digest}
+        for item in mm['items']:
+            if isinstance(item,dict):
+                item['source_version']=dict(sv)
+        extra['multimodal_schema']=STAGE3C_MULTIMODAL_VERSION
     return {'processing_version':'km-compile-1','generated_at':datetime.now(timezone.utc).isoformat(),
             'source':source,'source_dependencies':[source],'source_digest':source_digest,
             'summary_kind':'extractive_source_quotes','property_schema':'km-property-1',
@@ -722,5 +763,50 @@ def compiled_structured_evidence(annotation: dict, content: str, source: dict, *
             if not isinstance(item.get('raw_value'), str) or item['raw_value'] not in sc['quote']:
                 return None
         if status == 'resolved' or include_unresolved:
+            out.append(item)
+    return out
+
+
+def compiled_multimodal_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False) -> list[dict] | None:
+    """Validated Stage 3C multimodal evidence projection; fail-closed on source, digest, or tier tampering."""
+    from .multimodal_evidence import (
+        stage3c_multimodal_enabled,
+        STAGE3C_MULTIMODAL_VERSION,
+        ALLOWED_MULTIMODAL_EVIDENCE_TYPES,
+        ALLOWED_VERIFICATION_STATUSES,
+        EVIDENCE_TIER_UNRESOLVED,
+    )
+    if not stage3c_multimodal_enabled():
+        return None
+    if compiled_chunk(annotation, content, source) is None:
+        return None
+    compiled = annotation.get('compiled') or {}
+    if compiled.get('multimodal_schema') != STAGE3C_MULTIMODAL_VERSION:
+        return None
+    mm = annotation.get('multimodal')
+    if not isinstance(mm, dict) or mm.get('version') != STAGE3C_MULTIMODAL_VERSION:
+        return None
+    items = mm.get('items')
+    if not isinstance(items, list) or len(items) > MAX_OBSERVATIONS:
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        ev_type = item.get('evidence_type')
+        ver_status = item.get('verification_status')
+        if ev_type not in ALLOWED_MULTIMODAL_EVIDENCE_TYPES or ver_status not in ALLOWED_VERIFICATION_STATUSES:
+            return None
+        # Strict safety invariant: multimodal records can NEVER be marked formal measurement or PASS/FAIL eligible
+        if item.get('formal_measurement_eligible') is not False or item.get('pass_fail_eligible') is not False:
+            return None
+        sv = item.get('source_version')
+        if not isinstance(sv, dict) or any(sv.get(k) != v for k, v in source.items()):
+            return None
+        if not isinstance(item.get('image_id'), str) or not item['image_id']:
+            return None
+        if not isinstance(item.get('asset_locator'), dict):
+            return None
+        if ev_type != EVIDENCE_TIER_UNRESOLVED or include_unresolved:
             out.append(item)
     return out
