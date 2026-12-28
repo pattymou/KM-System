@@ -218,6 +218,87 @@ class Stage3BStructuredRagTests(unittest.TestCase):
             continue_header(c_cap, prev, '## PDF 頁面 2\nCH149 DL 865.5', 800.0)
             self.assertNotIn('header_origin', c_cap)
 
+    def test_real_multipage_pdf_parser_geometric_continuation_and_adjacent_table_guard(self):
+        from src.csit_integration_v1.pipeline import Parser
+
+        def build_2page_pdf(path: Path, page2_heading: str | None = None, shift_x: int = 0):
+            objects = [
+                b'<< /Type /Catalog /Pages 2 0 R >>',
+                b'<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>',
+                b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+            ]
+            for page in range(2):
+                content = []
+                def text(x, y, value):
+                    escaped = value.replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)')
+                    content.append(f'BT /F1 10 Tf {x} {y} Td ({escaped}) Tj ET')
+                if page == 0:
+                    text(40, 775, 'Table 1: Test Condition: Band=5GHz, BW=80MHz, Temp=25C, Protocol=802.11ax')
+                    values = [['Metric', 'Throughput [Mbps]', 'Mode'], ['CH36 DL', '840.0', 'DL'], ['CH40 DL', '845.5', 'DL'], ['CH44 DL', '850.0', 'DL']]
+                    ys = [740, 550, 350, 60]; lines = [760, 700, 500, 250, 40]; xs = [40, 250, 400, 520]
+                else:
+                    if page2_heading:
+                        text(40, 775, page2_heading)
+                    values = [['CH149 DL', '865.5', 'DL'], ['CH153 DL', '862.0', 'DL'], ['CH161 DL', '855.0', 'DL']]
+                    ys = [740, 710, 680]; lines = [760, 730, 700, 670]; xs = [40 + shift_x, 250 + shift_x, 400 + shift_x, 520 + shift_x]
+                for y, row in zip(ys, values):
+                    for x, value in zip([xs[0] + 5, xs[1] + 5, xs[2] + 5], row):
+                        text(x, y, value)
+                for x in xs:
+                    content.append(f'{x} {lines[-1]} m {x} {lines[0]} l S')
+                for y in lines:
+                    content.append(f'{xs[0]} {y} m {xs[-1]} {y} l S')
+                stream = '\n'.join(content).encode()
+                objects.extend([
+                    f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> >> /Contents {5 + page * 2} 0 R >>'.encode(),
+                    b'<< /Length ' + str(len(stream)).encode() + b' >>\nstream\n' + stream + b'\nendstream',
+                ])
+            raw = b'%PDF-1.4\n'; offsets = [0]
+            for i, obj in enumerate(objects, 1):
+                offsets.append(len(raw)); raw += f'{i} 0 obj\n'.encode() + obj + b'\nendobj\n'
+            xref = len(raw)
+            raw += f'xref\n0 {len(offsets)}\n0000000000 65535 f \n'.encode() + b''.join(f'{o:010d} 00000 n \n'.encode() for o in offsets[1:])
+            raw += f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n'.encode()
+            path.write_bytes(raw)
+
+        with tempfile.TemporaryDirectory() as td:
+            p_cont = Path(td) / 'geom_cont.pdf'
+            p_newsec = Path(td) / 'new_section.pdf'
+            p_shifted = Path(td) / 'shifted_cols.pdf'
+            build_2page_pdf(p_cont, page2_heading=None, shift_x=0)
+            build_2page_pdf(p_newsec, page2_heading='Table 2: Separate Thermal Table', shift_x=0)
+            build_2page_pdf(p_shifted, page2_heading=None, shift_x=30)
+
+            with patch.dict(os.environ, {'KM_STAGE3B_STRUCTURED_RAG': '0'}):
+                ex_off = Parser().parse(p_cont, '.pdf')
+                self.assertEqual([t.get('header_origin') for t in ex_off.tables], [None, None])
+
+            with patch.dict(os.environ, {'KM_STAGE3B_STRUCTURED_RAG': '1'}):
+                ex_on = Parser().parse(p_cont, '.pdf')
+                self.assertEqual(ex_on.tables[1]['header_origin']['page'], 1)
+                self.assertEqual(ex_on.tables[1]['header_origin']['continuation_mode'], 'geometric')
+                se_on = understand(ex_on.text, locations=ex_on.locations, tables=ex_on.tables)['engineering_tables']['structured_evidence']
+                p2_resolved = [x for x in se_on if x['source_cell'].get('page') == 2 and x['status'] == 'resolved']
+                self.assertEqual([(x['metric'], x['value'], x['unit']) for x in p2_resolved], [
+                    ('CH149 DL', '865.5', 'Mbps'),
+                    ('CH153 DL', '862.0', 'Mbps'),
+                    ('CH161 DL', '855.0', 'Mbps'),
+                ])
+
+                # Adjacent different table with new heading MUST NOT merge and stays unresolved
+                ex_ns = Parser().parse(p_newsec, '.pdf')
+                self.assertEqual([t.get('header_origin') for t in ex_ns.tables], [None, None])
+                se_ns = understand(ex_ns.text, locations=ex_ns.locations, tables=ex_ns.tables)['engineering_tables']['structured_evidence']
+                p2_ns = [x for x in se_ns if x['source_cell'].get('page') == 2]
+                self.assertTrue(p2_ns and all(x['status'] == 'unresolved' for x in p2_ns))
+
+                # Adjacent table with shifted column geometry MUST NOT merge and stays unresolved
+                ex_sh = Parser().parse(p_shifted, '.pdf')
+                self.assertEqual([t.get('header_origin') for t in ex_sh.tables], [None, None])
+                se_sh = understand(ex_sh.text, locations=ex_sh.locations, tables=ex_sh.tables)['engineering_tables']['structured_evidence']
+                p2_sh = [x for x in se_sh if x['source_cell'].get('page') == 2]
+                self.assertTrue(p2_sh and all(x['status'] == 'unresolved' for x in p2_sh))
+
     def test_interception_of_wrong_unit_missing_unit_wrong_column_and_unresolved_tables(self):
         doc_text = (
             'Table A: Unit Conflict & Missing Unit\n'
