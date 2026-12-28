@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A Compile-time RAG 深化已完成 Web＋Worker 候選映像核對與主 DEV 3030 受控協調部署（`28c6315e`，`KM_STAGE3A_COMPILE_RECONCILE=0`），Stage 3B–3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A Compile-time RAG 單來源實境受控驗收完成並收尾（`28c6315e`，全域開關維持 `KM_STAGE3A_COMPILE_RECONCILE=0`，零改碼、零重部署），具備進入 Stage 3B 條件（待 Owner 核准）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,10 +8,10 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪基準 HEAD／Remote SHA | `fde8df756a7fbf553b49e92122e5902d3e4782d8`（前次凍結 Runtime：Web `b41202e9`、Worker `4e046f5d`） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA** | **`28c6315e90667fc4e6684eb181f9d6c463ae94fa`**（已協調部署並通過 DEV Ready 驗收）：<br>• Web：`km-da40-web:stage3a-28c6315e-3030`（`sha256:2a399e30774c...`、`RestartCount=0`、`/health` HTTP `200`、`KM_STAGE3A_COMPILE_RECONCILE=0`）<br>• Worker：`km-csit-worker:stage3a-28c6315e-3030`（`sha256:63dea5583c1d...`、`Health=healthy`、`RestartCount=0`、`KM_STAGE3A_COMPILE_RECONCILE=0`） |
+| 前輪基準 HEAD／Remote SHA | `7ac26990869096c511442ed6efc3881f35a73b39`（Stage 3A 主 DEV 3030 受控部署） |
+| **目前 DEV 3030 Web＋Worker Runtime SHA（零異動）** | **`28c6315e90667fc4e6684eb181f9d6c463ae94fa`**（本輪零改碼、零重部署、零重啟）：<br>• Web：`km-da40-web:stage3a-28c6315e-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`）<br>• Worker：`km-csit-worker:stage3a-28c6315e-3030`（`Health=healthy`、`RestartCount=0`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 完成 Stage 3A 部署前核對與主 DEV 3030 Web＋Worker 協調部署：1) 核對 `4e046f5d..28c6315e` 無資料庫 migration 變更、無相依套件變更，Worker 僅 4 檔差異、Web 僅 1 檔差異（`report_publication.py`）；2) 建置完整不可變候選映像並於隔離環境實測完整 Worker 映像（41/41 單元＋全隔離四庫生命週期 PASS）與 Web 映像（304/304 PASS）；3) 確認 6 張入庫／回呼表皆 `active=0`、0 筆 Redis 待處理與 0 筆 `COMPILE_ACTIVE` 後，沿既有 `Pipeline.deploy` 協調部署並維持 `KM_STAGE3A_COMPILE_RECONCILE=0`；4) 完成部署後健康檢查、HTTPS 3030／靜態資產、資料筆數零變動與 Playwright 3/3＋問答路由 Smoke 回歸，87 個非目標容器零異動 |
+| 本輪變更 | 完成 Stage 3A 單來源實境受控驗收與收尾（僅更新三份專案管理文件，未發現實證缺陷故零改碼、零重部署）：以單次受控程序啟用 `KM_STAGE3A_COMPILE_RECONCILE=1` 實測單一合法授權 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment` v1）完成編譯、四庫發布與唯讀對帳、既有 Web `ZoneCatalog`／ACL 正向讀回（含 `document_intelligence` 與頁碼定位）及跨部門／未授權負向阻擋，隨後無損回退並精準清除測試產物，實證前後四庫筆數、既有索引與原檔 100% 零殘留 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -36,7 +36,22 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 Stage 3A 候選映像核對與主 DEV 3030 受控協調部署（目前優先）
+## 2026-12-28 Stage 3A 單來源實境受控驗收與收尾（目前優先）
+
+證據 ID：`KM-QA-20261228-STAGE3A-SINGLE-SOURCE-ACCEPT`。維持主 DEV 3030 Web／Worker 現行 `28c6315e` 全域設定（`KM_STAGE3A_COMPILE_RECONCILE=0`）零異動，僅於單次受控測試程序傳入 `KM_STAGE3A_COMPILE_RECONCILE=1` 驗證實際 Compile-time RAG 入庫、發布、四庫對帳、既有查詢讀回與無損清理：
+
+| 驗收項目 | 狀態 | 實境證據與邊界說明 |
+|---|---|---|
+| **1. 單一合法授權 DEV 樣本編譯與發布（單次程序 `KM_STAGE3A_COMPILE_RECONCILE=1`）** | **PASS** | 採用活體 DEV 已授權 v2 樣本 `測試方法.pdf`（`EquipmentAttachment` v1、`accessScope=CsitInternal`、`owningDepartment=DEV Test`、`isRevoked=false`、`permissionVersion=1`），通過即時 CSIT DEV ACL 驗證並執行 `prepare_revision` → `publish_revision`（`revision=0a0a8fcc...`），產出 `document_intelligence`（`sections=1`、`observations=1`、`properties=10`）與原始 PDF 第 1 頁定位（`{"kind":"pdf_page","pages":[1]}`） |
+| **2. 四庫一致性對帳（`reconcile_revision`）** | **PASS** | 單次受控程序通過四庫唯讀對帳（`status=RECONCILED`）：`Storage`（獨立暫存目錄驗證原檔雜湊一致）、`Qdrant`（`km_csit_docs` 單一獨立 shadow point `b146075d...`，含完整 `document_intelligence` 與 `pdf_page` 定位、`index_state=Superseded` 不干擾舊讀者）、`Neo4j`（獨立 `:CsitCompilationEntity` 3 節點＋`:CsitCompilationRelation` 2 節點）、`Timescale`（`rows=0`、`no_timestamped_or_registered_report_values`，零異動 `km_test.*`；`TestReport` 實寫四庫已於前輪隔離 TimescaleDB 驗證通過） |
+| **3. 既有 Web 查詢機制與 ACL 正負向驗證** | **PASS** | 不改第二階段問答核心、維持 Web 全域 `KM_STAGE3A_COMPILE_RECONCILE=0`，由活體 `km-da40-web-1` 實測：`ReportPublication.compilation(ref)` 解析至 `0a0a8fcc...`；`ZoneCatalog.source_zones()` 回傳 `["equipment"]`；`ZoneCatalog.documents()` 與 `ZoneCatalog.search(..., mode="hybrid")` 均合法取回該編譯 shadow point（`vector`＋`fulltext` 雙命中、帶 `document_intelligence` 與「第 1 頁」定位、`revision_id` 對應原件）。另實測跨部門樣本（`DEV_SYNTHETIC_TEST_DEV-A100_performance_report.pdf`，`DepartmentExclusive / CSIT`）與未授權身分皆遭真實 ACL Fail-Closed 拒絕（0 筆外洩） |
+| **4. 專屬產物無損回退與零殘留核對** | **PASS** | 執行 `rollback_revision` 移除 `CompileActive`（讀回 `None`），並精準清除本次 1 筆 Qdrant shadow point、5 個 Neo4j 編譯節點、1 筆 PG `Compile:<rev>` checkpoint 與暫存目錄；前後快照比對 PG checkpoints（`6/20/78`、`CompileActive=0`）、Qdrant（`170/157/3/32380`＋原樣本點雜湊）、Neo4j（`7238` 節點／`23378` 關聯）、TimescaleDB（`3/1233`）及原檔雜湊 **100% 完全一致** |
+| **5. 實證範圍邊界（非退化，本輪不改碼）** | 明確記錄 | (a) Spec v1.3 `km_csit_doclib_jobs` 缺 `source_entity_id`/`event_id`，現行 `CompilationStores`＋`V2QdrantWriter` 僅支援 v2 任務表（v1.3 樣本未強行改碼或繞過）；(b) 早期未帶 `intelligence.compiled` 譜系之舊檔（如 `SYNTH-KM-ISO-DOC-INTERNAL-01.pdf`）由 `prepare_revision` Fail-Closed 拒絕（`COMPILE_SOURCE_VERSION_MISMATCH`），確保不憑空補造來源版本；(c) 活體同部門 `TestReport` 仍受限外部測試身分缺口，維持不冒充 PASS |
+
+- **Stage 3A 完成狀態**：**PASS（受控範圍收尾完成，全域開關維持 `KM_STAGE3A_COMPILE_RECONCILE=0`，未發現實證缺陷故零改碼、零重部署）**；第三階段整體維持 **PARTIAL**（3B–3D 尚未啟動）。
+- **Stage 3B 進入條件**：已具備進入條件——(1) 第二階段問答核心凍結且保護回歸網綠燈；(2) Stage 3A Web＋Worker 已協調對齊 `28c6315e` 且四庫增量發布／對帳／回退均具隔離與實境零殘留證據；(3) 須待 Owner 明確核准啟動 Stage 3B（Structured RAG：複雜合併格／幾何跨頁表頭／非括號單位／測試條件綁定與跨文件條件可比性閘門，採獨立 Feature Flag、不動第二階段核心與現有索引）。
+
+## 2026-12-28 Stage 3A 候選映像核對與主 DEV 3030 受控協調部署（前輪保留）
 
 證據 ID：`KM-QA-20261228-STAGE3A-DEV-DEPLOY`。完成全部部署前核對條件後，以既有 `Pipeline.deploy`（含 journal 與原子回退）協調部署主 DEV 3030 Web＋Worker 至 `28c6315e90667fc4e6684eb181f9d6c463ae94fa`，維持 `KM_STAGE3A_COMPILE_RECONCILE=0`（不開啟全域編譯對帳、不修改既有資料與索引、不提前實作 3B／3C／3D）：
 
