@@ -49,3 +49,62 @@ def extract_fact(question, passages):
         if number and not number['unit']:display+=' '+first['unit']
     return dict(method=first['method'],entity=first['entity'],attribute=first['attribute'],candidates=matches,
                 answer=first['attribute']+'：'+display+'。[S'+str(first['index']+1)+']')
+
+
+def structured_evidence_records(passages, *, include_unresolved: bool = False) -> list[dict]:
+    """Read-only Stage 3B structured evidence projection over already-ACL-authorized passages.
+
+    Strictly gated by KM_STAGE3B_STRUCTURED_RAG (default OFF). Never bypasses source ACL,
+    version binding, or chunk digest checks, and never alters Phase 2 extract_fact() behavior.
+    """
+    from ..document_tables import stage3b_structured_rag_enabled
+    from ..document_intelligence import compiled_structured_evidence
+    if not stage3b_structured_rag_enabled():
+        return []
+    out = []
+    for index, p in enumerate(passages or ()):
+        if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
+            continue
+        di = p.get('document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
+        content = p.get('content') if 'content' in p else (p.get('chunk') or {}).get('content', '')
+        source = p.get('source_reference')
+        if not isinstance(di, dict) or not isinstance(source, dict):
+            continue
+        validated = compiled_structured_evidence(di, content, source, include_unresolved=include_unresolved)
+        if validated is None:
+            continue
+        for item in validated:
+            out.append({
+                **item,
+                'passage_index': index,
+                'source': source,
+                'location_label': p.get('location_label') or (p.get('chunk') or {}).get('location_label'),
+                'validity': 'current_authorized_source_required',
+                'method': 'validated_stage3b_structured_evidence',
+            })
+    return out
+
+
+def compare_passage_evidence(passages) -> list[dict]:
+    """Deterministic cross-document comparability over ACL-authorized structured evidence passages."""
+    from ..document_tables import stage3b_structured_rag_enabled, assess_comparability
+    if not stage3b_structured_rag_enabled():
+        return []
+    records = structured_evidence_records(passages, include_unresolved=True)
+    if not records:
+        return []
+    groups: dict[str, list[dict]] = {}
+    for rec in records:
+        mkey = norm(rec.get('metric', ''))
+        if not mkey:
+            continue
+        sv = rec.get('source_version') or rec.get('source') or {}
+        doc_key = f"{sv.get('source_type')}:{sv.get('document_id')}:v{sv.get('version')}"
+        groups.setdefault(mkey, []).append({**rec, 'document_key': doc_key})
+    out = []
+    for mkey, items in groups.items():
+        if len(items) < 2:
+            continue
+        verdict = assess_comparability(items)
+        out.append({**verdict, 'claims': items})
+    return out[:60]

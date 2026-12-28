@@ -5,12 +5,115 @@ or irregular layouts remain readable evidence with an explicit unresolved issue.
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
 EXTRACTION_VERSION = 'km-tables-2'
+STRUCTURED_RAG_VERSION = 'km-structured-3b-1'
 MAX_CELLS = 12000
 MAX_RECORDS = 120
+
+
+def stage3b_structured_rag_enabled() -> bool:
+    """Feature flag for Stage 3B Structured RAG table/condition/comparability enhancements (default OFF)."""
+    return os.getenv('KM_STAGE3B_STRUCTURED_RAG', '0').strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
+_KNOWN_UNIT_TOKENS = frozenset({
+    'dbm', 'dbi', 'db', 'dbc', 'dbr', 'dbv', 'dbu', 'dbuv', 'dbµv', 'dbμv',
+    'bps', 'kbps', 'mbps', 'gbps', 'tbps', 'b/s', 'kb/s', 'mb/s', 'gb/s',
+    'hz', 'khz', 'mhz', 'ghz', 'thz',
+    'ns', 'us', 'µs', 'μs', 'ms', 's', 'sec', 'min', 'hr', 'h',
+    'uw', 'µw', 'μw', 'mw', 'w', 'kw',
+    'ua', 'µa', 'μa', 'ma', 'a', 'mv', 'v', 'kv',
+    'ω', 'ohm', 'kω', 'mω', 'mohm', 'kohm',
+    '%', '°c', '℃', '°f', '℉', 'k', 'ppm', 'ppb',
+    'mm', 'cm', 'm', 'km', 'in', 'ft', 'deg', '°', 'rad',
+    'fps', 'pps', 'b', 'kb', 'mb', 'gb', 'tb', 'kib', 'mib', 'gib', 'count', 'cnt',
+})
+_NON_UNIT_WORDS = frozenset({
+    'pass', 'fail', 'passed', 'failed', 'ok', 'ng', 'n/a', 'na', 'tbd', 'none', 'null',
+    'yes', 'no', 'true', 'false', 'test', 'mode', 'case', 'item', 'note', 'spec', 'limit',
+    'value', 'result', 'status', 'unit', 'units', 'min', 'max', 'avg', 'dl', 'ul',
+})
+_FORMULA_ERRORS = ('#REF!', '#DIV/0!', '#VALUE!', '#N/A', '#NAME?', '#NUM!')
+_CONDITION_LABELS = {
+    'product_dut': {'dut', 'model', 'product', 'dut model', '型號', '機種', '產品', '受測物'},
+    'firmware_version': {'firmware', 'fw', 'software', 'sw', 'firmware version', 'software version', 'version', '韌體', '韌體版本', '軟體版本', '版本'},
+    'band': {'band', 'frequency', 'freq', '頻段', '頻率'},
+    'channel': {'channel', 'ch', '通道', '頻道'},
+    'bandwidth': {'bandwidth', 'bw', '頻寬'},
+    'temperature': {'temperature', 'temp', '環境溫度', '溫度'},
+    'protocol': {'protocol', 'standard', 'modulation', 'mcs', '協定', '標準', '調變'},
+    'test_configuration': {'condition', 'conditions', 'test condition', 'configuration', 'config', 'environment', 'mode', 'test mode', 'direction', 'mimo', 'attenuation', 'chamber', '測試條件', '條件', '測試環境', '設定', '測試模式', '方向'},
+}
+
+
+def is_known_unit_token(token: str) -> bool:
+    """Strict engineering unit check used only for non-parenthetical unit extraction."""
+    raw = unicodedata.normalize('NFKC', str(token or '')).strip()
+    if not raw or len(raw) > 24:
+        return False
+    low = raw.casefold()
+    if low in _NON_UNIT_WORDS:
+        return False
+    if low in _KNOWN_UNIT_TOKENS:
+        return True
+    if '/' in raw:
+        parts = [p.strip() for p in raw.split('/') if p.strip()]
+        if len(parts) == 2 and all(p.casefold() in _KNOWN_UNIT_TOKENS or p in {'kg', 'cm²', 'm²', 'Hz', 'MHz', 'GHz', 's'} for p in parts):
+            return True
+    return False
+
+
+def extract_header_unit(label: str) -> str | None:
+    """Extract an explicit unit from a header; non-parenthetical forms require KM_STAGE3B_STRUCTURED_RAG=1."""
+    text = str(label or '').strip()
+    if not text:
+        return None
+    paren = re.search(r'[（(]\s*(?:(?:unit|units|單位)\s*[:：=]?\s*)?(' + UNIT + r')\s*[)）]', text, re.I)
+    if paren:
+        cand = paren.group(1).strip()
+        if cand.casefold() not in _NON_UNIT_WORDS:
+            return cand
+    if not stage3b_structured_rag_enabled():
+        return None
+    bracket = re.search(r'\[\s*(' + UNIT + r')\s*\]', text)
+    if bracket and is_known_unit_token(bracket.group(1)):
+        return bracket.group(1).strip()
+    for pat in (
+        r'(?:,|，)\s*(' + UNIT + r')\s*$',
+        r'\s+[/／]\s*(' + UNIT + r')\s*$',
+        r'[:：]\s*(' + UNIT + r')\s*$',
+        r'\bin\s+(' + UNIT + r')\s*$',
+        r'(?:單位|unit|units)\s*[:：=為]?\s*(' + UNIT + r')\s*$',
+    ):
+        m = re.search(pat, text, re.I)
+        if m and is_known_unit_token(m.group(1)):
+            return m.group(1).strip()
+    return None
+
+
+def _is_unit_subheader_row(row: list[str], headers: list[str]) -> bool:
+    """Detect a pure unit sub-header row immediately beneath column names (Stage 3B only)."""
+    if not row or len(row) != len(headers):
+        return False
+    found_unit = 0
+    for cell in row:
+        val = str(cell or '').strip()
+        if not val or val in {'-', '—', '–', 'N/A', '無'}:
+            continue
+        if NUMBER.fullmatch(val):
+            return False
+        cleaned = re.sub(r'^[（(\[]\s*|\s*[)）\]]$', '', val).strip()
+        if is_known_unit_token(cleaned):
+            found_unit += 1
+        elif role(val) in {'attribute', 'unit', 'condition', 'model', 'version', 'equipment'}:
+            continue
+        else:
+            return False
+    return found_unit >= 1
 UNIT = r'[A-Za-zµμ°%Ω√][A-Za-z0-9µμ°%Ω/²³^._*·⁻¹√-]{0,31}'
 NUMBER = re.compile(r'(?P<operator><=|>=|≤|≥|<|>|±|≈|~)?\s*(?P<value>[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(?P<unit>'+UNIT+r')?')
 # Schema vocabulary only. Arbitrary metric names and source bilingual aliases
@@ -93,11 +196,20 @@ def header_index(matrix):
         if len(row)>=3 and sum(bool(v) for v in row)>=3 and any(role(v)=='value' for v in row):return i
     for i,row in enumerate(matrix[:20]):
         if len(row)<3 or sum(bool(v) for v in row)<3:continue
+        sub_units = {}
+        data_start = i + 1
+        if stage3b_structured_rag_enabled() and i + 1 < len(matrix) and _is_unit_subheader_row(matrix[i + 1], row):
+            for ci, cell in enumerate(matrix[i + 1]):
+                cleaned = re.sub(r'^[（(\[]\s*|\s*[)）\]]$', '', str(cell or '').strip()).strip()
+                if is_known_unit_token(cleaned):
+                    sub_units[ci] = cleaned
+            data_start = i + 2
         for ci,label in enumerate(row):
-            unit=re.search(r'[（(]('+UNIT+r')[)）]',str(label))
+            unit = extract_header_unit(label) or sub_units.get(ci)
             if not unit:continue
-            values=[str(r[ci]).strip() for r in matrix[i+1:] if len(r)==len(row) and str(r[ci]).strip()]
-            if sum(bool(NUMBER.fullmatch(v) or components(v,unit[1])) for v in values)>=2:return i
+            values=[str(r[ci]).strip() for r in matrix[data_start:] if len(r)==len(row) and str(r[ci]).strip()]
+            min_rows = 1 if ci in sub_units else 2
+            if sum(bool(NUMBER.fullmatch(v) or components(v,unit)) for v in values)>=min_rows:return i
     return next((i for i,row in enumerate(matrix[:20]) if len(row)>=3 and any(role(v)=='attribute' for v in row)),None)
 
 
@@ -123,9 +235,9 @@ def pdf_tables(page, previous=None):
         header=matrix[hi] if hi is not None else []
         numeric=pairs or continuation
         for ci,label in enumerate(header):
-            unit=re.search(r'[（(]('+UNIT+r')[)）]',label)
+            unit=extract_header_unit(label)
             if role(label)!='value' and not unit:continue
-            if sum(bool(NUMBER.fullmatch(r[ci]) or components(r[ci],unit[1] if unit else None)) for r in matrix[hi+1:] if len(r)==len(header))>=2:numeric=True
+            if sum(bool(NUMBER.fullmatch(r[ci]) or components(r[ci],unit)) for r in matrix[hi+1:] if len(r)==len(header))>=2:numeric=True
         if not numeric:continue
         # Reject a text grid overlapping an already reliable ruled table.
         if any(not (table.bbox[2]<=t.bbox[0] or table.bbox[0]>=t.bbox[2] or table.bbox[3]<=t.bbox[1] or table.bbox[1]>=t.bbox[3]) for t,_ in result):continue
@@ -139,23 +251,37 @@ def continue_header(current, previous, page_text, page_height):
     previous_rows=[previous['headers'],*previous['rows']]
     if header_index(current_rows) is not None:return
     hi=header_index(previous_rows)
-    if hi is None or not re.search(r'\bcontinued\b|續表|接續',page_text[:1800],re.I):return
-    if not current['location'].get('caption_key') or current['location']['caption_key']!=previous['location'].get('caption_key'):return
+    if hi is None:return
+    explicit_marker = bool(re.search(r'\bcontinued\b|續表|接續',page_text[:1800],re.I))
+    same_caption = bool(current['location'].get('caption_key') and current['location']['caption_key']==previous['location'].get('caption_key'))
+    geometric_mode = False
+    if not (explicit_marker and same_caption):
+        if not stage3b_structured_rag_enabled():return
+        # Stage 3B geometric continuation: ONLY when no conflicting caption or new section heading intervenes.
+        cur_cap = current['location'].get('caption_key')
+        if cur_cap and cur_cap != previous['location'].get('caption_key'):return
+        top_lines = [ln.strip() for ln in page_text[:400].splitlines() if ln.strip() and not ln.strip().startswith(('## PDF 頁面', '- 頁面快照引用', '- 頁面文字'))]
+        if top_lines and re.match(r'^(?:#{1,6}\s+|\d+(?:\.\d+)*\s+\S|Table\s+\d+|表\s*\d+)', top_lines[0], re.I):return
+        geometric_mode = True
     a,b=current['location']['bbox'],previous['location']['bbox']
     if a[1]>page_height*.35 or b[3]<previous['location'].get('page_height',page_height)*.65:return
-    if len(current['headers'])!=len(previous_rows[hi]) or abs(a[0]-b[0])>2 or abs(a[2]-b[2])>2:return
+    tol = 3 if geometric_mode else 2
+    if len(current['headers'])!=len(previous_rows[hi]) or abs(a[0]-b[0])>tol or abs(a[2]-b[2])>tol:return
     def boundaries(t):
         return sorted({x for row in t.get('cell_sources',[]) for c in row if c.get('bbox') for x in (c['bbox'][0],c['bbox'][2])})
     x,y=boundaries(current),boundaries(previous)
-    if not x or len(x)!=len(y) or any(abs(i-j)>2 for i,j in zip(x,y)):return
+    if not x or len(x)!=len(y) or any(abs(i-j)>tol for i,j in zip(x,y)):return
     headers=previous_rows[hi]
-    value_cols=[i for i,h in enumerate(headers) if role(h)=='value' or re.search(r'[（(]'+UNIT+r'[)）]',h)]
+    value_cols=[i for i,h in enumerate(headers) if role(h)=='value' or extract_header_unit(h)]
     def numeric(i,value):
-        found=re.search(r'[（(]('+UNIT+r')[)）]',headers[i])
-        return not value or NUMBER.fullmatch(value) or components(value,found[1] if found else None)
+        found=extract_header_unit(headers[i])
+        return not value or NUMBER.fullmatch(value) or components(value,found)
     if not value_cols or not all(len(r)==len(headers) and all(numeric(i,r[i]) for i in value_cols) for r in current_rows):return
     current['headers']=list(headers);current['rows']=current_rows
-    current['header_origin']=previous.get('header_origin') or {'page':previous['location']['page'],'table':previous['name'],'row':hi+1}
+    origin = dict(previous.get('header_origin') or {'page':previous['location']['page'],'table':previous['name'],'row':hi+1})
+    if geometric_mode:
+        origin['continuation_mode'] = 'geometric'
+    current['header_origin']=origin
     current['location']['header_origin']=current['header_origin']
     current['cell_sources'].insert(0,previous.get('cell_sources',[[]])[hi])
 
@@ -378,4 +504,641 @@ def compare_tables(documents):
         out.append({'attribute':attribute,'unit':unit,'claims':claims,
                     'comparison_status':'matching_explicit_scope' if len(scopes)==1 and complete else 'descriptive_only_scope_differs_or_incomplete',
                     'causal_conclusions':[]})
+    return out[:60]
+
+
+# ---------------------------------------------------------------------------
+# Stage 3B Structured RAG: Footnotes, Condition Binding, Unified Evidence,
+# and 3-Tier Cross-Document Comparability (all gated by KM_STAGE3B_STRUCTURED_RAG)
+# ---------------------------------------------------------------------------
+
+_FOOTNOTE_LINE = re.compile(r'^\s*(?:[\*†‡]+\s*)?(?:(?:註|注|Note|Footnote)\s*\d*\s*[:：.)]?\s*|[\*†‡]+\s*|\[\d+\]\s*[:：.)]?\s*)(.+)$', re.I)
+_HEADING_LINE = re.compile(r'^\s*(?:#{1,6}\s+\S|\d+(?:\.\d+){0,3}[.)、\s]+\S)')
+_CAPTION_COND_HINT = re.compile(
+    r'測試條件|測試環境|條件|設定|型號|機種|產品|韌體|版本|頻段|頻寬|溫度|協定|table\s*\d+|表\s*\d+|'
+    r'\b(?:dut|model|product|firmware|fw|sw|band|channel|bandwidth|bw|temp|temperature|protocol|config|configuration|condition|conditions|802\.11\w*|wi-fi\s*\d\w*|5g\s*nr|lte|en-dc)\b',
+    re.I,
+)
+
+
+def extract_table_context(text: str, table_start: int, table_end: int, next_table_start: int | None = None, prev_table_end: int = 0) -> dict:
+    """Bounded scan of caption lines immediately above and footnote lines immediately below one table."""
+    if not text or not (0 <= table_start < table_end <= len(text)):
+        return {'condition_quotes': [], 'footnote_units': {}, 'unit_conflict': False}
+
+    lines_with_offsets: list[tuple[int, int, str]] = []
+    pos = 0
+    for raw_line in text.splitlines(keepends=True):
+        stripped = raw_line.rstrip('\r\n')
+        lines_with_offsets.append((pos, pos + len(stripped), stripped))
+        pos += len(raw_line)
+
+    condition_quotes: list[dict] = []
+    # Pre-table caption / condition lines (bounded to 6 lines after prev_table_end, within same section)
+    pre_candidates = [ln for ln in lines_with_offsets if ln[1] <= table_start and ln[0] >= prev_table_end]
+    blank_run = 0
+    collected_pre = []
+    for start, end, line in reversed(pre_candidates[-8:]):
+        s = line.strip()
+        if not s:
+            blank_run += 1
+            if blank_run > 2:
+                break
+            continue
+        if '|' in s and len([c for c in s.strip('|').split('|') if c.strip()]) >= 3:
+            break
+        blank_run = 0
+        if _CAPTION_COND_HINT.search(s):
+            collected_pre.append({'quote': s, 'start': start, 'end': end, 'origin': 'caption'})
+        if _HEADING_LINE.match(s):
+            break
+    condition_quotes.extend(reversed(collected_pre))
+
+    # Post-table footnotes (bounded to 8 lines before next table or next heading)
+    limit_end = next_table_start if next_table_start is not None else len(text)
+    post_candidates = [ln for ln in lines_with_offsets if ln[0] >= table_end and ln[1] <= limit_end]
+    footnote_units: dict[str, str] = {}
+    unit_conflict = False
+    blank_run = 0
+    for start, end, line in post_candidates[:10]:
+        s = line.strip()
+        if not s:
+            blank_run += 1
+            if blank_run > 1:
+                break
+            continue
+        if _HEADING_LINE.match(s) or ('|' in s and len([c for c in s.strip('|').split('|') if c.strip()]) >= 3):
+            break
+        m = _FOOTNOTE_LINE.match(s)
+        if not m:
+            break
+        blank_run = 0
+        body = m.group(1).strip()
+        condition_quotes.append({'quote': s, 'start': start, 'end': end, 'origin': 'footnote'})
+        # Parse explicit unit declarations in footnotes without guessing
+        for upat in (
+            r'(?:(?:all\s+)?(?P<scope>[A-Za-z\u3400-\u9fff0-9/_ -]{0,30}?)\s*(?:values?|measurements?|units?|數值|量測值|單位)\s*(?:are\s+)?(?:in|is|=|:|：|為)\s*(?P<unit>' + UNIT + r'))',
+            r'(?:unit|units|單位)\s*[:：=為]\s*(?P<unit>' + UNIT + r')',
+        ):
+            for um in re.finditer(upat, body, re.I):
+                cand = um.group('unit').strip().rstrip('.。,;；，')
+                if not is_known_unit_token(cand):
+                    continue
+                scope_raw = (um.groupdict().get('scope') or '').strip().casefold()
+                scope_key = scope_raw if scope_raw and scope_raw not in {'all', 'table', 'this table', '所有', '全部', '本表'} else '__table__'
+                existing = footnote_units.get(scope_key)
+                if existing and existing != cand:
+                    unit_conflict = True
+                else:
+                    footnote_units[scope_key] = cand
+
+    return {'condition_quotes': condition_quotes, 'footnote_units': footnote_units, 'unit_conflict': unit_conflict}
+
+
+def _dedup_list(items: list[str]) -> list[str]:
+    out = []
+    seen = set()
+    for item in items:
+        s = re.sub(r'\s+', ' ', str(item or '').strip())
+        if not s:
+            continue
+        key = unicodedata.normalize('NFKC', s).casefold()
+        if key not in seen:
+            seen.add(key)
+            out.append(s)
+    return out
+
+
+def _extract_conditions_from_text(snippet: str, buckets: dict[str, list[str]]) -> None:
+    """Extract only explicit, source-stated engineering condition tokens from a snippet."""
+    s = str(snippet or '')
+    if not s.strip():
+        return
+    # Explicit key=value / key: value pairs inside caption/footnote
+    cleaned_s = re.sub(r'\b(?:Test\s*Conditions?|Conditions?|測試條件|測試環境)\s*[:：]\s*(?=(?:DUT|Product|Model|Firmware|FW|SW|Version|Band|Channel|CH|Bandwidth|BW|Temp|Temperature|Protocol|型號|機種|產品|韌體|版本|頻段|頻寬|溫度|協定)\s*[:：=])', '', s, flags=re.I)
+    for km in re.finditer(
+        r'(?:(?P<key>DUT|Product|Model|Firmware|FW|SW|Version|Band|Channel|CH|Bandwidth|BW|Temp|Temperature|Protocol|Config|Configuration|Test\s*Mode|Mode|Test\s*Condition|型號|機種|產品|韌體版本|韌體|軟體版本|版本|頻段|通道|頻道|頻寬|環境溫度|溫度|協定|測試條件|測試環境|設定)\s*[:：=]\s*(?P<val>[^,;，；|\n)）]{1,48}))',
+        cleaned_s,
+        re.I,
+    ):
+        k_norm = unicodedata.normalize('NFKC', km.group('key')).strip().casefold()
+        v = km.group('val').strip()
+        if not v:
+            continue
+        for bucket, vocab in _CONDITION_LABELS.items():
+            if k_norm in vocab:
+                buckets[bucket].append(v)
+                break
+    # Explicit inline RF / thermal / protocol / MIMO tokens
+    for bm in re.finditer(r'\b(2\.4\s*GHz|5\s*GHz|6\s*GHz|n\d{1,3}|B\d{1,2})\b', s, re.I):
+        tok = bm.group(1)
+        if tok[0].lower() in {'n', 'b'} and not re.search(r'(?:band|nr|lte|5g|頻段|ch|bw|mhz)', s, re.I):
+            continue
+        buckets['band'].append(re.sub(r'\s+', '', tok))
+    for chm in re.finditer(r'\b(?:CH|Ch|Channel)\s*[-:#]?\s*(\d{1,3})\b', s):
+        buckets['channel'].append('CH' + chm.group(1))
+    for bwm in re.finditer(r'\b(?:BW\s*)?(20|40|80|100|160|320)\s*MHz\b', s, re.I):
+        buckets['bandwidth'].append(bwm.group(1) + 'MHz')
+    for tm in re.finditer(r'([-+]?\d+(?:\.\d+)?)\s*(?:°\s*C|℃)\b', s):
+        buckets['temperature'].append(tm.group(1) + '°C')
+    for zt in re.finditer(r'(室溫|常溫|高溫|低溫)', s):
+        buckets['temperature'].append(zt.group(1))
+    for pm in re.finditer(r'\b(IEEE\s*802\.11[a-z]{1,2}|802\.11[a-z]{1,2}|Wi-Fi\s*[4567]E?|5G\s*NR|LTE-A?|EN-DC|TCP|UDP|MCS\d{1,2})\b', s, re.I):
+        buckets['protocol'].append(re.sub(r'\s+', ' ', pm.group(1).strip()))
+    for cm in re.finditer(r'\b(\d+x\d+\s*MIMO|Conducted|Radiated|DL|UL|OTA|Chamber)\b', s, re.I):
+        buckets['test_configuration'].append(cm.group(1).strip())
+
+
+def bind_engineering_conditions(
+    dimensions: list[dict],
+    header_path: list[str],
+    models: list[str],
+    versions: list[str],
+    context_quotes: list[dict] | None = None,
+) -> dict:
+    """Bind engineering conditions strictly from row dimensions, header path, and table-local context."""
+    buckets: dict[str, list[str]] = {
+        'product_dut': list(models or []),
+        'firmware_version': list(versions or []),
+        'band': [],
+        'channel': [],
+        'bandwidth': [],
+        'temperature': [],
+        'protocol': [],
+        'test_configuration': [],
+        'other': [],
+    }
+    for dim in dimensions or []:
+        attr = unicodedata.normalize('NFKC', str(dim.get('attribute') or '')).strip().casefold()
+        raw_val = str(dim.get('raw_value') or '').strip()
+        if not raw_val:
+            continue
+        matched_bucket = None
+        for bucket, vocab in _CONDITION_LABELS.items():
+            if attr in vocab:
+                matched_bucket = bucket
+                break
+        if matched_bucket:
+            buckets[matched_bucket].append(raw_val)
+            if matched_bucket == 'test_configuration':
+                _extract_conditions_from_text(raw_val, buckets)
+        else:
+            before_counts = {k: len(v) for k, v in buckets.items()}
+            _extract_conditions_from_text(f'{dim.get("attribute")}: {raw_val}', buckets)
+            if all(len(buckets[k]) == before_counts[k] for k in buckets if k != 'other'):
+                buckets['other'].append(f'{dim.get("attribute")}: {raw_val}')
+
+    for hdr in header_path or []:
+        _extract_conditions_from_text(str(hdr), buckets)
+
+    evidence_quotes = []
+    for cq in context_quotes or []:
+        _extract_conditions_from_text(cq.get('quote', ''), buckets)
+        evidence_quotes.append({k: cq[k] for k in ('quote', 'start', 'end', 'origin') if k in cq})
+
+    return {**{k: _dedup_list(v) for k, v in buckets.items()}, 'evidence_quotes': evidence_quotes}
+
+
+def _resolve_nested_header_paths(matrix: list[list[str]], header_row: int, sources: list[list[dict]]) -> tuple[list[list[str]], int]:
+    """Climb merged parent header rows or deterministic multi-level repeating sub-header rows."""
+    headers = [str(v).strip() for v in matrix[header_row]]
+    paths = [[v] for v in headers]
+    first_header = header_row
+    for hi in range(header_row - 1, -1, -1):
+        row = [str(v).strip() for v in matrix[hi]]
+        if len(row) != len(headers):
+            break
+        # Explicit declared merge / anchor metadata (Excel / PDF ruled tables)
+        merged_hit = False
+        for ci in range(len(headers)):
+            src = sources[hi][ci] if hi < len(sources) and ci < len(sources[hi]) else {}
+            if (src.get('merge') or src.get('anchor')) and row[ci] and row[ci] not in paths[ci]:
+                paths[ci].insert(0, row[ci])
+                first_header = hi
+                merged_hit = True
+        if merged_hit:
+            continue
+        # Deterministic nested header group row without explicit merge metadata:
+        # requires non-numeric parent labels + repeated sub-headers in header_row (e.g. DL/UL under 5GHz & 6GHz).
+        if stage3b_structured_rag_enabled():
+            non_empty = [(ci, v) for ci, v in enumerate(row) if v]
+            if not non_empty or any(NUMBER.fullmatch(v) for _, v in non_empty):
+                break
+            non_empty_headers = [h for h in headers if h]
+            has_repeated_sub = len(non_empty_headers) != len(set(non_empty_headers))
+            if not has_repeated_sub:
+                break
+            current_group = None
+            for ci in range(len(headers)):
+                if row[ci]:
+                    current_group = row[ci]
+                if current_group and current_group not in paths[ci]:
+                    # Do not propagate a group header onto the metric/attribute column
+                    if role(headers[ci]) != 'attribute':
+                        paths[ci].insert(0, current_group)
+                        first_header = hi
+    return paths, first_header
+
+
+def structured_table_evidence(text: str, tables=None, *, source_version: dict | None = None) -> list[dict]:
+    """Build Stage 3B unified structured engineering evidence (resolved + explicit unresolved).
+
+    Strictly preserves raw values, source_cell anchors, and source_version.
+    Never guesses missing units, missing conditions, or ambiguous cell mappings.
+    """
+    if not stage3b_structured_rag_enabled():
+        return []
+    table_list = tables if tables is not None else text_tables(text)
+    out: list[dict] = []
+    cell_total = 0
+
+    for idx, table in enumerate(table_list):
+        matrix = [table.get('headers', []), *table.get('rows', [])]
+        spans = table.get('row_spans', [])
+        sources = table.get('cell_sources', [])
+        cell_total += sum(len(r) for r in matrix)
+        table_start = spans[0]['start'] if spans else 0
+        table_end = spans[-1]['end'] if spans else 0
+        prev_end = table_list[idx - 1]['row_spans'][-1]['end'] if idx > 0 and table_list[idx - 1].get('row_spans') else 0
+        next_start = table_list[idx + 1]['row_spans'][0]['start'] if idx + 1 < len(table_list) and table_list[idx + 1].get('row_spans') else None
+        ctx = extract_table_context(text, table_start, table_end, next_table_start=next_start, prev_table_end=prev_end)
+
+        def make_unresolved(reason, metric_label, raw_val, row_num, col_num, hpath, start_off, end_off, cell_meta=None):
+            loc = {**table.get('location', {}), 'kind': 'table', 'table': table['name'], 'table_id': table.get('table_id'),
+                   'row': row_num, 'column': col_num, 'header_path': hpath, 'header_origin': table.get('header_origin'),
+                   'start': start_off, 'end': end_off,
+                   'quote': text[start_off:end_off] if 0 <= start_off < end_off <= len(text) else ''}
+            if cell_meta:
+                loc['cell'] = cell_meta
+            return {
+                'metric': metric_label or table['name'],
+                'value': None,
+                'raw_value': str(raw_val or ''),
+                'unit': None,
+                'unit_source': None,
+                'operator': None,
+                'conditions': bind_engineering_conditions([], hpath, [], [], ctx['condition_quotes']),
+                'source_cell': loc,
+                'source_version': source_version,
+                'status': 'unresolved',
+                'unresolved_reason': reason,
+                'bounds': {},
+                'reported_verdict': [],
+                'extraction_version': STRUCTURED_RAG_VERSION,
+            }
+
+        if cell_total > MAX_CELLS:
+            out.append(make_unresolved('cell_limit', table['name'], '', 1, 1, [], table_start, table_end))
+            break
+
+        hi = header_index(matrix)
+        if hi is None:
+            out.append(make_unresolved('unresolved_header', table['name'], '', 1, 1, [], table_start, table_end))
+            continue
+
+        header_row = hi
+        headers = [str(v).strip() for v in matrix[header_row]]
+        roles = [role(v) for v in headers]
+        paths, first_header = _resolve_nested_header_paths(matrix, header_row, sources)
+
+        # Optional unit sub-header row immediately after header_row
+        sub_units: dict[int, str] = {}
+        data_start = header_row + 1
+        if data_start < len(matrix) and _is_unit_subheader_row(matrix[data_start], headers):
+            for ci, cell in enumerate(matrix[data_start]):
+                cleaned = re.sub(r'^[（(\[]\s*|\s*[)）\]]$', '', str(cell or '').strip()).strip()
+                if is_known_unit_token(cleaned):
+                    sub_units[ci] = cleaned
+                    if cleaned not in paths[ci]:
+                        paths[ci].append(cleaned)
+            data_start += 1
+
+        metric_col = next((i for i, r in enumerate(roles) if r == 'attribute'), None)
+        value_cols = [i for i, r in enumerate(roles) if r == 'value']
+
+        def col_unit(col_i: int) -> tuple[str | None, str | None]:
+            if col_i in sub_units:
+                return sub_units[col_i], 'subheader_row'
+            hu = extract_header_unit(' '.join(paths[col_i]))
+            if hu:
+                return hu, 'header'
+            return None, None
+
+        def footnote_unit_for(label_text: str) -> tuple[str | None, bool]:
+            low = str(label_text or '').casefold()
+            matched = [u for sk, u in ctx['footnote_units'].items() if sk != '__table__' and sk in low]
+            if len(set(matched)) > 1:
+                return None, True
+            if len(set(matched)) == 1:
+                return matched[0], False
+            if '__table__' in ctx['footnote_units']:
+                return ctx['footnote_units']['__table__'], False
+            return None, False
+
+        if not value_cols:
+            for ci, r in enumerate(roles):
+                if r is not None:
+                    continue
+                cu, _ = col_unit(ci)
+                fn_u, _ = footnote_unit_for(' '.join(paths[ci]))
+                vals = [str(row[ci]).strip() for row in matrix[data_start:] if len(row) == len(headers) and str(row[ci]).strip() and row != headers]
+                if not vals:
+                    continue
+                if all(NUMBER.fullmatch(v) or components(v, cu or fn_u) or any(v.startswith(e) for e in _FORMULA_ERRORS) for v in vals):
+                    if cu or fn_u or all((NUMBER.fullmatch(v) and NUMBER.fullmatch(v)['unit']) or any(v.startswith(e) for e in _FORMULA_ERRORS) for v in vals):
+                        value_cols.append(ci)
+                        roles[ci] = 'value'
+
+        if not value_cols:
+            out.append(make_unresolved('unresolved_value_column', table['name'], '', header_row + 1, 1, headers, table_start, table_end))
+            continue
+
+        header_span = spans[first_header] if first_header < len(spans) else None
+        for ri in range(data_start, len(matrix)):
+            row = [str(v).strip() for v in matrix[ri]]
+            if row == headers:
+                header_span = spans[ri] if ri < len(spans) else header_span
+                continue
+            if not any(row):
+                continue
+            if len(row) != len(headers) or not header_span or ri >= len(spans):
+                r_start = spans[ri]['start'] if ri < len(spans) else table_start
+                r_end = spans[ri]['end'] if ri < len(spans) else table_end
+                out.append(make_unresolved('unresolved_row_shape', table['name'], ' | '.join(row), ri + 1, 1, headers, r_start, r_end))
+                continue
+            if any(role(row[i]) == 'value' for i in value_cols):
+                out.append(make_unresolved('nested_header', table['name'], ' | '.join(row), ri + 1, 1, headers, spans[ri]['start'], spans[ri]['end']))
+                continue
+
+            for vi in value_cols:
+                label = row[metric_col] if metric_col is not None else ' / '.join(p for p in paths[vi] if p != sub_units.get(vi))
+                raw = row[vi]
+                if not label or not raw:
+                    continue
+                start, end = header_span['start'], spans[ri]['end']
+                if not 0 <= start < end <= len(text):
+                    continue
+                cell_meta = sources[ri][vi] if ri < len(sources) and vi < len(sources[ri]) else None
+                if any(raw.startswith(err) for err in _FORMULA_ERRORS):
+                    out.append(make_unresolved('formula_error', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta))
+                    continue
+
+                # Determine explicit unit & source with strict conflict detection
+                unit_col_vals = [row[i] for i, r in enumerate(roles) if r == 'unit' and row[i]]
+                explicit_unit = None
+                unit_source = None
+                unit_conflict = ctx['unit_conflict']
+                if len(set(unit_col_vals)) > 1:
+                    unit_conflict = True
+                elif len(set(unit_col_vals)) == 1:
+                    explicit_unit, unit_source = unit_col_vals[0], 'unit_column'
+                else:
+                    cu, cs = col_unit(vi)
+                    if cu:
+                        explicit_unit, unit_source = cu, cs
+                    else:
+                        fn_u, fn_conf = footnote_unit_for(label + ' ' + ' '.join(paths[vi]))
+                        if fn_conf:
+                            unit_conflict = True
+                        elif fn_u:
+                            explicit_unit, unit_source = fn_u, 'footnote'
+
+                dimensions = [
+                    {'attribute': headers[i], 'raw_value': v, 'role': roles[i] or 'dimension'}
+                    for i, v in enumerate(row)
+                    if v and i != metric_col and i != vi and roles[i] not in {'value', 'unit', 'lower', 'upper', 'specification', 'verdict'}
+                ]
+                if len(value_cols) > 1:
+                    dimensions.append({'attribute': 'source_column', 'raw_value': ' / '.join(paths[vi]), 'role': 'dimension'})
+
+                def field(r_name):
+                    return [row[i] for i, x in enumerate(roles) if x == r_name and row[i]]
+
+                models, versions = field('model'), field('version')
+                bounds = {r_name: field(r_name) for r_name in ('lower', 'upper', 'specification') if field(r_name)}
+                verdict = field('verdict')
+                bound_conditions = bind_engineering_conditions(dimensions, paths[vi], models, versions, ctx['condition_quotes'])
+                source_cell = {
+                    **table.get('location', {}), 'kind': 'table', 'table': table['name'],
+                    'table_id': table.get('table_id'), 'row': ri + 1, 'column': vi + 1,
+                    'header_path': paths[vi], 'header_origin': table.get('header_origin'),
+                    'quote': text[start:end], 'start': start, 'end': end,
+                }
+                if cell_meta:
+                    source_cell['cell'] = cell_meta
+
+                original = cell_meta.get('source_text', raw) if isinstance(cell_meta, dict) else raw
+                parts = components(original, explicit_unit)
+                if parts:
+                    for part in parts:
+                        p_conds = bind_engineering_conditions(
+                            dimensions + [{'attribute': 'source_qualifier', 'raw_value': part['qualifier'], 'role': 'dimension'}]
+                            + ([{'attribute': 'cell_context', 'raw_value': part['cell_context'], 'role': 'dimension'}] if part.get('cell_context') else []),
+                            paths[vi], models, versions, ctx['condition_quotes'],
+                        )
+                        is_scaled = part.get('numeric_status') == 'scaled_notation_not_normalized'
+                        p_status = 'unresolved' if (unit_conflict or is_scaled or not part.get('unit')) else 'resolved'
+                        p_reason = 'unit_conflict' if unit_conflict else ('scaled_notation_not_normalized' if is_scaled else ('missing_unit' if not part.get('unit') else None))
+                        out.append({
+                            'metric': label,
+                            'value': part['value'] if p_status == 'resolved' else None,
+                            'raw_value': part['raw_value'],
+                            'unit': part['unit'] if not unit_conflict else None,
+                            'unit_source': 'cell' if (NUMBER.fullmatch(part['raw_value']) and NUMBER.fullmatch(part['raw_value'])['unit']) else unit_source,
+                            'operator': part.get('operator'),
+                            'conditions': p_conds,
+                            'source_cell': source_cell,
+                            'source_version': source_version,
+                            'status': p_status,
+                            'unresolved_reason': p_reason,
+                            'bounds': bounds,
+                            'reported_verdict': verdict,
+                            'extraction_version': STRUCTURED_RAG_VERSION,
+                        })
+                else:
+                    match = NUMBER.fullmatch(raw)
+                    if not match:
+                        out.append(make_unresolved('non_numeric_value', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta))
+                    else:
+                        cell_unit = match['unit']
+                        if cell_unit and explicit_unit and cell_unit != explicit_unit:
+                            unit_conflict = True
+                        final_unit = None if unit_conflict else (cell_unit or explicit_unit)
+                        final_unit_src = None if unit_conflict else ('cell' if cell_unit else unit_source)
+                        if unit_conflict:
+                            status, reason = 'unresolved', 'unit_conflict'
+                        elif not final_unit:
+                            status, reason = 'unresolved', 'missing_unit'
+                        else:
+                            status, reason = 'resolved', None
+                        out.append({
+                            'metric': label,
+                            'value': match['value'] if status == 'resolved' else None,
+                            'raw_value': raw,
+                            'unit': final_unit,
+                            'unit_source': final_unit_src,
+                            'operator': match['operator'],
+                            'conditions': bound_conditions,
+                            'source_cell': source_cell,
+                            'source_version': source_version,
+                            'status': status,
+                            'unresolved_reason': reason,
+                            'bounds': bounds,
+                            'reported_verdict': verdict,
+                            'extraction_version': STRUCTURED_RAG_VERSION,
+                        })
+                if len(out) >= MAX_RECORDS:
+                    return out
+    return out
+
+
+_TEST_CONDITION_AXES = ('band', 'channel', 'bandwidth', 'temperature', 'protocol', 'test_configuration', 'other')
+_PRIMARY_DOMAIN_AXES = ('band', 'protocol')
+
+
+def _norm_cond_set(values: list[str] | None) -> tuple[str, ...]:
+    return tuple(sorted({unicodedata.normalize('NFKC', re.sub(r'\s+', ' ', str(v).strip())).casefold() for v in (values or []) if str(v).strip()}))
+
+
+def assess_comparability(items: list[dict]) -> dict:
+    """Shared 3-tier comparability assessment over structured engineering evidence.
+
+    Tiers:
+      - direct_comparable (可直接比較)
+      - conditional_comparable (僅能條件式比較)
+      - not_comparable_or_insufficient (條件不足或不可直接比較)
+
+    Never assumes values in the same document share identical test conditions.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    labels_zh = {
+        'direct_comparable': '可直接比較',
+        'conditional_comparable': '僅能條件式比較',
+        'not_comparable_or_insufficient': '條件不足或不可直接比較',
+    }
+    if len(items) < 2:
+        return {
+            'comparability': 'not_comparable_or_insufficient',
+            'comparability_zh': labels_zh['not_comparable_or_insufficient'],
+            'reasons': ['insufficient_items'],
+            'shared_conditions': {},
+            'differing_conditions': {},
+            'missing_conditions': [],
+            'same_document_distinct_conditions': False,
+            'numeric_delta': None,
+        }
+
+    metrics = {unicodedata.normalize('NFKC', str(it.get('metric') or '')).strip().casefold() for it in items}
+    units = {it.get('unit') for it in items}
+    doc_ids = [
+        (it.get('source_version') or {}).get('document_id')
+        or (it.get('source_cell') or {}).get('document_id')
+        or it.get('document_key')
+        for it in items
+    ]
+    same_doc = len({d for d in doc_ids if d}) == 1 and all(doc_ids)
+
+    reasons: list[str] = []
+    if len(metrics) != 1 or '' in metrics:
+        reasons.append('metric_mismatch')
+    if any(it.get('status') != 'resolved' for it in items):
+        reasons.append('unresolved_item')
+    if any(not it.get('unit') for it in items):
+        reasons.append('missing_unit')
+    elif len(units) != 1:
+        reasons.append('unit_mismatch')
+
+    # Inspect test-condition axes (subjects like product_dut / firmware_version are compared across)
+    axis_sets = {axis: [_norm_cond_set((it.get('conditions') or {}).get(axis)) for it in items] for axis in _TEST_CONDITION_AXES}
+    shared_conditions: dict[str, list[str]] = {}
+    differing_conditions: dict[str, list[list[str]]] = {}
+    missing_axes: list[str] = []
+
+    item_has_any_cond = [any(bool(axis_sets[a][idx]) for a in _TEST_CONDITION_AXES) for idx in range(len(items))]
+    if not all(item_has_any_cond):
+        reasons.append('conditions_insufficient')
+
+    for axis in _TEST_CONDITION_AXES:
+        sets = axis_sets[axis]
+        if all(not s for s in sets):
+            continue
+        if len(set(sets)) == 1:
+            shared_conditions[axis] = list(sets[0])
+        else:
+            differing_conditions[axis] = [list(s) for s in sets]
+            if any(not s for s in sets):
+                missing_axes.append(axis)
+
+    same_doc_distinct = bool(same_doc and (differing_conditions or not all(item_has_any_cond)))
+    if same_doc_distinct:
+        reasons.append('same_document_distinct_conditions')
+
+    if reasons and any(r in {'metric_mismatch', 'unresolved_item', 'missing_unit', 'unit_mismatch', 'conditions_insufficient'} for r in reasons):
+        tier = 'not_comparable_or_insufficient'
+    elif not differing_conditions:
+        tier = 'direct_comparable'
+        reasons.append('matching_conditions')
+    else:
+        # Check if primary domain axes (band / protocol) conflict with zero shared test conditions
+        primary_conflict = any(axis in differing_conditions and all(bool(s) for s in axis_sets[axis]) for axis in _PRIMARY_DOMAIN_AXES)
+        if primary_conflict and not shared_conditions:
+            tier = 'not_comparable_or_insufficient'
+            reasons.append('incompatible_domain_conditions')
+        elif not shared_conditions:
+            tier = 'not_comparable_or_insufficient'
+            reasons.append('no_shared_conditions')
+        else:
+            tier = 'conditional_comparable'
+            reasons.append('minor_condition_delta')
+
+    numeric_delta = None
+    if tier == 'direct_comparable' and len(items) == 2 and all(not it.get('operator') for it in items):
+        try:
+            v0, v1 = Decimal(str(items[0]['value'])), Decimal(str(items[1]['value']))
+            if v0.is_finite() and v1.is_finite():
+                numeric_delta = {'difference': str(v1 - v0), 'unit': next(iter(units))}
+        except (InvalidOperation, TypeError, ValueError):
+            numeric_delta = None
+
+    return {
+        'comparability': tier,
+        'comparability_zh': labels_zh[tier],
+        'reasons': list(dict.fromkeys(reasons)),
+        'metric': items[0].get('metric'),
+        'unit': next(iter(units)) if len(units) == 1 else None,
+        'shared_conditions': shared_conditions,
+        'differing_conditions': differing_conditions,
+        'missing_conditions': missing_axes,
+        'same_document_distinct_conditions': same_doc_distinct,
+        'subjects': [
+            {
+                'product_dut': (it.get('conditions') or {}).get('product_dut', []),
+                'firmware_version': (it.get('conditions') or {}).get('firmware_version', []),
+                'source_version': it.get('source_version'),
+            }
+            for it in items
+        ],
+        'numeric_delta': numeric_delta,
+        'causal_conclusions': [],
+    }
+
+
+def compare_structured_evidence(documents: list[dict]) -> list[dict]:
+    """Group structured engineering evidence across documents by normalized metric and evaluate comparability."""
+    groups: dict[str, list[dict]] = {}
+    for doc in documents:
+        doc_key = (doc.get('document') or {}).get('key')
+        et = (doc.get('analysis') or {}).get('engineering_tables') or {}
+        for item in et.get('structured_evidence') or []:
+            metric_key = unicodedata.normalize('NFKC', str(item.get('metric') or '')).strip().casefold()
+            if not metric_key:
+                continue
+            groups.setdefault(metric_key, []).append({**item, 'document_key': doc_key})
+    out = []
+    for metric_key, items in groups.items():
+        if len({it['document_key'] for it in items}) < 2:
+            continue
+        verdict = assess_comparability(items)
+        out.append({**verdict, 'claims': items})
     return out[:60]

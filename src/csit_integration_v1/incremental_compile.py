@@ -246,16 +246,22 @@ def reconcile_revision(ref, job, authorize, connect, stores):
         authorize(job)
         if compilation_binding(c,ref)!=binding:raise ValueError('COMPILE_SOURCE_CHANGED')
     intel=(data['extraction'].get('intelligence') or {})
+    et=intel.get('engineering_tables') or {}
+    se=et.get('structured_evidence') if isinstance(et.get('structured_evidence'),list) else None
+    intel_summary={
+        'sections':len(intel.get('sections',[])),
+        'observations':len(intel.get('observations',[])),
+        'properties':len(intel.get('properties',[])),
+        'engineering_records':len(et.get('records',[])),
+    }
+    if se is not None:
+        intel_summary['structured_evidence_resolved']=sum(1 for x in se if x.get('status')=='resolved')
+        intel_summary['structured_evidence_unresolved']=sum(1 for x in se if x.get('status')=='unresolved')
     return {
         'status':'RECONCILED',
         'revision':active['revision'],
         'source_digest':binding[3],
-        'intelligence':{
-            'sections':len(intel.get('sections',[])),
-            'observations':len(intel.get('observations',[])),
-            'properties':len(intel.get('properties',[])),
-            'engineering_records':len((intel.get('engineering_tables') or {}).get('records',[])),
-        },
+        'intelligence':intel_summary,
         'stores':{k:active['stores'][k] for k in ('Storage','Timescale','Neo4j','Qdrant')},
     }
 

@@ -487,7 +487,10 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
             relations.append({**{k:rel[k] for k in ('source','predicate','target')},'evidence':anchor(proof),'status':'quoted_relation'})
     summary=semantic.get('summary')
     properties=technical_properties(text,observations)
-    from .document_tables import table_properties, table_cells, EXTRACTION_VERSION
+    from .document_tables import (
+        table_properties, table_cells, EXTRACTION_VERSION,
+        stage3b_structured_rag_enabled, structured_table_evidence, STRUCTURED_RAG_VERSION,
+    )
     table_rows,table_issues=table_properties(text,tables)
     # Preserve structured rows separately as well as in the existing property
     # contract. Consumers which do not understand tables remain compatible.
@@ -498,9 +501,23 @@ def understand(text: str, semantic: dict | None = None, locations: list[dict] | 
         for loc in locations:
             if loc.get('start',-1)<=proof['start']<loc.get('end',-1):
                 proof.setdefault('location',{k:v for k,v in loc.items() if k not in {'start','end','quote'}});break
+    engineering_tables={'extraction_version':EXTRACTION_VERSION,'records':table_rows,'cells':table_cells(text,tables),'issues':table_issues}
+    if stage3b_structured_rag_enabled():
+        se=structured_table_evidence(text,tables)
+        for item in se:
+            sc=item.get('source_cell') or {}
+            if 'start' in sc:
+                for loc in locations:
+                    if loc.get('start',-1)<=sc['start']<loc.get('end',-1):
+                        for lk,lv in loc.items():
+                            if lk not in {'start','end','quote'} and sc.get(lk) is None:
+                                sc[lk]=lv
+                        break
+        engineering_tables['structured_rag_version']=STRUCTURED_RAG_VERSION
+        engineering_tables['structured_evidence']=se
     return {'version':UNDERSTANDING_VERSION,'sections':sections,'observations':observations,'relations':relations,'properties':properties,
             'source_locations':locations[:2000],
-            'engineering_tables':{'extraction_version':EXTRACTION_VERSION,'records':table_rows,'cells':table_cells(text,tables),'issues':table_issues},
+            'engineering_tables':engineering_tables,
             'inferences':[{'kind':'model_summary','text':str(summary)[:600],'status':'model_generated_not_source_quote'}] if summary else [],
             'coverage':{'characters':len(text),'total_characters':original_length,'truncated':original_length>len(text) or len(observations)>=MAX_OBSERVATIONS,
                         'page_locations_available':any('page' in x for x in locations)},
@@ -551,14 +568,21 @@ def chunk_understanding(analysis: dict, start: int, end: int, content: str = '')
     """Project only this chunk's evidence, without copying a whole document view."""
     import hashlib
     compiled=analysis.get('compiled')
+    et=analysis.get('engineering_tables',{})
+    projected_et={**{k:v for k,v in et.items() if k not in {'records','cells','structured_evidence'}},
+                  'records':[o for o in et.get('records',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
+                  'cells':[o for o in et.get('cells',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end]}
+    if 'structured_evidence' in et:
+        projected_et['structured_evidence']=[
+            o for o in et.get('structured_evidence',[])
+            if isinstance(o.get('source_cell'),dict) and start<=o['source_cell'].get('start',-1)<o['source_cell'].get('end',-1)<=end
+        ]
     return {'version':analysis['version'],'chunk_start':start,
             'source_locations':[x for x in analysis.get('source_locations',[]) if x['start']<end and x['end']>start],
             **({'compiled':{**compiled,'summary':[o['evidence'] for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end][:6], 'chunk_digest':hashlib.sha256(content.encode()).hexdigest()}} if compiled else {}),
             'observations':[o for o in analysis['observations'] if start<=o['evidence']['start']<o['evidence']['end']<=end],
             'properties':[o for o in analysis.get('properties',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
-            'engineering_tables':{**{k:v for k,v in analysis.get('engineering_tables',{}).items() if k not in {'records','cells'}},
-                                  'records':[o for o in analysis.get('engineering_tables',{}).get('records',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end],
-                                  'cells':[o for o in analysis.get('engineering_tables',{}).get('cells',[]) if start<=o['evidence']['start']<o['evidence']['end']<=end]},
+            'engineering_tables':projected_et,
             'sections':[s for s in analysis['sections'] if start<=s['evidence']['start']<s['evidence']['end']<=end],
             'relations':[r for r in analysis['relations'] if start<=r['evidence']['start']<r['evidence']['end']<=end]}
 
@@ -584,18 +608,31 @@ def comparison(analyses: list[dict]) -> dict:
         measures.append({'metric':label,'unit':unit,'conditions':json.loads(conditions),'claims':claims,
                          'agreement':len({(c['operator'],c['value']) for c in claims})==1,
                          'comparison_status':'matching_explicit_conditions' if unit and json.loads(conditions) else 'conditions_or_unit_incomplete'})
-    from .document_tables import compare_tables
-    return {'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'engineering_comparisons':compare_tables(analyses),'inferences':[],
+    from .document_tables import compare_tables, stage3b_structured_rag_enabled, compare_structured_evidence
+    result={'shared_knowledge':shared[:60],'measurement_comparisons':measures[:60],'engineering_comparisons':compare_tables(analyses),'inferences':[],
             'notes':['不同單位或條件分開列示，不換算、不推斷優劣或原因。','共同點與差異只使用目前已授權文件的原文證據。']}
+    if stage3b_structured_rag_enabled():
+        result['structured_comparisons']=compare_structured_evidence(analyses)
+    return result
 
 
 def compile_document(analysis: dict, source: dict, source_digest: str | None = None) -> dict:
     """Reusable extractive knowledge in the existing artifact, never a generated fact."""
     from datetime import datetime, timezone
+    from .document_tables import stage3b_structured_rag_enabled, STRUCTURED_RAG_VERSION
+    et=analysis.get('engineering_tables') or {}
+    extra={}
+    if stage3b_structured_rag_enabled() and isinstance(et.get('structured_evidence'),list):
+        sv={**source,'source_digest':source_digest}
+        for item in et['structured_evidence']:
+            if isinstance(item,dict):
+                item['source_version']=dict(sv)
+        extra['structured_schema']=STRUCTURED_RAG_VERSION
     return {'processing_version':'km-compile-1','generated_at':datetime.now(timezone.utc).isoformat(),
             'source':source,'source_dependencies':[source],'source_digest':source_digest,
             'summary_kind':'extractive_source_quotes','property_schema':'km-property-1',
-            'extraction_version':(analysis.get('engineering_tables') or {}).get('extraction_version'),
+            'extraction_version':et.get('extraction_version'),
+            **extra,
             'summary':[o['evidence'] for o in analysis['observations'][:6]],
             'topics':list(dict.fromkeys(s['title'] for s in analysis['sections']))[:20]}
 
@@ -637,4 +674,53 @@ def compiled_properties(annotation: dict, content: str, source: dict) -> list[di
         if content[a-start:b-start]!=proof.get('quote') or not row['raw_value'] or row['raw_value'] not in proof['quote']:return None
         if not row['attribute'] or row['attribute'] not in proof['quote']:return None
         out.append(row)
+    return out
+
+
+def compiled_structured_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False) -> list[dict] | None:
+    """Validated Stage 3B structured evidence projection; fail-closed on source, digest, or quote mismatch."""
+    from .document_tables import stage3b_structured_rag_enabled, STRUCTURED_RAG_VERSION
+    if not stage3b_structured_rag_enabled():
+        return None
+    if compiled_chunk(annotation, content, source) is None:
+        return None
+    compiled = annotation.get('compiled') or {}
+    if compiled.get('structured_schema') != STRUCTURED_RAG_VERSION:
+        return None
+    start = annotation.get('chunk_start')
+    if type(start) is not int:
+        return None
+    et = annotation.get('engineering_tables') or {}
+    items = et.get('structured_evidence')
+    if not isinstance(items, list) or len(items) > MAX_OBSERVATIONS:
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        status = item.get('status')
+        if status not in {'resolved', 'unresolved'}:
+            return None
+        sv = item.get('source_version')
+        if not isinstance(sv, dict):
+            return None
+        if any(sv.get(k) != v for k, v in source.items()):
+            return None
+        sc = item.get('source_cell')
+        if not isinstance(sc, dict):
+            return None
+        a, b = sc.get('start'), sc.get('end')
+        if type(a) is not int or type(b) is not int or not 0 <= a - start < b - start <= len(content):
+            return None
+        if content[a - start:b - start] != sc.get('quote'):
+            return None
+        if status == 'resolved':
+            if not isinstance(item.get('metric'), str) or not item['metric']:
+                return None
+            if not isinstance(item.get('value'), str) or not isinstance(item.get('unit'), str) or not item['unit']:
+                return None
+            if not isinstance(item.get('raw_value'), str) or item['raw_value'] not in sc['quote']:
+                return None
+        if status == 'resolved' or include_unresolved:
+            out.append(item)
     return out
