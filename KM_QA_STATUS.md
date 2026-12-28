@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 已完成收尾；Stage 3B Structured RAG 候選實作與隔離驗收已完成（`5e50eec2`，獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，未部署，待 Owner 核准），Stage 3C–3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 與 Stage 3B Structured RAG 皆已完成收尾（主 DEV 3030 Web＋Worker 協調部署 `5e50eec2`，全域雙開關維持 `0`，單來源實境受控驗收 PASS 且零殘留）；Stage 3C 具備進入條件，待 Owner 核准啟動，Stage 3C–3D 尚未實作。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,11 +8,11 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪基準 HEAD／Remote SHA | `978fe8f8dde038d54ecc136e917b42d5aefe8893`（Stage 3A 收尾） |
-| **Stage 3B 候選程式 Commit SHA（未部署）** | `5e50eec27f70663a9d519e7a6e8c2bb77f466b59`（僅修改 `src/document_tables.py`、`src/document_intelligence.py`、`src/csit_integration_v1/incremental_compile.py`、`src/zone_pages/facts.py` 並新增 `tests/document_understanding/test_stage3b_structured_rag.py`；已通過推送 Gate，**未部署至現行 DEV 3030**） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA（零異動）** | **`28c6315e90667fc4e6684eb181f9d6c463ae94fa`**（本輪未部署、未重啟、未寫入現行索引）：<br>• Web：`km-da40-web:stage3a-28c6315e-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`）<br>• Worker：`km-csit-worker:stage3a-28c6315e-3030`（`Health=healthy`、`RestartCount=0`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`） |
+| 前輪文件基準 HEAD SHA | `c6f9889a3f629cd9fe8df51e704cca6f269322ac`（Stage 3B 候選完成） |
+| **本輪補充測試 Commit SHA（零產品改碼）** | `4681735b04e8840bb09ddc85e8c3907f461b550c`（僅於 [test_stage3b_structured_rag.py](tests/document_understanding/test_stage3b_structured_rag.py) 補齊實境兩頁 PDF 經 `Parser().parse()` 之幾何跨頁表頭延續與相鄰異表防誤併測試；`src/`、`frontend/`、`migrations/` 與 `5e50eec2` 100% 位元一致） |
+| **目前 DEV 3030 Web＋Worker Runtime SHA（已協調部署 READY）** | **`5e50eec27f70663a9d519e7a6e8c2bb77f466b59`**（沿既有 `Pipeline.deploy` 協調升級，全域維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`）：<br>• Web：`km-da40-web:stage3b-5e50eec2-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `3A=0`/`3B=0`）<br>• Worker：`km-csit-worker:stage3b-5e50eec2-3030`（`Health=healthy`、`RestartCount=0`、全域 `3A=0`/`3B=0`） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 完成 Stage 3B Structured RAG 候選實作與隔離驗收（獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，不動第二階段問答／Prompt／Streaming／延伸知識／引用驗證／模型分流／ACL）：1) 擴充複雜表格解析（多層合併表頭、單位副表頭列、幾何跨頁表頭延續、非括號單位、表外標題與註腳單位／條件）；2) 建立統一結構化證據契約（`metric/value/unit/conditions/source_cell/source_version`＋顯式 `unresolved` 保留）與六大工程條件綁定；3) 建立三級跨文件條件可比性（可直接比較／僅能條件式比較／條件不足或不可直接比較，防同文件異條件誤併）；4) 通過 `tests/document_understanding/` 37/37、隔離四庫 E2E、工作樹 38 套件 478/478、不可變 Web 映像 21 套件 304/304（開關 0/1 皆綠）與 Playwright 3/3 回歸 |
+| 本輪變更 | 完成 Stage 3B 候選映像驗證、主 DEV 3030 協調部署與單來源實境受控收尾（零 `src/` 產品改碼，不動第二階段核心）：1) 補齊實境兩頁 PDF 解析管線跨頁幾何延續與相鄰異表防誤併實測（`4681735b`）；2) 建置並直接於內建 `/app`（無工作樹掛載、`--network none --read-only`）驗證真正不可變 Web／Worker 候選映像（開關 0/1 皆綠）；3) 沿 `Pipeline.deploy` 協調升級主 DEV 3030 Web＋Worker（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 與第二階段路由 Smoke PASS）；4) 以單次受控程序於合法 DEV 工程表格樣本 `衰減設定.xlsx` 完成四庫編譯、既有查詢結構化證據讀回、同文件可比性、ACL 負向攔截與無損零殘留回退（明確區分結構化證據讀回與 AI 完整問答整合） |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -37,7 +37,41 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 Stage 3B Structured RAG 候選實作與隔離驗收（目前優先，未部署待核准）
+## 2026-12-28 Stage 3B 候選映像驗證、主 DEV 3030 協調部署與單來源實境收尾（目前優先）
+
+證據 ID：`KM-QA-20261228-STAGE3B-DEPLOY-AND-CLOSE`。本輪未修改任何 `src/` 產品碼、第二階段問答核心、Prompt、Streaming、延伸知識、引用驗證、模型分流、ACL、Production、CSIT 或 Shared Identity，亦未提前開發 Stage 3C／3D；完成全部部署門檻後協調升級主 DEV 3030 Web＋Worker 至 `5e50eec27f70663a9d519e7a6e8c2bb77f466b59`（全域雙開關維持 `0`），並完成單來源實境受控驗收與零殘留核對：
+
+### 一、候選映像驗證、實境跨頁 PDF 補測與協調部署結果
+
+| 驗證與部署項目 | 結果 | 實測證據 |
+|---|---|---|
+| **1. 實境兩頁 PDF 解析管線跨頁延續與相鄰異表防誤併** | **PASS** | 僅補測試（`4681735b`，零 `src/` 改碼），以真實兩頁 PDF 經 `Parser().parse()`（`pdfplumber`→`pdf_tables`→`continue_header`→`understand`）實測：`3B=0` 不延續；`3B=1` 幾何對齊（無顯式「續表」）延續表頭並解析第 2 頁 3 列數據；插入新章節標題（`Table 2: Separate Thermal Table`）或欄邊界偏移 `30pt` 之相鄰異表皆**絕不誤併**，明確保留 `unresolved`（`unresolved_header`） |
+| **2. Web／Worker 版本差異、相依套件與資料結構核對** | **PASS** | `28c6315e..5e50eec2` 零 `migrations/` 與相依套件變更；Web 35 檔 overlay 僅更新 3 檔（`document_tables.py`、`document_intelligence.py`、`zone_pages/facts.py`），Worker 10 檔 overlay 僅更新 3 檔（`document_tables.py`、`document_intelligence.py`、`incremental_compile.py`），其餘第二階段檔案 100% 位元一致 |
+| **3. 真正不可變候選映像直接驗收（無工作樹 `/app` 掛載）** | **PASS** | 以 `--network none --read-only --tmpfs /tmp` 直接對內建 `/app` 實測：<br>• **Web 映像** `km-da40-web:stage3b-5e50eec2-3030`：於 `KM_STAGE3B_STRUCTURED_RAG=0` 與 `1` 下，21 套 Web 保護回歸皆 **304/304 PASS**＋Stage 3B 讀回與比較 **6/6 PASS**<br>• **Worker 映像** `km-csit-worker:stage3b-5e50eec2-3030`：全模組語法與執行期匯入 PASS、雙開關預設 `0` PASS、`document_understanding` 23/23＋Worker `CompilationTests`/`test_report_replacement` 18/18＋實境 Excel 合併表頭／`#DIV/0!`＋實境兩頁 PDF 跨頁與相鄰異表防誤併 **ALL PASS** |
+| **4. 主 DEV 3030 協調部署與雙開關確認** | **PASS** | 沿既有 `Pipeline.deploy`（含 journal 與原子回退）協調升級 `km-csit-v1-dev-worker-1` 與 `km-da40-web-1`（`rollback: false`、`RestartCount=0`），兩者均對齊 `5e50eec2` 且全域明確維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`；全數 6 張入庫／回呼／刪除佇列 `active=0`、14 份既有前端靜態檔（含 `kb-nginx` 2 支 JS）雜湊零異動、87 個非目標容器零異動 |
+| **5. 部署後健康與第二階段無退化 Smoke** | **PASS** | 外部 `https://km-dev-da40.duckdns.org:3030/health` HTTP `200`、Worker `healthy`、Web 活體第二階段路由（`EN-DC` `general_only=True`、`DEV-A100/B200` `general_only=False`）PASS、Playwright 現行 3 套（[streaming_display.cjs](tests/frontend/streaming_display.cjs)、[task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs)、[extension_actions.cjs](tests/frontend/extension_actions.cjs)）**3/3 PASS**；未要求 Owner 重跑既有題目 |
+
+### 二、單來源實境受控驗收與零殘留核對
+
+採用活體 DEV 合法授權且含工程表格之合成樣本 **`衰減設定.xlsx`**（`EquipmentAttachment` v1、`DEV simulation` 工作表、`accessScope=CsitInternal`、`owningDepartment=DEV Test`、`isRevoked=false`、`permissionVersion=1`），全程不變更主 DEV 3030 全域設定，僅於單次測試程序傳入 `KM_STAGE3A_COMPILE_RECONCILE=1`＋`KM_STAGE3B_STRUCTURED_RAG=1`（零額外模型呼叫）：
+
+| 實境受控驗收項目 | 狀態 | 實境證據與明確邊界 |
+|---|---|---|
+| **1. `structured_evidence` 產出與四庫一致性** | **PASS** | `prepare_revision`→`publish_revision`→`reconcile_revision` 回報 `status=RECONCILED`、`structured_evidence_resolved=3`、`structured_evidence_unresolved=0`；四庫全驗證通過（`Storage` 獨立暫存檔驗證、`Qdrant` `km_csit_docs` 1 筆 shadow point、`Neo4j` 7 `:CsitCompilationEntity`＋6 `:CsitCompilationRelation` 共 13 節點、`Timescale` `rows=0 / no_timestamped_or_registered_report_values`） |
+| **2. 既有 Web 查詢架構結構化證據讀回與定位** | **PASS（結構化讀回，非 AI 完整問答）** | 單次 Web 程序（`KM_STAGE3B_STRUCTURED_RAG=1`）實測：`ReportPublication.compilation(ref)` 正確解析、`ZoneCatalog.documents(['設備儀器專區'])` 與 `ZoneCatalog.search('衰減設定', ['設備儀器專區'], 20, mode='hybrid')` 以 `vector`＋`fulltext` 雙命中取回該 shadow point，`facts.structured_evidence_records()` 完整讀回 3 筆結構化紀錄（`D9=92.4 dB`、`D10=91.8 dB`、`D11=93.1 dB`，`unit_source='unit_column'`，保留 `sheet="DEV simulation"`、精確儲存格定位、`source_version` 與 `Trial / Frequency (GHz) / Setting (dB) / Note: simulated` 條件）。同文件 `D9` 與 `D10` 經 `assess_comparability` 正確判為 `not_comparable_or_insufficient`（`same_doc_distinct=True`、`no_shared_conditions`）。**註：本項僅證明「結構化證據編譯與查詢讀回／可比性成功」，未接入或修改第二階段凍結之 AI 問答 Prompt，不得冒充 AI 完整問答整合** |
+| **3. 正負向 ACL 與全域預設關閉核對** | **PASS** | 未授權合成身分遭 Fail-Closed 拒絕（`AccessDenied: KM_SOURCE_AUTHORITY_UNAVAILABLE`）；同時確認活體 `km-da40-web-1` 全域 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0` 下 `stage3b_structured_rag_enabled()=False` 且結構化讀回為 0（100% 維持既有行為） |
+| **4. 無損回退與四庫零殘留核對** | **PASS** | `rollback_revision` 狀態 `ROLLED_BACK`（讀回 `None`），精準移除 1 筆 Qdrant shadow point、13 個 Neo4j 編譯節點、1 筆 PG `Compile:<rev>` checkpoint 與暫存目錄；前後快照比對 PG、Qdrant、Neo4j、TimescaleDB 及原 `.xlsx`/`normalized.json` 雜湊 **`phase_d_zero_residue_exact_match=true`**（100% 零殘留） |
+
+### 三、Stage 3B 完成判定、剩餘限制與 Stage 3C 進入條件
+
+- **Stage 3B 完成判定**：**PASS（受控範圍收尾完成）**——候選不可變映像驗證、主 DEV 3030 Web＋Worker 協調部署（`5e50eec2`，雙開關維持 `0`）與單來源實境受控驗收全數通過且零殘留；第三階段整體維持 **PARTIAL**（3C–3D 未啟動）。
+- **剩餘限制**：
+  1. 結構化證據已打通至編譯與 `ZoneCatalog`／`facts` 查詢讀回，尚未接線至第二階段凍結之 AI 問答生成 Prompt（不冒充 AI 完整問答整合）。
+  2. 掃描影像型／純圖片 PDF 表格、圖表曲線、無表頭且欄邊界不對齊之自由排板、單位缺失／衝突及 Excel 公式錯誤格（`#DIV/0!` 等）仍刻意保留 `unresolved`。
+  3. 實境 DEV 受限於既有範圍邊界：Spec v1.3 `km_csit_doclib_jobs` 缺 `source_entity_id`/`event_id`、早期無 `intelligence.compiled` 舊檔由 `prepare_revision` Fail-Closed 拒絕、活體同部門 `TestReport` 仍受外部測試身分缺口阻擋。
+- **Stage 3C（Multimodal RAG）進入條件**：已具備技術進入條件——(1) 第二階段問答核心凍結且保護回歸網綠燈；(2) Stage 3A／3B Web＋Worker 已協調對齊 `5e50eec2`（全域雙開關維持 `0`）且四庫增量編譯與結構化證據具隔離與實境零殘留證據；(3) 須待 Owner 明確核准啟動 Stage 3C 並確認合法測試含圖／掃描 PDF 樣本與核准視覺模型範圍（採獨立 Feature Flag、不動第二階段核心與現有索引）。
+
+## 2026-12-28 Stage 3B Structured RAG 候選實作與隔離驗收（前輪保留）
 
 證據 ID：`KM-QA-20261228-STAGE3B-CANDIDATE`。沿用既有 `document_tables.py`、`document_intelligence.py`、`incremental_compile.py`、`facts.py`（未另建平行解析／RAG 架構，不動第二階段核心，不提前實作 3C／3D，不部署現行 DEV 3030），所有新能力由獨立 Feature Flag **`KM_STAGE3B_STRUCTURED_RAG`**（預設 `'0'` 關閉）控制：
 
