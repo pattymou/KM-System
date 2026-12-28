@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能已凍結（整體維持 PARTIAL）；第三階段唯讀盤點與規劃已完成，待 Owner 確認後始啟動實作。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A Compile-time RAG 深化候選實作與隔離四庫驗收已完成（未部署，待 Owner 確認），Stage 3B–3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,12 +8,11 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪開始 HEAD／Remote SHA | `7baf5df90021595fd37ef23556886dbe6c96168f`；開始 Runtime 為 `17c4c8ff216de8c6a701263bf52e113ea49b91fe` |
-| 本次接續起點 HEAD／Remote／Runtime | HEAD／Remote `6b75d02e9964ccf17424aabb2132a6221fd6ab53`；Runtime `b41202e91950bbd91b501585798b2b803bf98218`；工作樹乾淨 |
-| 目前應用程式／DEV Runtime SHA | `b41202e91950bbd91b501585798b2b803bf98218`（**第二階段核心凍結版本**，本輪零程式、零靜態資產、零設定、零容器異動）；image `km-da40-web:p2-final-b41202e9-3030`、`RestartCount=0`、`/health` HTTP 200、14 份既掛載靜態檔零異動核對通過 |
-| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA；本輪屬純唯讀盤點與文件增量提交，禁止重部署或重啟服務 |
-| Runtime 狀態 | `km-da40-web-1` 持續運行中（`StartedAt=2026-12-28T02:01:22Z`、`RestartCount=0`、`/health` HTTP 200），與執行前指紋 100% 一致；Production、CSIT、Shared Identity、資料庫與索引完全未動 |
-| 本輪變更 | 1) 登錄 2026-12-28 Owner 真人瀏覽器 UI 驗收結果（`EN-DC` 一般知識 24s 串流／標示／3 延伸 PASS、點擊延伸續問 20s 回答／表格／延伸 PASS；多輪追問未逐步輸出列後續 UX 優化、非阻擋項），正式凍結第二階段問答核心；2) 完成第三階段（Compile-time／Structured／Multimodal RAG 與 Qdrant／Neo4j／TimescaleDB）唯讀盤點、最小增量順序（Stage 3A–3D）與防退化整合回歸規劃；僅更新三份專案管理文件 |
+| 前輪文件基準 HEAD／Remote SHA | `cc61a34f414369a6209a73d5817dfb125009da4d`（第二階段核心凍結＋第三階段唯讀盤點） |
+| **Stage 3A 候選程式 Commit SHA（未部署）** | `28c6315e90667fc4e6684eb181f9d6c463ae94fa`（僅修改 `src/csit_integration_v1/report_publication.py`、`src/csit_integration_v1/incremental_compile.py`、`tests/document_understanding/test_compilation_publication.py`，+103/-3 行；已通過推送 Gate，**未部署至現行 DEV 3030**） |
+| 目前 DEV 3030 現行 Runtime SHA（凍結不動） | Web：`b41202e91950bbd91b501585798b2b803bf98218`（`km-da40-web:p2-final-b41202e9-3030`、`StartedAt=2026-12-28T02:01:22Z`、`RestartCount=0`、`/health` HTTP 200）；Worker：`km-csit-worker:compile-4e046f5d-3030`（`StartedAt=2026-12-21T04:16:42Z`、`RestartCount=0`）；**零替換、零重啟、零索引寫入** |
+| 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
+| 本輪變更 | 完成 Stage 3A Compile-time RAG 深化候選實作與全隔離四庫（Storage／TimescaleDB／Neo4j／Qdrant）生命週期實測：1) 修補 2 項實證缺陷（`km_csit_v2_jobs` `index_state='Active'` 阻擋已取代版本回退＋`rollback_revision` TOCTOU 重查；新增預設關閉開關 `KM_STAGE3A_COMPILE_RECONCILE=0` 控制之 Qdrant `document_intelligence`/`location` 強校驗與 `reconcile_revision()` 唯讀四庫對帳）；2) 通過 Stage 3A 全隔離四庫對帳／換版／刪除／撤權回退實測、`tests/document_understanding/` 30/30 PASS 與第二階段凍結回歸保護網（458/458＋304/304＋Playwright 3/3），現行服務零異動 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -38,7 +37,29 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 第二階段核心凍結與第三階段唯讀盤點規劃（目前優先）
+## 2026-12-28 Stage 3A Compile-time RAG 深化候選實作與隔離四庫驗收（目前優先，未部署待核准）
+
+證據 ID：`KM-QA-20261228-STAGE3A-CANDIDATE`。核准啟動 Stage 3A（不提前實作 3B／3C／3D，不重構入庫服務，不動第二階段問答／前端／Prompt／Adaptive RAG／Streaming／延伸知識／引用驗證核心），於 100% 獨立隔離 `--internal` 四庫沙盒（同版 `timescale/timescaledb:2.17.2-pg16`、`qdrant/qdrant:v1.16.2`、`neo4j:2026.03.1`＋臨時本地 Storage，零主機 Port、零接觸現行 DEV／PROD，測完已完全清除）完成基線重現、最小修正與完整生命週期驗證：
+
+### 一、實證缺陷與最小增量修正（候選 Commit `28c6315e`，+103/-3 行）
+
+| 項目 | 實證發現（隔離四庫基線重現） | 最小修正與控制方式 |
+|---|---|---|
+| **缺陷 1：已取代（`Superseded`）v2 版本仍可讀回／回退** | [report_publication.py](src/csit_integration_v1/report_publication.py) `compilation_bindings()` 查詢 `km_csit_v2_jobs` 未限定 `index_state='Active'`，隔離 PG 實測將 `v1` 標記 `Superseded` 後仍可讀出舊 `compilation()` 並執行 `rollback_revision()`；另 `rollback_revision()` 寫入前缺再次綁定比對 | 補上 `AND index_state='Active'`（+1/-1 行），並於 [incremental_compile.py](src/csit_integration_v1/incremental_compile.py) `rollback_revision()` 最終 `authorize(job)` 後再次比對 `compilation_binding(c, ref) == binding`（失配回報 `COMPILE_SOURCE_CHANGED`） |
+| **缺陷 2：Qdrant `document_intelligence`／定位遭抹除或異動可靜默通過 `verify()`** | `CompilationStores.verify('Qdrant')` 原未核對 Qdrant payload 內 `document_intelligence` 與 `location`，將 payload 該欄位竄改為 `None` 仍靜默通過驗證，亦缺獨立唯讀四庫對帳入口 | 新增預設關閉 Feature Flag `KM_STAGE3A_COMPILE_RECONCILE`（`stage3a_reconcile_enabled()`，預設 `0`）：關閉時 100% 維持原行為且 `reconcile_revision()` Fail-Closed 拋出 `STAGE3A_RECONCILE_DISABLED`；開啟時嚴格比對每個 chunk 之 `document_intelligence`（`chunk_understanding` 雜湊）與 `location`（`pdf_page`），並提供唯讀 `reconcile_revision()` 驗證授權、活躍綁定、artifact digest 與 Storage／Timescale／Neo4j／Qdrant 四庫一致性 |
+
+### 二、隔離四庫實測與第二階段防退化回歸結果
+
+| 驗證層級與項目（候選 `28c6315e`） | 結果 | 關鍵證據與限制說明 |
+|---|---|---|
+| **全隔離真實四庫 E2E－情境 A（文件解析／中斷／冪等／竄改攔截／撤權阻擋／無損回退）** | **PASS** | 合成 CSV 產出 `document_intelligence`（3 properties、3 engineering records）；開關預設 OFF 阻擋 `reconcile_revision`；發布中途模擬 Qdrant 失敗保留舊 `COMPILE_ACTIVE` 指標並續跑補齊；重複執行冪等 `reused=True`；開啟開關後竄改 Qdrant `document_intelligence` 遭 `COMPILE_VECTOR_INTELLIGENCE_MISMATCH` 攔截；撤權狀態回退遭 `AccessDenied` 阻擋；合法 `rev2 → rev1` 無損回退保留兩世代實體 |
+| **全隔離真實四庫 E2E－情境 B（`v1 → v2` 文件換版）** | **PASS** | `v1` 標記 `Superseded` 後 `compilation(v1)` 回傳 `None`，`rollback_revision(v1)` 與 `reconcile_revision(v1)` 雙雙 Fail-Closed 拒絕；`v2` 完成四庫發布與 `reconcile_revision` 讀回對帳 |
+| **全隔離真實四庫 E2E－情境 C（`TestReport` 四庫對帳＋刪除與防復活）** | **PASS** | `TestReport` 通過四庫對帳（`Storage`＋`Timescale` 2 rows＋`Neo4j` 5 entities＋`Qdrant` 1 point）；建立 tombstone 並經 `DeletionExecutor` 驗證 `cleanupVerified=True`；刪除後讀取、對帳與回退全遭 `KM_COMPILE_SOURCE_RETIRED` 阻擋 |
+| **Stage 3A 專屬與文件理解單元測試** | **PASS（30/30）** | `--network none --read-only` 沙盒執行 [test_compilation_publication.py](tests/document_understanding/test_compilation_publication.py)（7/7，含新增測試）＋`test_engineering_tables`（9/9）＋`test_evidence`（8/8）＋`test_properties`（1/1）＋`test_table_depth`（5/5）全數通過 |
+| **第二階段凍結回歸保護網（後端＋Web 容器＋前端 Playwright）** | **PASS（既有範圍）** | 工作樹 35 個無阻擋 `knowledge_access` 套件 **458/458 PASS**；凍結 Web 映像掛載候選 2 檔（`:ro`、`--network none --read-only`）21 個 Web 套件 **304/304 PASS**；Playwright 現行 3 套（[streaming_display.cjs](tests/frontend/streaming_display.cjs)、[task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs)、[extension_actions.cjs](tests/frontend/extension_actions.cjs)）**3/3 PASS**；**其餘 12 個歷史／主機缺相依 `knowledge_access` 套件維持既有排除標示，未冒充 PASS** |
+| **現行 DEV 3030 部署狀態** | **未部署（待 Owner 核准）** | 依指示不替換現行 Web／Worker、不重啟服務、不寫入現行索引；現行 DEV Worker 仍為舊版映像 `km-csit-worker:compile-4e046f5d-3030`，核准部署時須採 **Web＋Worker 協調候選映像升級（預設 `KM_STAGE3A_COMPILE_RECONCILE=0`）** 並執行受控單源驗證後再評估開啟開關 |
+
+## 2026-12-28 第二階段核心凍結與第三階段唯讀盤點規劃（前輪保留）
 
 證據 ID：`KM-QA-20261228-PHASE2-FREEZE-AND-PHASE3-PLAN`。本輪嚴格唯讀、零改碼、零重啟、零部署，維持主 DEV 3030 Runtime `b41202e9` 原封不動。
 
