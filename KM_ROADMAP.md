@@ -12,7 +12,7 @@
 |---|---|---|
 | 一、系統基礎及權限治理 | PARTIAL | 核心流程已完成；真人安全驗收（角色／部門／撤權）未齊 |
 | 二、通用 RAG、對話品質及推論效能 | PARTIAL（問答核心凍結） | 2026-12-28 真人 UI 驗證通過後**凍結第二階段問答核心功能**；整體維持 PARTIAL，保留跨帳號／角色／部門隔離、撤權及原始報告驗收待辦 |
-| 三、深度工程分析 | PARTIAL（Stage 3A／3B 收尾完成；Stage 3C 候選完成，待 Owner 核准部署） | Stage 3A（`28c6315e`）與 Stage 3B Structured RAG（`5e50eec2`）皆已於主 DEV 3030 完成 Web＋Worker 協調部署與單來源實境受控驗收（全域開關維持 `0`）；Stage 3C Multimodal RAG 候選實作與隔離四庫／六類合成工程圖驗收已完成（`5c4bfb60`，獨立開關 `KM_STAGE3C_MULTIMODAL_RAG=0` 預設關閉，未部署）；Stage 3D 尚未啟動 |
+| 三、深度工程分析 | PARTIAL（Stage 3A／3B 收尾完成；Stage 3C 已部署 DEV 3030，實境含圖樣本 BLOCKED；Stage 3D 待核准） | Stage 3A（`28c6315e`）與 Stage 3B（`5e50eec2`）皆收尾完成；Stage 3C Multimodal RAG（`5c4bfb60`）已完成不可變映像驗收、主 DEV 3030 協調部署（全域四開關皆維持 `0`）、本機 `gemma4:12b` 合成四庫閉環與實境原生跳過零殘留驗收，唯活體 DEV 尚無具 `compiled` 譜系之含圖／掃描 PDF 樣本故實境多模態編譯標記 `BLOCKED`；Stage 3D 尚未啟動 |
 | 四、業務系統即時整合 | PARTIAL | 設備搜尋／部分即時投影已有接線，其餘業務及企業來源尚待介接 |
 | 五、系統成熟化與長期穩定性 | PARTIAL | 共用 UI、量測、恢復與維護工具已有成果，完整操作及維運驗收未齊 |
 | 六、正式上線 | NOT_RUN | 已有規劃，正式建置、乾淨資料庫及上線驗收尚未執行 |
@@ -67,17 +67,17 @@
 - **按需啟用 GraphRAG 及 Agentic RAG**：僅於多跳關聯與複雜跨來源分析時受控啟用。
 - **跨文件、跨產品及跨案件深度工程分析**：涵蓋 Benchmark、歷史趨勢、設備綜合分析、異常／RCA、風險與改善驗證建議。
 
-**目前狀態：PARTIAL（Stage 3A 與 Stage 3B 收尾完成；Stage 3C Multimodal RAG 候選實作與隔離驗收已完成 `5c4bfb60`，獨立開關預設關閉，未部署待 Owner 核准；Stage 3D 尚未啟動）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
+**目前狀態：PARTIAL（Stage 3A／3B 收尾完成；Stage 3C 已協調部署主 DEV 3030 `5c4bfb60` 並維持全域四開關關閉，整體受控判定 PARTIAL／活體含圖樣本 BLOCKED；Stage 3D 尚未啟動，待 Owner 核准）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
 
 **最小增量開發順序（依序推進，皆採可開關受控接入並保留 Qdrant／Neo4j／TimescaleDB）：**
 1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（收尾完成，全域開關維持 `0`）**：已完成 `28c6315e` 主 DEV 3030 Web＋Worker 協調部署，並於實境 DEV 以單次受控程序（`KM_STAGE3A_COMPILE_RECONCILE=1`）完成單一合法授權 v2 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment`）之編譯、四庫發布對帳、既有 Web `ZoneCatalog`／ACL 正負向查詢讀回、無損回退與零殘留清理驗證。
 2. **Stage 3B｜Structured RAG 強化（收尾完成，主 DEV 3030 協調部署 `5e50eec2`，全域雙開關維持 `0`）**：沿用 `document_tables.py`／`document_intelligence.py`／`incremental_compile.py`／`facts.py`，已完成複雜多層合併表頭、單位副表頭列、無顯式續表字樣之實境多頁 PDF 幾何跨頁表頭延續（含相鄰異表防誤併）、非括號單位、表外標題／註腳單位與工程條件綁定、統一結構化證據契約（含明確 `unresolved` 保留）與三級跨文件條件可比性；已完成真正不可變 Web／Worker 候選映像驗收、主 DEV 3030 協調部署（雙開關維持 `0`）及單來源實境受控驗收（`衰減設定.xlsx`，結構化證據讀回／可比性／ACL 負向攔截／無損回退與零殘留 PASS；不冒充 AI 完整問答整合）。
-3. **Stage 3C｜Multimodal RAG 受控接入（候選完成 `5c4bfb60`，獨立開關 `KM_STAGE3C_MULTIMODAL_RAG=0` 預設關閉，未部署待 Owner 核准）**：沿用既有 `pdf_ocr.py`、`image_reader.py`、`document_intelligence.py`、`incremental_compile.py` 與 `facts.py`，實作入庫編譯優先／查詢零 Vision 呼叫之分層管線（原生文字表格優先 → DGX 有界 Tesseract TSV OCR → 僅 OCR 無法理解之工程圖片才啟用 Vision AI），建立統一圖片證據契約與四級可靠度隔離（原生已驗證／OCR 候選／Vision 視覺描述／`unresolved`；嚴禁 OCR／Vision 寫入正式量測事實或作為 PASS/FAIL 依據），內建 ACL＋版本範圍去重快取、頁數／呼叫／時間／並發預算與外傳防護（實測 DGX 本機 `gemma4:12b` `think=false` 零外傳處理六類合成工程圖且釋放 VRAM，並保留核准 Sub2API 適配器），通過隔離四庫 E2E 與第二階段／3A／3B 保護回歸；尚未部署至主 DEV 3030。
-4. **Stage 3D｜按需 Hybrid／Reranking、GraphRAG 與 Agentic 深度工程分析（尚未啟動）**：依實測召回與延遲評估 Qdrant 原生全文索引／受控 Cross-Encoder Reranking（不拖慢第二階段簡單查詢與串流），補齊 Neo4j 工程關聯（`Product`/`Firmware`/`TestRun` ↔ `CsitKnowledgeEntity`）與 TimescaleDB 跨版本趨勢比較。
+3. **Stage 3C｜Multimodal RAG 受控接入（已部署主 DEV 3030 `5c4bfb60`，全域四開關維持 `0`；受控收尾 PARTIAL，活體含圖樣本 BLOCKED）**：沿用既有 `pdf_ocr.py`、`image_reader.py`、`document_intelligence.py`、`incremental_compile.py` 與 `facts.py`，已完成真正不可變 Web／Worker 候選映像驗收、主 DEV 3030 協調部署（`KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`）、已部署映像＋DGX 本機 `gemma4:12b`（`think=false`，零外傳）合成四庫閉環與快取／ACL 隔離驗收，以及活體 DEV `測試方法.pdf` 原生優先跳過零殘留與舊版含圖檔 Fail-Closed 驗收；因現行活體 DEV 尚無具 `intelligence.compiled` 譜系之合法含圖／掃描 PDF，活體單來源多模態編譯誠實標記 `BLOCKED`（不冒充實境 PASS）。
+4. **Stage 3D｜按需 Hybrid／Reranking、GraphRAG 與 Agentic 深度工程分析（尚未啟動，具備條件待 Owner 核准）**：依實測召回與延遲評估 Qdrant 原生全文索引／受控 Cross-Encoder Reranking（不拖慢第二階段簡單查詢與串流），補齊 Neo4j 工程關聯（`Product`/`Firmware`/`TestRun` ↔ `CsitKnowledgeEntity`）與 TimescaleDB 跨版本趨勢比較。
 
-**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`）、Stage 3A 主 DEV 3030 協調部署（`28c6315e`）與單來源實境受控驗收、Stage 3B Structured RAG 主 DEV 3030 協調部署（`5e50eec2`、全域雙開關維持 `0`）與單來源實境受控驗收、Stage 3C Multimodal RAG 候選實作與隔離四庫／六類合成工程圖／DGX 本機視覺模型與保護回歸驗收（`5c4bfb60`、`KM_STAGE3C_MULTIMODAL_RAG=0` 預設關閉，未部署）、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
+**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`）、Stage 3A 主 DEV 3030 協調部署（`28c6315e`）與單來源實境受控驗收、Stage 3B Structured RAG 主 DEV 3030 協調部署（`5e50eec2`）與單來源實境受控驗收、Stage 3C Multimodal RAG 不可變候選映像驗收、主 DEV 3030 協調部署（`5c4bfb60`，全域四開關維持 `0`）、本機 `gemma4:12b` 合成四庫閉環與活體原生優先跳過零殘留驗收、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
 
-**未完成項目：**Stage 3C 經 Owner 核准後之候選映像驗證、主 DEV 3030 協調部署（維持三開關關閉）與合法含圖／掃描 PDF 單來源實境受控驗收、結構化／多模態證據與後續 AI 深度分析問答之受控整合（不動第二階段凍結 Prompt）、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析，以及各階段對應之第二階段防退化整合回歸。
+**未完成項目：**Stage 3C 活體 DEV 補入具 `intelligence.compiled` 譜系之合法授權含圖／掃描 PDF 樣本後之單來源實境編譯補驗（目前 `BLOCKED`）、結構化／多模態證據與後續 AI 深度分析問答之受控整合（不動第二階段凍結 Prompt）、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析（待 Owner 核准），以及各階段對應之第二階段防退化整合回歸。
 
 **完成條件：**代表格式的數值、單位、適用條件及位置核對原文；不相容條件不混排或排名；推論與建議附前提及缺口；增量更新、重試、中斷／換版／刪除在相關儲存體對帳，保留既有成功行為。
 

@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 與 Stage 3B 已收尾完成；Stage 3C Multimodal RAG 候選實作與隔離驗收已完成（`5c4bfb60`，獨立開關 `KM_STAGE3C_MULTIMODAL_RAG=0` 預設關閉，未部署待 Owner 核准），Stage 3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 與 Stage 3B 已收尾完成；Stage 3C Multimodal RAG 已完成不可變映像驗收與主 DEV 3030 協調部署（`5c4bfb60`，全域四開關維持 `0`），已部署映像＋DGX 本機 `gemma4:12b` 合成四庫閉環與活體原生優先跳過零殘留 PASS，唯活體 DEV 尚無具 `compiled` 譜系之含圖／掃描 PDF 樣本故實境多模態編譯維持 `BLOCKED`（Stage 3C 整體 PARTIAL）；Stage 3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,11 +8,10 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪文件基準 HEAD SHA | `34fcb647491f9d78a1d588f4232943dbfb6d1bb5`（Stage 3B 協調部署與收尾） |
-| **Stage 3C 候選程式 Commit SHA（未部署）** | `5c4bfb60ee143305e71f70dd7370aaefb3369e29`（新增 [multimodal_evidence.py](src/multimodal_evidence.py) 與 [test_stage3c_multimodal_rag.py](tests/document_understanding/test_stage3c_multimodal_rag.py)，最小增量更新 `image_reader.py`、`document_intelligence.py`、`pipeline.py`、`incremental_compile.py`、`facts.py`；已通過 KM 推送 Gate，**未部署至現行 DEV 3030**） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA（零異動）** | **`5e50eec27f70663a9d519e7a6e8c2bb77f466b59`**（本輪未部署、未重啟、未寫入現行索引）：<br>• Web：`km-da40-web:stage3b-5e50eec2-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `3A=0`/`3B=0`）<br>• Worker：`km-csit-worker:stage3b-5e50eec2-3030`（`Health=healthy`、`RestartCount=0`、全域 `3A=0`/`3B=0`） |
+| 前輪文件基準 HEAD SHA | `095ace3c1a9bbda9b09c3ce0673e4735fc6bf2b3`（Stage 3C 候選完成） |
+| **目前 DEV 3030 Web＋Worker Runtime SHA（已協調部署 READY，零額外改碼）** | **`5c4bfb60ee143305e71f70dd7370aaefb3369e29`**（沿既有 `Pipeline.deploy` 協調升級，全域維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`）：<br>• Web：`km-da40-web:stage3c-5c4bfb60-3030`（`RestartCount=0`、`/health` HTTP `200`、全域四開關 `0`）<br>• Worker：`km-csit-worker:stage3c-5c4bfb60-3030`（`Health=healthy`、`RestartCount=0`、全域四開關 `0`） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 完成 Stage 3C Multimodal RAG 候選實作、DGX 本機視覺模型與六類合成工程圖實測及隔離四庫／保護回歸驗收（獨立開關 `KM_STAGE3C_MULTIMODAL_RAG=0` 預設關閉，不動第二階段核心／Stage 3A／3B／現行 DEV 3030）：1) 盤點並以純合成圖實測 DGX 本機 Ollama 視覺模型（`gemma4:12b` `think=false` 零外傳、10.03 GB 峰值 VRAM、測畢立即釋放）與核准 Sub2API `gpt-5.6-luna`（外傳明確受控鎖定）；2) 實作通用多模態證據契約、四級可靠度隔離（嚴禁 OCR／Vision 滲入原生 `observations`/`properties`/`Timescale` 或 PASS/FAIL）、幻覺／亂碼攔截、ACL＋版本範圍去重快取與頁數／呼叫／時間／並發預算；3) 通過 Worker 離線 74/74（含 3A/3B/3C/OCR/Image）、隔離四庫 E2E PASS、不可變 Web 映像 21 套件 304/304（開關 0/1 皆綠）、工作樹 37 套件 451 PASS 與 Playwright 3/3 回歸 |
+| 本輪變更 | 完成 Stage 3C 候選不可變映像驗證、主 DEV 3030 協調部署與受控收尾（零 `src/` 產品改碼，不動第二階段核心／Stage 3A／3B）：1) 查明前輪 `knowledge_access` `38/478` vs `37/451` 差異為 `logging.disable(logging.CRITICAL)` 抑制 `test_central_only` 27 題稽核日誌所致，去抑制後重跑 **38 套件 478/478 PASS**（零退化）；2) 建置並直接於內建 `/app`（無工作樹掛載）驗收 Web（36 檔，Flag 0/1 皆 304+6 PASS）與 Worker（12 檔，Tesseract `chi_tra+eng`、Ollama 本機連通、外部 Vision 預設拒絕、77 題全綠）不可變映像；3) 沿 `Pipeline.deploy` 協調升級主 DEV 3030（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 與第二階段路由 PASS）；4) 完成已部署映像＋DGX 本機 `gemma4:12b`（`think=false`、零外傳）四庫閉環與快取／ACL 驗證，並於活體 DEV 驗證原生優先跳過零殘留（`測試方法.pdf` PASS）及誠實標記活體含圖／掃描 PDF 單來源編譯 `BLOCKED`（舊版 MT8821C 含圖檔缺 `intelligence.compiled`，Fail-Closed `COMPILE_SOURCE_VERSION_MISMATCH`） |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -37,7 +36,34 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 Stage 3C Multimodal RAG 候選實作與隔離驗收（目前優先，未部署待核准）
+## 2026-12-28 Stage 3C 候選映像驗證、主 DEV 3030 協調部署與受控收尾（目前優先）
+
+證據 ID：`KM-QA-20261228-STAGE3C-DEPLOY-AND-CLOSE`。本輪未修改任何 `src/` 產品碼、第二階段問答核心／Prompt／Streaming／延伸知識／引用驗證／模型分流／ACL、Stage 3A／3B 已驗收能力、Production、CSIT 或 Shared Identity，未提前開發 Stage 3D，未進行任何外部 Vision 傳輸；完成全部部署門檻後協調升級主 DEV 3030 Web＋Worker 至 `5c4bfb60ee143305e71f70dd7370aaefb3369e29`（全域四開關維持 `0`）：
+
+### 一、候選不可變映像驗證、`38/478` 回歸核對與協調部署結果
+
+| 驗證與部署項目 | 結果 | 實測證據 |
+|---|---|---|
+| **1. `knowledge_access` `38/478` vs `37/451` 差異核對** | **PASS（零退化）** | 查明前輪差異唯一原因為臨時執行腳本設定 `logging.disable(logging.CRITICAL)`，抑制 `test_central_only`（27 題：`451+27=478`）對 `km.oidc.audit` INFO 稽核日誌的斷言；移除該抑制後重跑工作樹全部套件，恢復 **38 套件 478/478 PASS**（另 9 個既列歷史／主機缺 `psycopg` 套件與 Stage 3B 完全一致） |
+| **2. 真正不可變候選映像直接驗收（無工作樹 `/app` 掛載）** | **PASS** | `5e50eec2..5c4bfb60` 零 `migrations/` 與相依套件變更；以 `--network none --read-only --tmpfs /tmp` 直接對內建 `/app` 實測：<br>• **Web 映像** `km-da40-web:stage3c-5c4bfb60-3030`（36 檔 overlay）：於 `KM_STAGE3C_MULTIMODAL_RAG=0` 與 `1` 下，21 套 Web 保護回歸皆 **304/304 PASS**＋Stage 3B **6/6 PASS**＋Stage 3C 開關 ON/OFF／竄改 Fail-Closed／外部 Vision 預設拒絕（`STAGE3C_EXTERNAL_VISION_NOT_AUTHORIZED`）**PASS**<br>• **Worker 映像** `km-csit-worker:stage3c-5c4bfb60-3030`（12 檔 overlay）：全模組語法與匯入 PASS、Tesseract 5.5.0＋`chi_tra`/`eng`＋`pdftoppm`/`pdfimages` OK、三階段開關預設 `0`＋外部 Vision 預設拒絕 PASS、離線測試 **77/77 PASS**（`funcs=53`＋`stage3c=6`＋`unittests=18`）；唯讀驗證連通本機 Ollama `/api/tags`（`has_gemma4_12b=True`） |
+| **3. 主 DEV 3030 協調部署與四開關確認** | **PASS** | 沿既有 `Pipeline.deploy` 協調升級 `km-csit-v1-dev-worker-1` 與 `km-da40-web-1`（`rollback: false`、`RestartCount=0`），兩者均對齊 `5c4bfb60` 且全域明確維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`；6 張佇列 `active=0`、14 份既有前端靜態檔與 87 個非目標容器零異動 |
+| **4. 部署後健康與第二階段保護回歸** | **PASS** | 外部 `https://km-dev-da40.duckdns.org:3030/health` HTTP `200`、Worker `healthy`、活體 `query_plan` 路由（`EN-DC` `general_only=True`、`DEV-A100/B200` `general_only=False`）PASS、Playwright 現行 3 套（[streaming_display.cjs](tests/frontend/streaming_display.cjs)、[task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs)、[extension_actions.cjs](tests/frontend/extension_actions.cjs)）**3/3 PASS**；未要求 Owner 重跑既有題目 |
+
+### 二、單來源受控驗收（活體 DEV 稽核與已部署映像＋本機 `gemma4:12b` 閉環分開標示）
+
+| 驗收範圍與項目 | 狀態 | 實測證據、耗時與邊界 |
+|---|---|---|
+| **A. 活體 DEV 3030 原生優先跳過與零殘留（`測試方法.pdf`，`compiled=True`）** | **PASS** | 單次程序帶入 `3A=1`/`3C=1`/`ollama_local:gemma4:12b`/`ALLOW_EXTERNAL_VISION=0`：`prepare`→`publish`→`reconcile` 驗證 `skipped_native_pages=[1]`、`14.35 ms`、`0` OCR、`0` Vision、`RECONCILED`、活體 Web 讀回原文 `pages=[1]`、`rollback_revision` 後四庫與原檔雜湊 **`zero_residue_exact_match=true`** |
+| **B. 活體 DEV 3030 含圖／掃描 PDF 單來源四庫多模態編譯** | **BLOCKED（誠實標記，不冒充 PASS）** | 盤點現行活體 DEV 全部 20 筆 Active Completed v2 紀錄：12 筆 `compiled=True` 皆為純文字／Excel／DOCX（0 張掃描頁／內嵌圖）；唯二合法授權含圖 PDF（`MT8821C_Product Brochure.pdf`、`Askey_SIT_ MT8821C 修改檔 V1.pdf`，`CsitInternal / DA40 / Active`）皆屬早期 `compiled=False` 紀錄，實測 `prepare_revision` 嚴格 Fail-Closed 拒絕（`COMPILE_SOURCE_VERSION_MISMATCH`），絕不竄改 `normalized.json` 或繞過譜系驗證 |
+| **C. 已部署不可變映像（Worker＋Web `5c4bfb60`）＋DGX 本機 `gemma4:12b`（`think=false`）合成四庫閉環** | **PASS（獨立合成閉環，非活體含圖檔）** | 使用實際已部署映像於臨時四庫沙盒連通本機 Ollama `gemma4:12b`（`keep_alive=0`，外部 Vision 確認拒絕）：<br>• **2 頁合成掃描 PDF**：第 1 頁原生跳過、第 2 頁 Tesseract OCR **`606.35 ms`**、`0` Vision 呼叫、`ocr_candidate`、`Timescale rows=0`，已部署 Web 讀回 `page=2`＋`bounding_box`＋`source_download_ref=True`<br>• **合成 RvR 曲線 PNG**：本機 `gemma4:12b` **`17.63 s`**（含冷載與卸載）、`379` prompt＋`253` completion tok、`rvr_curve`/`vision_description`/`formal_eligible=False`/`flags=[]`/`Timescale rows=0`，已部署 Web 讀回 `bounding_box` 與原圖定位<br>• **去重快取與 ACL／竄改隔離**：二次重跑快取命中 **`15.81 ms`**（**`0` Vision 呼叫**）、跨部門 `acl_scope_hash` 快取隔離、跨來源讀取與竄改 `formal_measurement_eligible=True` 全遭 Fail-Closed 阻擋、開關關閉回傳空<br>• **DGX 資源與無干擾**：`gemma4:12b` 測畢即卸載（`gemma4_unloaded=True`），不強制卸載其他服務模型，系統可用記憶體維持 `103.69 → 102.68 GB` |
+
+### 三、Stage 3C 完成判定、剩餘限制與 Stage 3D 進入條件
+
+- **Stage 3C 完成判定**：**PARTIAL（受控部署收尾完成；活體 DEV 含圖樣本單來源編譯 BLOCKED）**——候選映像驗證、主 DEV 3030 協調部署（`5c4bfb60`，四開關皆維持 `0`）、外部 Vision 零外傳鎖定、活體原生優先跳過零殘留與已部署映像本機 `gemma4:12b` 合成閉環皆 **PASS**；待活體 DEV 透過正式入庫補入具 `intelligence.compiled` 譜系之合法授權含圖／掃描 PDF 後即可補完活體單來源實境驗證。第三階段整體維持 **PARTIAL**。
+- **剩餘限制**：(1) 活體 DEV 缺具 `compiled=True` 譜系之含圖／掃描 PDF 樣本；(2) 多模態證據維持查詢讀回與原圖定位，未改寫第二階段凍結問答 Prompt；(3) 曲線未標示數值插值估讀、低品質／亂碼／空白圖維持 `unresolved`；(4) Office 內嵌向量圖尚未納入（Worker 無 `soffice`）。
+- **Stage 3D（按需 Hybrid／Reranking、GraphRAG 與 Agentic 深度工程分析）進入條件**：技術基礎已就緒（第二階段問答核心凍結且保護網綠燈、Stage 3A／3B／3C 已協調部署對齊 `5c4bfb60` 且全域開關維持 `0`），須待 **Owner 明確核准啟動 Stage 3D** 並核定：(1) 是否於 Stage 3D 採獨立開關納入按需 Reranking／Neo4j 工程圖譜串接／TimescaleDB 跨版本趨勢；(2) 是否同步由 CSIT DEV 補送一份含圖／掃描 PDF 以解除 Stage 3C 活體單來源 `BLOCKED`。
+
+## 2026-12-28 Stage 3C Multimodal RAG 候選實作與隔離驗收（前輪保留）
 
 證據 ID：`KM-QA-20261228-STAGE3C-CANDIDATE`。沿用既有 `pdf_ocr.py`、`image_reader.py`、`document_intelligence.py`、`incremental_compile.py`、`facts.py`（未重建解析／RAG 管線，不動第二階段問答／Prompt／Streaming／延伸知識／引用驗證／模型分流／ACL 與 Stage 3A／3B，不部署現行 DEV 3030），所有新能力由獨立 Feature Flag **`KM_STAGE3C_MULTIMODAL_RAG`**（預設 `'0'` 關閉）控制：
 
