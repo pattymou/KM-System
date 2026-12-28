@@ -12,7 +12,7 @@
 |---|---|---|
 | 一、系統基礎及權限治理 | PARTIAL | 核心流程已完成；真人安全驗收（角色／部門／撤權）未齊 |
 | 二、通用 RAG、對話品質及推論效能 | PARTIAL（問答核心凍結） | 2026-12-28 真人 UI 驗證通過後**凍結第二階段問答核心功能**；整體維持 PARTIAL，保留跨帳號／角色／部門隔離、撤權及原始報告驗收待辦 |
-| 三、深度工程分析 | PARTIAL（Stage 3A 收尾完成，具備 Stage 3B 進入條件） | Stage 3A Compile-time RAG 已完成主 DEV 3030 協調部署（`28c6315e`，全域開關維持 `0`）及單來源實境受控驗收（單次程序 `KM_STAGE3A_COMPILE_RECONCILE=1` 四庫對帳＋Web 查詢／ACL 讀回＋無損回退零殘留）；Stage 3B–3D 待 Owner 核准後啟動 |
+| 三、深度工程分析 | PARTIAL（Stage 3A 收尾完成；Stage 3B 候選完成，待 Owner 核准部署） | Stage 3A 已於主 DEV 3030 協調部署並通過單來源實境受控驗收（`28c6315e`，開關維持 `0`）；Stage 3B Structured RAG 候選實作與隔離四庫／回歸驗收已完成（`5e50eec2`，獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，未部署）；Stage 3C–3D 尚未啟動 |
 | 四、業務系統即時整合 | PARTIAL | 設備搜尋／部分即時投影已有接線，其餘業務及企業來源尚待介接 |
 | 五、系統成熟化與長期穩定性 | PARTIAL | 共用 UI、量測、恢復與維護工具已有成果，完整操作及維運驗收未齊 |
 | 六、正式上線 | NOT_RUN | 已有規劃，正式建置、乾淨資料庫及上線驗收尚未執行 |
@@ -67,17 +67,17 @@
 - **按需啟用 GraphRAG 及 Agentic RAG**：僅於多跳關聯與複雜跨來源分析時受控啟用。
 - **跨文件、跨產品及跨案件深度工程分析**：涵蓋 Benchmark、歷史趨勢、設備綜合分析、異常／RCA、風險與改善驗證建議。
 
-**目前狀態：PARTIAL（Stage 3A 已完成主 DEV 3030 協調部署與單來源受控實境驗收收尾，全域開關維持 `KM_STAGE3A_COMPILE_RECONCILE=0`，具備進入 Stage 3B 條件；Stage 3B–3D 待 Owner 核准始啟動）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
+**目前狀態：PARTIAL（Stage 3A 收尾完成；Stage 3B Structured RAG 候選實作與隔離驗收已完成，待 Owner 核准部署；Stage 3C–3D 未啟動）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段核心。
 
 **最小增量開發順序（依序推進，皆採可開關受控接入並保留 Qdrant／Neo4j／TimescaleDB）：**
-1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（收尾完成，全域開關維持 `0`）**：已完成 `28c6315e` 主 DEV 3030 Web＋Worker 協調部署，並於實境 DEV 以單次受控程序（`KM_STAGE3A_COMPILE_RECONCILE=1`）完成單一合法授權 v2 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment`）之編譯、四庫發布對帳、既有 Web `ZoneCatalog`／ACL 正負向查詢讀回、無損回退與零殘留清理驗證；另明確記錄 v1.3 `doclib` 缺 `source_entity_id` 與舊檔缺 `intelligence.compiled` 屬既有設計邊界（Fail-Closed，不重編全庫）。
-2. **Stage 3B｜Structured RAG 強化（具備進入條件，待 Owner 核准啟動）**：擴充 `document_tables.py`／`pdf_projection.py`（複雜合併格、無顯式續表字樣之幾何跨頁表頭、多行巢狀表頭、非括號單位與表外測試條件綁定），產出標準化 `(metric, value, unit, conditions, source_cell)` 證據並建立跨文件條件可比性檢查（缺單位／條件維持 `unresolved`，不推測）。
+1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（收尾完成，全域開關維持 `0`）**：已完成 `28c6315e` 主 DEV 3030 Web＋Worker 協調部署，並於實境 DEV 以單次受控程序（`KM_STAGE3A_COMPILE_RECONCILE=1`）完成單一合法授權 v2 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment`）之編譯、四庫發布對帳、既有 Web `ZoneCatalog`／ACL 正負向查詢讀回、無損回退與零殘留清理驗證。
+2. **Stage 3B｜Structured RAG 強化（候選完成 `5e50eec2`，獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，待 Owner 核准部署）**：沿用 `document_tables.py`／`document_intelligence.py`／`incremental_compile.py`／`facts.py`，已完成複雜多層合併表頭、單位副表頭列、無顯式續表字樣之幾何跨頁表頭延續、非括號單位、表外標題／註腳單位與工程條件綁定（Product/DUT、Firmware/Version、Band/Channel/Bandwidth、Temperature、Protocol、Test Configuration）、統一結構化證據契約（含明確 `unresolved` 保留）、三級跨文件條件可比性（可直接比較／僅能條件式比較／條件不足或不可直接比較，含同文件不同條件防誤併）及隔離四庫編譯讀回與第二階段防退化回歸；尚未部署至主 DEV 3030。
 3. **Stage 3C｜Multimodal RAG 受控接入（尚未啟動）**：先於 Worker 驗證 `KM_CSIT_PDF_OCR=1` 稀少文字含圖 PDF 頁之有界 OCR（附風險標示與原頁快照），再以可開關方式複用 `image_reader.py` 接入核准視覺模型解析圖表／曲線圖／方塊圖（明確區分「視覺描述」與「原文實測」並串接原文檢視器）。
 4. **Stage 3D｜按需 Hybrid／Reranking、GraphRAG 與 Agentic 深度工程分析（尚未啟動）**：依實測召回與延遲評估 Qdrant 原生全文索引／受控 Cross-Encoder Reranking（不拖慢第二階段簡單查詢與串流），補齊 Neo4j 工程關聯（`Product`/`Firmware`/`TestRun` ↔ `CsitKnowledgeEntity`）與 TimescaleDB 跨版本趨勢比較。
 
-**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`、Excel 合併格座標、PDF 有框線與對齊文字格）、Stage 3A Compile-time RAG 深化、主 DEV 3030 Web＋Worker 協調部署（`28c6315e`、`KM_STAGE3A_COMPILE_RECONCILE=0`）及單來源實境受控驗收（含隔離與實境四庫對帳、Web `ZoneCatalog` 正負向 ACL 讀回、無損回退與零殘留核對）、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
+**已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`）、Stage 3A 主 DEV 3030 協調部署（`28c6315e`）與單來源實境受控驗收、Stage 3B Structured RAG 候選實作與隔離四庫／Excel／跨頁／三級可比性驗收（`5e50eec2`、`KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，未部署）、來源限定圖譜與 4 類測試報告 TimescaleDB 統計查詢（`km_test.*`）、PDF 頁快照／內嵌圖抽取與 `pdf_ocr.py`／`image_reader.py` 安全介面、單位／條件／引用驗證與精簡工程回答。來源 lineage、版本及 digest 仍是重用條件。
 
-**未完成項目：**Stage 3B 複雜非標準工程表格與跨文件條件可比層（待 Owner 核准啟動）、Stage 3C Worker OCR／核准視覺模型與原圖閉環啟用、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析，以及各階段對應之第二階段防退化整合回歸（另 v1.3 `doclib` 編譯轉接與同部門 `TestReport` 實境四庫寫入列後續擴充／外部身分依賴，不阻擋 3B 啟動）。
+**未完成項目：**Stage 3B 經 Owner 核准後之候選映像核對與主 DEV 3030 協調部署（部署時維持開關關閉＋單來源實境受控驗證）、Stage 3C Worker OCR／核准視覺模型與原圖閉環啟用、Stage 3D 按需 Reranking／工程圖譜串接與跨版本趨勢分析，以及各階段對應之第二階段防退化整合回歸。
 
 **完成條件：**代表格式的數值、單位、適用條件及位置核對原文；不相容條件不混排或排名；推論與建議附前提及缺口；增量更新、重試、中斷／換版／刪除在相關儲存體對帳，保留既有成功行為。
 

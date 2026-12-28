@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A Compile-time RAG 單來源實境受控驗收完成並收尾（`28c6315e`，全域開關維持 `KM_STAGE3A_COMPILE_RECONCILE=0`，零改碼、零重部署），具備進入 Stage 3B 條件（待 Owner 核准）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 已完成收尾；Stage 3B Structured RAG 候選實作與隔離驗收已完成（`5e50eec2`，獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，未部署，待 Owner 核准），Stage 3C–3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,10 +8,11 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪基準 HEAD／Remote SHA | `7ac26990869096c511442ed6efc3881f35a73b39`（Stage 3A 主 DEV 3030 受控部署） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA（零異動）** | **`28c6315e90667fc4e6684eb181f9d6c463ae94fa`**（本輪零改碼、零重部署、零重啟）：<br>• Web：`km-da40-web:stage3a-28c6315e-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`）<br>• Worker：`km-csit-worker:stage3a-28c6315e-3030`（`Health=healthy`、`RestartCount=0`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`） |
+| 前輪基準 HEAD／Remote SHA | `978fe8f8dde038d54ecc136e917b42d5aefe8893`（Stage 3A 收尾） |
+| **Stage 3B 候選程式 Commit SHA（未部署）** | `5e50eec27f70663a9d519e7a6e8c2bb77f466b59`（僅修改 `src/document_tables.py`、`src/document_intelligence.py`、`src/csit_integration_v1/incremental_compile.py`、`src/zone_pages/facts.py` 並新增 `tests/document_understanding/test_stage3b_structured_rag.py`；已通過推送 Gate，**未部署至現行 DEV 3030**） |
+| **目前 DEV 3030 Web＋Worker Runtime SHA（零異動）** | **`28c6315e90667fc4e6684eb181f9d6c463ae94fa`**（本輪未部署、未重啟、未寫入現行索引）：<br>• Web：`km-da40-web:stage3a-28c6315e-3030`（`RestartCount=0`、`/health` HTTP `200`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`）<br>• Worker：`km-csit-worker:stage3a-28c6315e-3030`（`Health=healthy`、`RestartCount=0`、全域 `KM_STAGE3A_COMPILE_RECONCILE=0`） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 完成 Stage 3A 單來源實境受控驗收與收尾（僅更新三份專案管理文件，未發現實證缺陷故零改碼、零重部署）：以單次受控程序啟用 `KM_STAGE3A_COMPILE_RECONCILE=1` 實測單一合法授權 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment` v1）完成編譯、四庫發布與唯讀對帳、既有 Web `ZoneCatalog`／ACL 正向讀回（含 `document_intelligence` 與頁碼定位）及跨部門／未授權負向阻擋，隨後無損回退並精準清除測試產物，實證前後四庫筆數、既有索引與原檔 100% 零殘留 |
+| 本輪變更 | 完成 Stage 3B Structured RAG 候選實作與隔離驗收（獨立開關 `KM_STAGE3B_STRUCTURED_RAG=0` 預設關閉，不動第二階段問答／Prompt／Streaming／延伸知識／引用驗證／模型分流／ACL）：1) 擴充複雜表格解析（多層合併表頭、單位副表頭列、幾何跨頁表頭延續、非括號單位、表外標題與註腳單位／條件）；2) 建立統一結構化證據契約（`metric/value/unit/conditions/source_cell/source_version`＋顯式 `unresolved` 保留）與六大工程條件綁定；3) 建立三級跨文件條件可比性（可直接比較／僅能條件式比較／條件不足或不可直接比較，防同文件異條件誤併）；4) 通過 `tests/document_understanding/` 37/37、隔離四庫 E2E、工作樹 38 套件 478/478、不可變 Web 映像 21 套件 304/304（開關 0/1 皆綠）與 Playwright 3/3 回歸 |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -36,7 +37,32 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 Stage 3A 單來源實境受控驗收與收尾（目前優先）
+## 2026-12-28 Stage 3B Structured RAG 候選實作與隔離驗收（目前優先，未部署待核准）
+
+證據 ID：`KM-QA-20261228-STAGE3B-CANDIDATE`。沿用既有 `document_tables.py`、`document_intelligence.py`、`incremental_compile.py`、`facts.py`（未另建平行解析／RAG 架構，不動第二階段核心，不提前實作 3C／3D，不部署現行 DEV 3030），所有新能力由獨立 Feature Flag **`KM_STAGE3B_STRUCTURED_RAG`**（預設 `'0'` 關閉）控制：
+
+### 一、候選實作與隔離驗證結果（Commit `5e50eec2`）
+
+| 驗證項目 | 結果 | 實測證據 |
+|---|---|---|
+| **1. Feature Flag 預設關閉一致性** | **PASS** | `KM_STAGE3B_STRUCTURED_RAG=0`/未設時，`understand()`、`compile_document()`、`chunk_understanding()`、`comparison()`、`extract_header_unit()`、`continue_header()` 與 `facts` 新輔助函式 100% 維持既有行為，不輸出 `structured_evidence` |
+| **2. 合併儲存格、多層表頭與單位副表頭（實境 Excel）** | **PASS** | 透過 `openpyxl` 建置真實 `.xlsx`（`5GHz 80MHz`／`6GHz 160MHz` 合併群組表頭＋指標副表頭＋單位副表頭列＋`#DIV/0!` 公式錯誤格），經 `Parser().parse()` 實測：3 筆正確解析（`unit_source='subheader_row'`、保留 `sheet/cell/merge/anchor/header_path` 與 `product_dut`/`firmware_version`/`band`/`bandwidth`），`#DIV/0!` 精準標記 `unresolved`（`formula_error`） |
+| **3. 跨頁表格幾何表頭延續與負向防護** | **PASS** | 開關關閉時無顯式「續表」不延續；開啟時相鄰頁底／頁頂＋欄寬／欄邊界誤差 `<=3pt`＋數值相容即延續並標記 `continuation_mode='geometric'`；遇新章節標題或不同 `caption_key` 嚴格阻擋 |
+| **4. 非括號單位、註腳單位／條件綁定與表間隔離** | **PASS** | 正確解析 `Throughput, Mbps`、`TX Power [dBm]`、`Latency / ms`、`Throughput in Mbps` 與註腳單位（`* Note: Aux Metric values are in dBi.`），綁定 6 類條件（`product_dut`/`firmware_version`/`band`/`channel`/`bandwidth`/`temperature`/`protocol`/`test_configuration`＋精確字元偏移）；實證 Table 1 條件不外洩至同文件 Table 2 或無條件 Table 3 |
+| **5. 錯單位、缺單位、非數值與無表頭攔截** | **PASS** | 格內 `15 mW` 與欄單位 `dBm` 衝突→`unresolved`（`unit_conflict`）；無單位裸數值 `42.5`→`unresolved`（`missing_unit`，不猜單位）；文字欄值→`non_numeric_value`；無標示散文表→`unresolved_header` |
+| **6. 跨文件三級條件可比性與同文件異條件防護** | **PASS** | 正確區分：**可直接比較**（`direct_comparable`，計算精確 `Decimal` 差值、`causal_conclusions=[]`）、**僅能條件式比較**（`conditional_comparable`，列明 `shared_conditions`/`differing_conditions`、不計算盲目差值）、**條件不足或不可直接比較**（`not_comparable_or_insufficient`：含 `unit_mismatch` 不暗中換算、`conditions_insufficient`、`incompatible_domain_conditions`、`unresolved_item`）；同文件不同溫度實證標記 `same_document_distinct_conditions=True`，絕不假設條件相同 |
+| **7. 隔離四庫編譯發布、查詢讀回、ACL／竄改攔截與無損回退** | **PASS** | 於獨立 `--internal` 四庫沙盒（TimescaleDB／Qdrant／Neo4j／Storage，測畢已清除）以雙份真實 `.xlsx` 同時開 `KM_STAGE3A_COMPILE_RECONCILE=1`＋`KM_STAGE3B_STRUCTURED_RAG=1` 實測：`prepare`→`publish`→`reconcile`（`structured_evidence_resolved=3, unresolved=1`）→由 Qdrant 讀回經 `compiled_structured_evidence`＋`facts.compare_passage_evidence` 產出三級跨文件比較→無損 `rollback_revision`；來源不符、內容竄改與 `analysis_eligible=False` 全數 Fail-Closed 拒絕 |
+| **8. 效能觀測（零額外模型呼叫）** | **PASS** | 50 次 `understand()` 實測平均耗時：開關 OFF `0.332 ms` → 開關 ON `0.675 ms`（增幅 **+0.343 ms**，純確定性解析、零新增模型呼叫） |
+| **9. 第二階段凍結保護回歸網** | **PASS** | `tests/document_understanding/` **37/37 PASS**（含 Stage 3B 7/7＋Stage 3A 7/7＋既有 23/23）；工作樹 `knowledge_access` **38 套件 478/478 PASS**（另 9 個歷史／主機缺相依套件維持既有排除紀錄，未冒充 PASS）；不可變 Web 映像（`stage3a-28c6315e` 掛載候選檔 `:ro`）21 套件於 `KM_STAGE3B_STRUCTURED_RAG=0` 與 `1` 下皆 **304/304 PASS**；Playwright 現行 3 套 **3/3 PASS** |
+
+### 二、尚無法可靠解析而明確保留 `unresolved` 的格式
+
+- 掃描影像型／純圖片 PDF 表格（無文字層或僅圖表曲線，留待 Stage 3C Multimodal OCR／視覺模型）。
+- 無表頭、無框線且欄邊界不對齊之自由排板／多欄報表，或同一儲存格混雜多重未標示數值且無明確分隔／標籤者。
+- 欠缺明示單位或格內／欄頭／註腳單位互相衝突之欄位，以及 Excel 公式錯誤格（`#REF!`/`#DIV/0!`/`#VALUE!`/`#N/A`）與縮放記號（如 `5.16M` 搭配 `bps` 表頭，不自動換算）。
+- 跨頁但中間插入新章節標題、更換表題或欄邊界漂移超過 `3pt` 之表格（刻意保守阻擋，避免錯併不同測試表）。
+
+## 2026-12-28 Stage 3A 單來源實境受控驗收與收尾（前輪保留）
 
 證據 ID：`KM-QA-20261228-STAGE3A-SINGLE-SOURCE-ACCEPT`。維持主 DEV 3030 Web／Worker 現行 `28c6315e` 全域設定（`KM_STAGE3A_COMPILE_RECONCILE=0`）零異動，僅於單次受控測試程序傳入 `KM_STAGE3A_COMPILE_RECONCILE=1` 驗證實際 Compile-time RAG 入庫、發布、四庫對帳、既有查詢讀回與無損清理：
 
