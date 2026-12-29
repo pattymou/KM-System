@@ -1377,9 +1377,10 @@ class ZoneAgent:
         if document_refs and callable(getattr(self.catalog,'documents',None)):
             base_docs = current_zone_docs if current_zone_docs is not None else self.catalog.documents(zone_names)
             search_documents=[d for d in base_docs if referenced_document(d)]
-        elif isinstance(self.catalog, ZoneCatalog) and 'qdrant' in plan['tools']:
-            # Fetch authorized zone document list once per request so multi-clause queries
-            # do not repeat full ACL/policy scans N times; revalidate() still guards every read.
+        elif isinstance(self.catalog, ZoneCatalog) and 'qdrant' in plan['tools'] and (current_zone_docs is not None or len(plan['queries']) > 1):
+            # Fetch authorized zone document list once per request when multiple query variants
+            # will execute (or when already fetched for ownership check), avoiding N full scans;
+            # revalidate() still guards every read boundary.
             search_documents = current_zone_docs if (current_zone_docs is not None and plan.get('zone_scope') != 'authorized_cross_zone') else self.catalog.documents(zone_names)
         # Keep the existing fallback inside the same search budget even when a
         # compound question produces multiple product-zone query variants.
