@@ -533,9 +533,9 @@ def _verified_passage_grounding_inputs(passages, *, use_evidence: bool = True, r
     return sources, source_extra_pairs
 
 
-def citation_check(reply, passages):
+def citation_check(reply, passages, *, use_evidence: bool = True):
     main,_=split_followups(reply)
-    sources, source_extra_pairs = _verified_passage_grounding_inputs(passages, use_evidence=True)
+    sources, source_extra_pairs = _verified_passage_grounding_inputs(passages, use_evidence=use_evidence)
     checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources,source_identities(passages),source_extra_pairs=source_extra_pairs or None)
     invalid=list(dict.fromkeys(n for n in REF.findall(main) if 'S'+n not in sources))
     if invalid:
@@ -1634,7 +1634,7 @@ class ZoneAgent:
                 allow_stage3d_trial=bool(stage3d_bundle),
             )
             if cand_fp is not None:
-                fp_check = citation_check(cand_fp['answer_main'], passages)
+                fp_check = citation_check(cand_fp['answer_main'], passages, use_evidence=False)
                 if fp_check['status'] == 'source_referenced' and not _substantive_flags(fp_check, cand_fp['answer_main']):
                     fastpath = cand_fp
         generated=False;general_generated=False;citation_repair=None
