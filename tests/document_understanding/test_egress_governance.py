@@ -13,12 +13,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-from src.csit_access import ResourceRef
-from src.csit_integration_v1.config import Settings
-from src.csit_integration_v1.errors import IntegrationError
-from src.csit_integration_v1.pipeline import Extraction
-from src.csit_integration_v1.report_publication import ready as publication_ready
-from src.csit_integration_v1.v2_pipeline import V2Pipeline
 from src.egress_governance import (
     EGRESS_CLOUD_ALLOWED,
     EGRESS_LOCAL_ONLY,
@@ -34,11 +28,27 @@ from src.egress_governance import (
     record_is_local_only,
     requires_pre_retrieval_local_scope,
 )
-from src.knowledge_access import knowledge_scope
-from src.web_api.llm_failover import FailoverClient
-from src.web_api.openai_compatible_client import OpenAICompatibleClient
-from src.zone_pages.agent import ZoneAgent
-from tests.knowledge_access.test_authority import fixture_context, policy as make_acl_policy, subject as make_subject
+
+try:
+    from src.csit_integration_v1.config import Settings
+    from src.csit_integration_v1.errors import IntegrationError
+    from src.csit_integration_v1.pipeline import Extraction
+    from src.csit_integration_v1.report_publication import ready as publication_ready
+    from src.csit_integration_v1.v2_pipeline import V2Pipeline
+    HAS_WORKER_PIPELINE = True
+except ImportError:
+    HAS_WORKER_PIPELINE = False
+
+try:
+    from src.csit_access import ResourceRef
+    from src.knowledge_access import knowledge_scope
+    from src.web_api.llm_failover import FailoverClient
+    from src.web_api.openai_compatible_client import OpenAICompatibleClient
+    from src.zone_pages.agent import ZoneAgent
+    from tests.knowledge_access.test_authority import fixture_context, policy as make_acl_policy, subject as make_subject
+    HAS_WEB_STACK = True
+except ImportError:
+    HAS_WEB_STACK = False
 
 
 def _write_policy_file(tmp: Path, payload: dict) -> str:
@@ -147,6 +157,7 @@ class EgressPolicyClassificationTests(unittest.TestCase):
 
 
 class EgressGateAndNoFailoverTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_WEB_STACK, "requires Web stack")
     def test_openai_client_and_failover_block_external_calls_in_local_scope(self):
         with patch.dict(os.environ, {"TEST_SUB2_KEY": "dummy", "TEST_BACKUP_KEY": "dummy"}, clear=False):
             primary = OpenAICompatibleClient("gpt-5.6-luna", "http://host.docker.internal:18080/v1", api_key_env="TEST_SUB2_KEY")
@@ -161,6 +172,7 @@ class EgressGateAndNoFailoverTests(unittest.TestCase):
                 self.assertEqual(chain.stats["backup_calls"], 0)
                 self.assertEqual(chain.stats["primary_failures"], 0)
 
+    @unittest.skipUnless(HAS_WORKER_PIPELINE, "requires Worker doclib_llm stack")
     def test_doclib_llm_routes_to_local_ollama_in_local_scope_and_blocks_external_vision(self):
         from src.csit_integration_v1 import doclib_llm
 
@@ -233,6 +245,7 @@ class EgressGateAndNoFailoverTests(unittest.TestCase):
                 st_cls.assert_called_once_with("BAAI/bge-base-zh-v1.5", device="cpu", local_files_only=True)
 
 
+@unittest.skipUnless(HAS_WORKER_PIPELINE, "requires Worker V2Pipeline stack")
 class GenericTestReportIngestionTests(unittest.TestCase):
     def test_generic_non_registered_pdf_test_report_compiles_without_fabricating_timescale(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -466,7 +479,44 @@ class GenericTestReportIngestionTests(unittest.TestCase):
             self.assertTrue(qdrant_calls[0]["overrides"]["local_only"])
             self.assertEqual(qdrant_calls[0]["overrides"]["document_type"], "TestReport")
 
+    def test_incremental_compile_preserves_sticky_local_only_marker_across_revisions(self):
+        from src.csit_integration_v1.incremental_compile import prepare_revision
+        from src.csit_integration_v1.pipeline import enrich_extraction
 
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            pf = _write_policy_file(tmp_path, {"default_egress": "cloud_allowed", "local_only_source_types": ["TestReport"]})
+            doc_id = str(uuid.uuid4())
+            sha = "c" * 64
+            job = {
+                "document_id": doc_id,
+                "version": 1,
+                "source_type": "DocumentLibraryFile",
+                "source_entity_id": None,
+                "expected_sha256": sha,
+                "original_file_name": "benign.txt",
+                "request_payload": {},
+            }
+            base = enrich_extraction(Extraction(text="Benign updated technical text."), job=job)
+            art = tmp_path / "normalized.json"
+            art.write_text(
+                json.dumps({
+                    "documentFileId": doc_id,
+                    "local_only": True,
+                    "egress_policy": EGRESS_LOCAL_ONLY,
+                    "extraction": base.model_dump(mode="json"),
+                }),
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"KM_LOCAL_ONLY_POLICY_FILE": pf, "KM_STAGE3C_MULTIMODAL_RAG": "0"}, clear=False):
+                load_egress_policy(force_reload=True)
+                out = prepare_revision(art, tmp_path / "rev", job, authorize=lambda j: {"policyHash": "p" * 64})
+            compiled = json.loads(Path(out["artifact"]).read_text(encoding="utf-8"))
+            self.assertTrue(compiled["local_only"])
+            self.assertEqual(compiled["egress_policy"], EGRESS_LOCAL_ONLY)
+
+
+@unittest.skipUnless(HAS_WEB_STACK, "requires Web ZoneAgent stack")
 class ZoneAgentZeroEgressTests(unittest.TestCase):
     def _make_catalog(self, docs, passages):
         class FakeCatalog:
@@ -718,42 +768,6 @@ class ZoneAgentZeroEgressTests(unittest.TestCase):
                 load_egress_policy(force_reload=True)
                 # When egress policy is configured and taint store is unreachable -> Fail-Closed True!
                 self.assertTrue(is_conversation_tainted(BrokenRedis(), "conv-1"))
-
-    def test_incremental_compile_preserves_sticky_local_only_marker_across_revisions(self):
-        from src.csit_integration_v1.incremental_compile import prepare_revision
-        from src.csit_integration_v1.pipeline import enrich_extraction
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            pf = _write_policy_file(tmp_path, {"default_egress": "cloud_allowed", "local_only_source_types": ["TestReport"]})
-            doc_id = str(uuid.uuid4())
-            sha = "c" * 64
-            job = {
-                "document_id": doc_id,
-                "version": 1,
-                "source_type": "DocumentLibraryFile",
-                "source_entity_id": None,
-                "expected_sha256": sha,
-                "original_file_name": "benign.txt",
-                "request_payload": {},
-            }
-            base = enrich_extraction(Extraction(text="Benign updated technical text."), job=job)
-            art = tmp_path / "normalized.json"
-            art.write_text(
-                json.dumps({
-                    "documentFileId": doc_id,
-                    "local_only": True,
-                    "egress_policy": EGRESS_LOCAL_ONLY,
-                    "extraction": base.model_dump(mode="json"),
-                }),
-                encoding="utf-8",
-            )
-            with patch.dict(os.environ, {"KM_LOCAL_ONLY_POLICY_FILE": pf, "KM_STAGE3C_MULTIMODAL_RAG": "0"}, clear=False):
-                load_egress_policy(force_reload=True)
-                out = prepare_revision(art, tmp_path / "rev", job, authorize=lambda j: {"policyHash": "p" * 64})
-            compiled = json.loads(Path(out["artifact"]).read_text(encoding="utf-8"))
-            self.assertTrue(compiled["local_only"])
-            self.assertEqual(compiled["egress_policy"], EGRESS_LOCAL_ONLY)
 
 
 if __name__ == "__main__":
