@@ -402,6 +402,8 @@ def local_ollama_complete(
     temperature: float = 0.1,
     timeout: float | None = None,
     keep_alive: str | int = "60s",
+    json_mode: bool = False,
+    max_tokens: int | None = None,
     policy: dict[str, Any] | None = None,
 ) -> str:
     """Strict host-local Ollama chat completion. ZERO external calls, ZERO external failover."""
@@ -434,10 +436,11 @@ def local_ollama_complete(
         raise StreamCancelled("查詢已取消")
 
     budget = _rag_budget.get() if _rag_budget is not None else None
-    max_tokens = int(os.getenv("KM_LOCAL_TEXT_MAX_TOKENS", "2048"))
+    env_max = int(os.getenv("KM_LOCAL_TEXT_MAX_TOKENS", "1280"))
+    chosen_max = min(int(max_tokens), env_max) if max_tokens is not None else env_max
     req_timeout = float(timeout or os.getenv("KM_LOCAL_TEXT_TIMEOUT", "180"))
     if budget is not None:
-        max_tokens, remaining = budget.reserve(messages, max_tokens, 256)
+        chosen_max, remaining = budget.reserve(messages, chosen_max, 256)
         req_timeout = min(req_timeout, max(1.0, remaining))
 
     ctx = _context.get() if _context is not None else None
@@ -451,10 +454,12 @@ def local_ollama_complete(
         "keep_alive": keep_alive,
         "options": {
             "temperature": float(temperature),
-            "num_predict": int(max_tokens),
+            "num_predict": int(chosen_max),
             "num_ctx": int(os.getenv("KM_LOCAL_TEXT_NUM_CTX", "8192")),
         },
     }
+    if json_mode:
+        payload["format"] = "json"
     if chosen_model.lower().startswith("gemma4"):
         payload["think"] = False
 

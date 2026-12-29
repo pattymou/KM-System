@@ -111,8 +111,16 @@ def _gateway(prompt):
 def complete(prompt):
     from ..egress_governance import is_local_only_scope, local_ollama_complete
     if is_local_only_scope():
+        wants_json = ("JSON" in str(prompt or ""))
         try:
-            return local_ollama_complete([{"role":"user","content":prompt}],temperature=0,keep_alive=0)
+            return local_ollama_complete(
+                [{"role":"user","content":prompt}],
+                temperature=0,
+                keep_alive=0,
+                json_mode=wants_json,
+                max_tokens=int(os.getenv("KM_LOCAL_INGEST_MAX_TOKENS","1024")),
+                timeout=float(os.getenv("KM_LOCAL_INGEST_TIMEOUT","90")),
+            )
         except Exception as exc:
             raise LlmCallError("LOCAL_LLM_UNAVAILABLE",str(exc),True) from exc
     if os.getenv("KM_CSIT_LLM_BASE_URL"):return _gateway(prompt)

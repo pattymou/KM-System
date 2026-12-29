@@ -834,12 +834,22 @@ class ZoneAgent:
         if streamed:result['evidence_summary']['streamed_general_knowledge']=True
         return result
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None, stage3d_context: str = '') -> list[dict]:
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None, stage3d_context: str = '', compact_local: bool = False) -> list[dict]:
+        def _compact_evidence(text: str) -> str:
+            if not compact_local or not text:
+                return text
+            # Pure empty-cell/whitespace compaction for local 32B context efficiency; never alters any word, number, or unit.
+            lines = []
+            for ln in text.splitlines():
+                stripped = re.sub(r'(?:\s*\|\s*){3,}', ' | ', ln).rstrip(' |')
+                if stripped.strip():
+                    lines.append(stripped)
+            return '\n'.join(lines)
         def _passage_header(i, p):
             parts=[p['location_label'],p.get('evidence_kind','document_fact'),f"來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}"]
             if p.get('document_type'):parts.append(f"文件用途：{p['document_type']}")
             if p.get('cross_domain_warning'):parts.append(f"適用限制：{p['cross_domain_warning']}")
-            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{passage_evidence(p)}"
+            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{_compact_evidence(passage_evidence(p))}"
         context = "\n\n".join(_passage_header(i, p) for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
@@ -942,12 +952,15 @@ class ZoneAgent:
         reports=[citation_check(block,passages) for block in blocks]
         bad=[i for i,(block,report) in enumerate(zip(blocks,reports)) if _substantive_flags(report,block)]
         orphan=r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)'
-        # Bound a local repair to one independently checked paragraph/table.
-        # Everything outside that block remains byte-for-byte unchanged.
-        local=(len(bad)==1 and len(blocks)>1 and
+        # Bound a local repair to 1..3 independently failing paragraphs/tables
+        # whenever at least one verified block exists. Verified blocks stay byte-for-byte unchanged.
+        all_bad_kinds = set()
+        for bi in bad:
+            all_bad_kinds.update(f['kind'] for f in _substantive_flags(reports[bi], blocks[bi]))
+        local=(1<=len(bad)<=3 and len(blocks)>len(bad) and
                any(r['summary']['claims_cited'] and not _substantive_flags(r,b) for b,r in zip(blocks,reports)) and
                not any(re.search(orphan,block) for i,block in enumerate(blocks) if i not in bad) and
-               {f['kind'] for f in _substantive_flags(checked,reply)}<={f['kind'] for f in _substantive_flags(reports[bad[0]],blocks[bad[0]])})
+               {f['kind'] for f in _substantive_flags(checked,reply)}<=all_bad_kinds)
         def safe_blocks(draft_text):
             draft_main,_=split_followups(draft_text)
             draft_blocks=re.split(r'\n[ \t]*\n',draft_main)
@@ -986,12 +999,22 @@ class ZoneAgent:
                   '移除無依據斷言後不得留下孤立指涉，保留待填空格與有依據的結論或建議。'
                   '只輸出原問題語言的完整修訂答案。待修項目：'+json.dumps(_substantive_flags(checked,reply),ensure_ascii=False))
         correction=[*messages,{'role':'assistant','content':reply},{'role':'user','content':feedback}]
-        if local:
+        if local and len(bad)==1:
             feedback=('僅修訂下列段落，其餘由程式保留。依前述授權資料逐句及逐格核對數值、單位、來源與門檻假設，'
                       '不改S編號、保留原格式與待填空格。僅輸出此段落，不加追問或解說。\n待修訂段落：\n'+blocks[bad[0]]+
                       '\n待修項目：'+json.dumps(_substantive_flags(reports[bad[0]],blocks[bad[0]]),ensure_ascii=False))
             correction=[*messages,{'role':'assistant','content':reply},{'role':'user','content':feedback}]
+            if len(json.dumps(correction,ensure_ascii=False).encode())>32768:
+                correction=[*messages,{'role':'user','content':feedback}]
             diagnostic['scope']='block'
+        elif local and len(bad)>1:
+            parts=[]
+            for k,bi in enumerate(bad,1):
+                parts.append(f'[BLOCK {k}]\n{blocks[bi]}\n[/BLOCK {k}]\n待修項目：{json.dumps(_substantive_flags(reports[bi],blocks[bi]),ensure_ascii=False)}')
+            feedback=('僅修訂下列 '+str(len(bad))+' 個段落，其餘由程式保留。依前述授權資料逐句及逐格核對數值、單位、來源與門檻假設，'
+                      '不改S編號、保留原格式與待填空格。請嚴格沿用 [BLOCK 1]...[/BLOCK 1] 標記依序只輸出修訂後的各段落，不加追問或解說。\n'+'\n\n'.join(parts))
+            correction=[*messages,{'role':'user','content':feedback}]
+            diagnostic['scope']='blocks'
         else:diagnostic['scope']='answer'
         size=len(json.dumps(correction,ensure_ascii=False).encode())
         budget.check()
@@ -1018,11 +1041,20 @@ class ZoneAgent:
             if isinstance(exc, EgressPolicyViolation):raise
             return incomplete('unavailable')
         candidate=re.sub(r'^\s*MODE:SOURCES\s*','',candidate or '')
-        if local:
+        if local and len(bad)==1:
             replacement=candidate.strip()
             if re.search(r'\n[ \t]*\n|(?m:^\s*追問[:：])',replacement):
                 return incomplete('rejected')
             candidate='\n\n'.join(replacement if i==bad[0] else block for i,block in enumerate(blocks))
+            if followups:candidate+='\n追問：'+'｜'.join(followups)
+        elif local and len(bad)>1:
+            patched={}
+            for k,bi in enumerate(bad,1):
+                m=re.search(rf'\[BLOCK\s+{k}\]\s*(.*?)\s*\[/BLOCK\s+{k}\]',candidate,re.S)
+                if not m or not m.group(1).strip() or re.search(r'(?m:^\s*追問[:：])',m.group(1)):
+                    return incomplete('rejected',candidate)
+                patched[bi]=m.group(1).strip()
+            candidate='\n\n'.join(patched.get(i,block) for i,block in enumerate(blocks))
             if followups:candidate+='\n追問：'+'｜'.join(followups)
         final=citation_check(candidate,passages)
         diagnostic['candidate']=final
@@ -1502,7 +1534,7 @@ class ZoneAgent:
             emit({'type':'tool','label':'AI 分析'})
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
-            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question,stage3d_context=(stage3d_bundle['context_block'] if stage3d_bundle else ''))
+            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question,stage3d_context=(stage3d_bundle['context_block'] if stage3d_bundle else ''),compact_local=local_only_active)
             access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
             from ..query_metrics import stage
             from .planning import select_reasoning_effort

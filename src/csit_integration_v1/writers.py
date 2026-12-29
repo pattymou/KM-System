@@ -18,7 +18,10 @@ class StorageWriter:
         directory.mkdir(parents=True,exist_ok=True)
         output=directory/"normalized.json"
         temporary=directory/("normalized-"+uuid.uuid4().hex+".tmp")
+        egress=job.get("_egress_metadata") if isinstance(job,dict) else None
+        egress_fields=(dict(egress) if isinstance(egress,dict) else {})
         data={"lineage":lineage,"parserVersion":PARSER_VERSION,"extractionVersion":EXTRACTION_VERSION,
+            **egress_fields,
             "extraction":extraction.model_dump(mode="json")}
         try:
             temporary.write_text(json.dumps(data,ensure_ascii=False,sort_keys=True),encoding="utf-8")
@@ -37,12 +40,14 @@ class QdrantWriter:
         if len(vectors)!=len(chunks):raise IntegrationError("EMBEDDING_INVALID","Embedding result shape invalid")
         from src.document_intelligence import chunk_understanding
         analysis=job.get('_document_intelligence')
+        egress=job.get("_egress_metadata") if isinstance(job,dict) else None
+        egress_fields=(dict(egress) if isinstance(egress,dict) else {})
         points=[PointStruct(id=stable_id(lineage["sourceSystem"],lineage["documentId"],lineage["version"],"chunk",i),
             vector=v,payload={"content":t,"lineage":lineage,"metadata":lineage,
                 "doc_name":job["file_name"],"source_name":job["file_name"],
                 "source_ext":Path(job["file_name"]).suffix.lower(),
                 "project_id":lineage["project"]["id"],"project_code":lineage["project"]["number"],"document_id":lineage["documentId"],"document_version":lineage["version"],
-                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),**zone_payload("TestReport",None),"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
+                "source_system":lineage["sourceSystem"],"source_type":"TestReport","chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),**zone_payload("TestReport",None),**egress_fields,"document_type":"TestReport","indexed_at":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) for i,(t,v) in enumerate(zip(chunks,vectors))]
         self.client.upsert(collection_name=self.collection,points=points,wait=True)
         return {"collection":self.collection,"pointIds":[str(p.id) for p in points]}
 

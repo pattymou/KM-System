@@ -254,9 +254,12 @@ def make_semantic_extractor(complete):
     instead of raising -- still never silent, since semantic_warning() turns that marker into its own specific warning text, but it does
     not loop the whole document job forever on a model that keeps answering with prose."""
     from .doclib_llm import LlmCallError
+    from ..egress_governance import is_local_only_scope
     def extract(text):
         if not text.strip():return None
-        for attempt in range(PARSE_RETRY_ATTEMPTS+1):
+        max_retries=min(PARSE_RETRY_ATTEMPTS,1) if is_local_only_scope() else PARSE_RETRY_ATTEMPTS
+        prev_reply=None
+        for attempt in range(max_retries+1):
             try:
                 reply=complete(llm_prompt(text,retry=attempt>0))
             except LlmCallError as exc:
@@ -267,6 +270,10 @@ def make_semantic_extractor(complete):
                 raise IntegrationError("LLM_CALL_FAILED","semantic extraction: "+str(exc),True) from exc
             parsed=parse_llm_json(reply)
             if parsed is not None:return parsed
+            norm_reply=(reply or "").strip()
+            if not norm_reply or norm_reply==prev_reply:
+                break
+            prev_reply=norm_reply
         return {PARSE_FAILED_MARKER_KEY:True}
     return extract
 

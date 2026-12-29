@@ -162,8 +162,14 @@ class Parser:
                                 for ci in range(merged.min_col-1,merged.max_col):
                                     rows[ri][ci]=rows[merged.min_row-1][merged.min_col-1]
                                     sources[ri][ci].update(merge=str(merged),anchor=anchor)
-                        if rows:tables.append({"name":sheet.title,"headers":rows[0],"rows":rows[1:],
-                                               'cell_sources':sources,'location':{'sheet':sheet.title}})
+                        if rows:
+                            sheet_table={"name":sheet.title,"headers":rows[0],"rows":rows[1:],
+                                         'cell_sources':sources,'location':{'sheet':sheet.title}}
+                            from src.document_tables import stage3b_structured_rag_enabled, split_horizontal_subtables
+                            if stage3b_structured_rag_enabled():
+                                tables.extend(split_horizontal_subtables(sheet_table))
+                            else:
+                                tables.append(sheet_table)
                 finally:book.close()
                 from src.document_tables import render_tables
                 text,locations=render_tables(tables)
@@ -226,18 +232,18 @@ class Parser:
                             for ri,row in enumerate(table.rows):
                                 refs=[]
                                 for ci,cell in enumerate(row.cells):
-                                    ref={'page':page_no,'bbox':list(cell) if cell else None}
+                                    ref={'page':page_no,'bbox':[round(float(v),2) for v in cell] if cell else None}
                                     # Fill only a single geometrically declared
                                     # spanning cell, never a blank numeric result.
                                     if cell is None and len(xs)==len(row.cells)+1 and len(ys)==len(rows)+1:
                                         owners=[(box,owner) for box,owner in anchors.items() if box[0]<=xs[ci] and box[2]>=xs[ci+1] and box[1]<=ys[ri] and box[3]>=ys[ri+1]]
                                         if len(owners)==1:
                                             box,(ar,ac,value)=owners[0];rows[ri][ci]=value
-                                            ref.update(bbox=list(box),anchor={'row':ar+1,'column':ac+1})
+                                            ref.update(bbox=[round(float(v),2) for v in box],anchor={'row':ar+1,'column':ac+1})
                                     refs.append(ref)
                                 sources.append(refs)
                             found={'name':'page-'+str(page_no)+'-table-'+str(ti+1),'headers':rows[0],'rows':rows[1:],
-                                   'location':{'page':page_no,'bbox':list(table.bbox),'page_height':page.height,'strategy':strategy},'cell_sources':sources}
+                                   'location':{'page':page_no,'bbox':[round(float(v),2) for v in table.bbox],'page_height':round(float(page.height),2),'strategy':strategy},'cell_sources':sources}
                             top=max(0,table.bbox[1])
                             if top>0:
                                 caption=page.crop((0,max(0,top-65),page.width,min(top,page.height))).extract_text() or ''
@@ -336,7 +342,17 @@ class Pipeline:
         if os.getenv('KM_ENV')=='dev_isolated' and self.settings.testreport_ingestion_enabled and str(job['document_id']) not in self.settings.testreport_document_ids:
             raise IntegrationError('TESTREPORT_OUTSIDE_PILOT','TestReport document outside approved pilot')
         from .access_policy import require_processing_policy
-        require_processing_policy(job,"TestReport",enforce=True)
+        from src.egress_governance import classify_source_egress, egress_metadata_fields, local_only_egress_scope
+        from contextlib import nullcontext
+        initial_policy=require_processing_policy(job,"TestReport",enforce=True)
+        egress=classify_source_egress(
+            source_type="TestReport",
+            document_id=str(job.get("document_id") or ""),
+            access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+            owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+            filename=job.get("file_name"),
+        )
+        job["_egress_metadata"]=egress_metadata_fields(egress)
         s=self.settings
         root=Path(s.storage_root)/str(job["job_id"])
         # Original filename is never a directory or storage identity.
@@ -370,10 +386,24 @@ class Pipeline:
             if self.extractor:
                 self.repo.phase(job,"Extracting")
                 require_processing_policy(job,"TestReport",enforce=True)
-                try:extraction=Extraction.model_validate(self.extractor(extraction.model_dump()))
-                except Exception:raise IntegrationError("SCHEMA_VALIDATION_FAILED","Semantic extraction schema invalid") from None
+                ext_scope=(lambda: local_only_egress_scope("v1_extract",sources=[str(job.get("document_id") or "")])) if egress["local_only"] else nullcontext
+                with ext_scope():
+                    try:extraction=Extraction.model_validate(self.extractor(extraction.model_dump()))
+                    except Exception:raise IntegrationError("SCHEMA_VALIDATION_FAILED","Semantic extraction schema invalid") from None
             self.repo.phase(job,"Normalizing")
             extraction=normalize(extraction,job,self.numeric_rules)
+            # Sticky re-classification after text extraction (e.g. explicit CONFIDENTIAL marker)
+            egress=classify_source_egress(
+                source_type="TestReport",
+                document_id=str(job.get("document_id") or ""),
+                access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+                owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+                filename=job.get("file_name"),
+                content_sample=extraction.text[:4000],
+                existing_local_only=egress["local_only"],
+                existing_egress_policy=egress["egress_policy"],
+            )
+            job["_egress_metadata"]=egress_metadata_fields(egress)
             extraction=enrich_extraction(extraction,job=job)
             raw=extraction.model_dump_json().encode()
             temp=root/("extracted-"+str(job["lease_token"])+".tmp")

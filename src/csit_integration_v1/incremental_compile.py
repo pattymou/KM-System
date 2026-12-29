@@ -447,9 +447,10 @@ class CompilationStores:
                 if data.get('local_only') is True and (p.get('local_only') is not True or p.get('egress_policy')!='local_only'):
                     raise ValueError('COMPILE_VECTOR_EGRESS_MARKER_MISSING')
                 if analysis and chunk_understanding is not None:
+                    from src.document_tables import canonicalize_geometry
                     start,chunk_text=spans[index]
                     expected_di=chunk_understanding(analysis,start,start+len(chunk_text),chunk_text)
-                    if _digest(p.get('document_intelligence'))!=_digest(expected_di):
+                    if _digest(canonicalize_geometry(p.get('document_intelligence')))!=_digest(canonicalize_geometry(expected_di)):
                         raise ValueError('COMPILE_VECTOR_INTELLIGENCE_MISMATCH')
                     positions=[r for r in analysis.get('source_locations',[]) if r['start']<start+len(chunk_text) and r['end']>start]
                     pages=sorted({r['page'] for r in positions if type(r.get('page')) is int}|

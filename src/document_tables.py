@@ -13,6 +13,40 @@ EXTRACTION_VERSION = 'km-tables-2'
 STRUCTURED_RAG_VERSION = 'km-structured-3b-1'
 MAX_CELLS = 12000
 MAX_RECORDS = 120
+MAX_STRUCTURED_RECORDS = 400
+_GEOMETRY_KEYS = frozenset({'bbox', 'bounding_box', 'page_height'})
+_MISSING_MARKERS = frozenset({'-', '--', '—', '–', 'n/a', 'na', 'tbd', '無', '未測', '未量測'})
+
+
+def canonicalize_geometry(obj):
+    """Normalize ONLY geometric coordinate fields (bbox, bounding_box, page_height) to 2 decimals.
+
+    Never rounds engineering measurement values, limits, units, or text fields.
+    Used consistently across write, digest, and Qdrant read-back verification so
+    1e-6 IEEE-754 JSON roundtrip noise never causes false mismatches while genuine
+    coordinate shifts (>= 0.01 pt) or any evidence tampering are strictly rejected.
+    """
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in _GEOMETRY_KEYS:
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    out[k] = round(float(v), 2)
+                elif isinstance(v, list):
+                    out[k] = [round(float(x), 2) if isinstance(x, (int, float)) and not isinstance(x, bool) else x for x in v]
+                else:
+                    out[k] = v
+            else:
+                out[k] = canonicalize_geometry(v)
+        return out
+    if isinstance(obj, list):
+        return [canonicalize_geometry(x) for x in obj]
+    return obj
+
+
+def _is_missing_marker(val: str) -> bool:
+    s = unicodedata.normalize('NFKC', str(val or '')).strip()
+    return bool(s) and s.casefold() in _MISSING_MARKERS
 
 
 def stage3b_structured_rag_enabled() -> bool:
@@ -46,7 +80,7 @@ _CONDITION_LABELS = {
     'bandwidth': {'bandwidth', 'bw', '頻寬'},
     'temperature': {'temperature', 'temp', '環境溫度', '溫度'},
     'protocol': {'protocol', 'standard', 'modulation', 'mcs', '協定', '標準', '調變'},
-    'test_configuration': {'condition', 'conditions', 'test condition', 'configuration', 'config', 'environment', 'mode', 'test mode', 'direction', 'mimo', 'attenuation', 'chamber', '測試條件', '條件', '測試環境', '設定', '測試模式', '方向'},
+    'test_configuration': {'condition', 'conditions', 'test condition', 'configuration', 'config', 'environment', 'mode', 'test mode', 'direction', 'mimo', 'attenuation', 'atten', 'chamber', '測試條件', '條件', '測試環境', '設定', '測試模式', '方向', '衰減', '衰減值'},
 }
 
 
@@ -72,11 +106,12 @@ def extract_header_unit(label: str) -> str | None:
     text = str(label or '').strip()
     if not text:
         return None
-    paren = re.search(r'[（(]\s*(?:(?:unit|units|單位)\s*[:：=]?\s*)?(' + UNIT + r')\s*[)）]', text, re.I)
+    paren = re.search(r'[（(]\s*(?:(?P<pref>unit|units|單位)\s*[:：=]?\s*)?(' + UNIT + r')\s*[)）]', text, re.I)
     if paren:
-        cand = paren.group(1).strip()
+        cand = paren.group(2).strip()
         if cand.casefold() not in _NON_UNIT_WORDS:
-            return cand
+            if not stage3b_structured_rag_enabled() or paren.group('pref') or is_known_unit_token(cand):
+                return cand
     if not stage3b_structured_rag_enabled():
         return None
     bracket = re.search(r'\[\s*(' + UNIT + r')\s*\]', text)
@@ -639,13 +674,15 @@ def _extract_conditions_from_text(snippet: str, buckets: dict[str, list[str]]) -
         buckets['channel'].append('CH' + chm.group(1))
     for bwm in re.finditer(r'\b(?:BW\s*)?(20|40|80|100|160|320)\s*MHz\b', s, re.I):
         buckets['bandwidth'].append(bwm.group(1) + 'MHz')
+    for att in re.finditer(r'(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*dB\b', s):
+        buckets['test_configuration'].append('attenuation:' + att.group(1) + 'dB')
     for tm in re.finditer(r'([-+]?\d+(?:\.\d+)?)\s*(?:°\s*C|℃)\b', s):
         buckets['temperature'].append(tm.group(1) + '°C')
     for zt in re.finditer(r'(室溫|常溫|高溫|低溫)', s):
         buckets['temperature'].append(zt.group(1))
-    for pm in re.finditer(r'\b(IEEE\s*802\.11[a-z]{1,2}|802\.11[a-z]{1,2}|Wi-Fi\s*[4567]E?|5G\s*NR|LTE-A?|EN-DC|TCP|UDP|MCS\d{1,2})\b', s, re.I):
+    for pm in re.finditer(r'\b(IEEE\s*802\.11[a-z]{1,2}|802\.11[a-z]{1,2}|Wi-Fi\s*[4567]E?|5G\s*NR|LTE-A?|EN-DC|TCP(?:\s*\([^)]+\))?|UDP|MCS\d{1,2})\b', s, re.I):
         buckets['protocol'].append(re.sub(r'\s+', ' ', pm.group(1).strip()))
-    for cm in re.finditer(r'\b(\d+x\d+\s*MIMO|Conducted|Radiated|DL|UL|OTA|Chamber)\b', s, re.I):
+    for cm in re.finditer(r'\b(\d+x\d+\s*MIMO|Conducted|Radiated|DL|UL|TX|RX|OTA|Chamber)\b', s, re.I):
         buckets['test_configuration'].append(cm.group(1).strip())
 
 
@@ -699,15 +736,214 @@ def bind_engineering_conditions(
     return {**{k: _dedup_list(v) for k, v in buckets.items()}, 'evidence_quotes': evidence_quotes}
 
 
+def _merge_spans_across_col(merge_ref: str, col_1based: int) -> bool:
+    """Return True if an Excel merge range (e.g. 'C4:F4') strictly crosses col_1based horizontally."""
+    m = re.fullmatch(r'([A-Za-z]+)\d+:([A-Za-z]+)\d+', str(merge_ref or '').strip())
+    if not m:
+        return False
+    def _col_idx(letters: str) -> int:
+        n = 0
+        for ch in letters.upper():
+            n = n * 26 + (ord(ch) - ord('A') + 1)
+        return n
+    return _col_idx(m.group(1)) <= col_1based <= _col_idx(m.group(2)) and _col_idx(m.group(1)) < _col_idx(m.group(2))
+
+
+def _extract_local_unit_decl(row: list[str]) -> list[str]:
+    """Extract explicit standalone unit declarations (e.g. 'Unit：Mbps', '單位: dBm') from one sub-table pre-header row."""
+    found: list[str] = []
+    for cell in row:
+        txt = str(cell or '').strip()
+        if not txt:
+            continue
+        m = re.search(r'(?:^|[\s（(])(?:unit|units|單位)\s*[:：=為]\s*(' + UNIT + r')\b', txt, re.I)
+        if m and is_known_unit_token(m.group(1)):
+            found.append(m.group(1).strip())
+    return found
+
+
+def split_horizontal_subtables(table: dict) -> list[dict]:
+    """Split a worksheet containing horizontally side-by-side sub-tables separated by true blank columns.
+
+    Respects declared Excel merged cells so a blank inside a horizontal merge is NEVER treated
+    as a separator. Preserves physical cell_sources, row_spans, and original row indices.
+    """
+    matrix = [table.get('headers', []), *table.get('rows', [])]
+    if not matrix:
+        return [table]
+    width = max((len(r) for r in matrix), default=0)
+    if width < 5:
+        return [table]
+    padded = [list(r) + [''] * (width - len(r)) for r in matrix]
+    sources = table.get('cell_sources', [])
+    row_spans = table.get('row_spans', [])
+
+    # Identify true blank separator columns (empty in every row AND not crossed by any horizontal merge)
+    sep_cols = set()
+    for ci in range(width):
+        if all(not str(padded[ri][ci] or '').strip() for ri in range(len(padded))):
+            crossed = False
+            for ri in range(len(padded)):
+                if ri < len(sources) and ci < len(sources[ri]):
+                    meta = sources[ri][ci] or {}
+                    if meta.get('merge') and _merge_spans_across_col(meta['merge'], ci + 1):
+                        crossed = True
+                        break
+            if not crossed:
+                sep_cols.add(ci)
+
+    # Group contiguous non-separator column ranges
+    blocks: list[tuple[int, int]] = []
+    start_c = None
+    for ci in range(width):
+        if ci not in sep_cols:
+            if start_c is None:
+                start_c = ci
+        else:
+            if start_c is not None:
+                blocks.append((start_c, ci))
+                start_c = None
+    if start_c is not None:
+        blocks.append((start_c, width))
+
+    # Only split when >= 2 genuine multi-column blocks exist
+    meaningful = [b for b in blocks if (b[1] - b[0]) >= 2]
+    if len(meaningful) < 2:
+        return [table]
+
+    subtables: list[dict] = []
+    base_name = str(table.get('name') or 'table')
+    base_tid = str(table.get('table_id') or 'T1')
+    for bi, (c0, c1) in enumerate(meaningful, 1):
+        # Trim trailing empty rows within THIS sub-table block only (keep leading rows for exact row/span alignment)
+        last_non_empty = -1
+        for ri in range(len(padded)):
+            if any(str(padded[ri][ci] or '').strip() for ci in range(c0, c1)):
+                last_non_empty = ri
+        if last_non_empty < 1:
+            continue
+        sub_matrix = [padded[ri][c0:c1] for ri in range(last_non_empty + 1)]
+        sub_sources = [
+            [(sources[ri][ci] if ri < len(sources) and ci < len(sources[ri]) else {}) for ci in range(c0, c1)]
+            for ri in range(last_non_empty + 1)
+        ]
+        sub_spans = list(row_spans[:last_non_empty + 1]) if row_spans else []
+        subtables.append({
+            **table,
+            'name': f'{base_name}#sub{bi}',
+            'table_id': f'{base_tid}.{bi}',
+            'headers': sub_matrix[0],
+            'rows': sub_matrix[1:],
+            'cell_sources': sub_sources,
+            'row_spans': sub_spans,
+            'location': {**(table.get('location') or {}), 'subtable_index': bi, 'col_range': [c0 + 1, c1]},
+        })
+    return subtables if len(subtables) >= 2 else [table]
+
+
+def _stage3b_header_and_metadata(matrix: list[list[str]], sources: list[list[dict]]) -> tuple[int | None, str | None, bool, list[dict]]:
+    """Locate header row plus strictly table-local pre-header unit & condition declarations.
+
+    Supports multi-row engineering headers (e.g. 'BW | Channel | TCP (SAW)' over 'TX | RX'
+    or '123dB | 122dB | ...' over 'TCP (SAW)' over 'TX | RX') when an explicit local unit
+    declaration (e.g. 'Unit：Mbps') exists above the header inside the same sub-table.
+    """
+    hi = header_index(matrix)
+    local_units: list[str] = []
+    local_conds: list[dict] = []
+
+    def _scan_meta_above(limit_row: int):
+        units: list[str] = []
+        conds: list[dict] = []
+        for ri in range(limit_row):
+            row = [str(v or '').strip() for v in matrix[ri]]
+            if not any(row):
+                continue
+            units.extend(_extract_local_unit_decl(row))
+            uniq_non_empty = list(dict.fromkeys(v for v in row if v))
+            # Explicit key/value pre-header row (e.g. '衰減 | 60dB') or merged title line (e.g. 'US Throughput')
+            if len(uniq_non_empty) == 2 and not NUMBER.fullmatch(uniq_non_empty[0]) and not _extract_local_unit_decl(row):
+                conds.append({'quote': f'{uniq_non_empty[0]}: {uniq_non_empty[1]}', 'origin': 'subtable_meta'})
+            elif len(uniq_non_empty) == 1 and not _extract_local_unit_decl(row) and not NUMBER.fullmatch(uniq_non_empty[0]):
+                conds.append({'quote': uniq_non_empty[0], 'origin': 'subtable_title'})
+        return units, conds
+
+    def _is_leaf_subheader(parent_idx: int) -> bool:
+        nxt_idx = parent_idx + 1
+        if nxt_idx >= len(matrix):
+            return False
+        nxt = [str(v or '').strip() for v in matrix[nxt_idx]]
+        if sum(bool(v) for v in nxt) < 2:
+            return False
+        if _is_unit_subheader_row(nxt, matrix[parent_idx]):
+            return False
+        # Must contain only non-numeric labels (no measured numbers and not all missing markers)
+        if any(NUMBER.fullmatch(v) or _is_missing_marker(v) for v in nxt if v):
+            return False
+        return True
+
+    if hi is not None:
+        while _is_leaf_subheader(hi):
+            hi += 1
+        local_units, local_conds = _scan_meta_above(hi)
+        uniq_u = list(dict.fromkeys(local_units))
+        return hi, (uniq_u[0] if len(uniq_u) == 1 else None), (len(uniq_u) > 1), local_conds
+
+    # Fallback for multi-row matrix headers whose unit sits in a subtable-local pre-header row (e.g. 'Unit：Mbps')
+    # Find the deepest non-numeric header row that sits directly above numeric/missing data rows.
+    scan_limit = min(len(matrix) - 1, 12)
+    for cand in range(scan_limit - 1, -1, -1):
+        row = [str(v or '').strip() for v in matrix[cand]]
+        if sum(bool(v) for v in row) < 2:
+            continue
+        if any(NUMBER.fullmatch(v) for v in row if v):
+            continue
+        # Must not be a pure unit declaration line itself
+        if _extract_local_unit_decl(row) and sum(bool(v) for v in row) == len(_extract_local_unit_decl(row)):
+            continue
+        units_above, conds_above = _scan_meta_above(cand)
+        # Also allow a sibling pre-header row to carry a unit declaration only if it is above cand
+        if not units_above:
+            continue
+        # Check that rows beneath cand contain numeric columns (allowing explicit '-' missing markers)
+        data_rows = matrix[cand + 1:]
+        if not data_rows:
+            continue
+        num_cols = 0
+        for ci in range(len(row)):
+            if not row[ci]:
+                continue
+            vals = [str(r[ci] or '').strip() for r in data_rows if len(r) == len(row) and str(r[ci] or '').strip()]
+            non_missing = [v for v in vals if not _is_missing_marker(v)]
+            if len(non_missing) >= 2 and all(NUMBER.fullmatch(v) for v in non_missing):
+                # Skip pure integer index/channel column if column label is clearly channel/index
+                if unicodedata.normalize('NFKC', row[ci]).strip().casefold() in {'channel', 'ch', '通道', '頻道', 'no', 'index', 'id'}:
+                    continue
+                num_cols += 1
+        if num_cols >= 1:
+            uniq_u = list(dict.fromkeys(units_above))
+            return cand, (uniq_u[0] if len(uniq_u) == 1 else None), (len(uniq_u) > 1), conds_above
+
+    return None, None, False, []
+
+
 def _resolve_nested_header_paths(matrix: list[list[str]], header_row: int, sources: list[list[dict]]) -> tuple[list[list[str]], int]:
     """Climb merged parent header rows or deterministic multi-level repeating sub-header rows."""
     headers = [str(v).strip() for v in matrix[header_row]]
-    paths = [[v] for v in headers]
+    paths = [[v] if v else [] for v in headers]
     first_header = header_row
     for hi in range(header_row - 1, -1, -1):
         row = [str(v).strip() for v in matrix[hi]]
         if len(row) != len(headers):
             break
+        # Stop climbing at a pure unit declaration or 1-2 cell pre-header metadata/title row
+        if _extract_local_unit_decl(row):
+            break
+        non_empty_row = [(ci, v) for ci, v in enumerate(row) if v]
+        if len(non_empty_row) <= 2 and not any((sources[hi][ci].get('merge') or sources[hi][ci].get('anchor')) for ci, _ in non_empty_row if hi < len(sources) and ci < len(sources[hi])):
+            # Check if those 1-2 cells sit above a key/value metadata line like '衰減 | 60dB'
+            if len(non_empty_row) == 1 or (len(non_empty_row) == 2 and NUMBER.fullmatch(non_empty_row[1][1])):
+                break
         # Explicit declared merge / anchor metadata (Excel / PDF ruled tables)
         merged_hit = False
         for ci in range(len(headers)):
@@ -716,13 +952,17 @@ def _resolve_nested_header_paths(matrix: list[list[str]], header_row: int, sourc
                 paths[ci].insert(0, row[ci])
                 first_header = hi
                 merged_hit = True
+            elif stage3b_structured_rag_enabled() and not headers[ci] and row[ci] and row[ci] not in paths[ci]:
+                # Vertical column label sitting one row above blank leaf cell (e.g. BW / Channel above TX / RX)
+                paths[ci].insert(0, row[ci])
+                first_header = hi
+                merged_hit = True
         if merged_hit:
             continue
         # Deterministic nested header group row without explicit merge metadata:
         # requires non-numeric parent labels + repeated sub-headers in header_row (e.g. DL/UL under 5GHz & 6GHz).
         if stage3b_structured_rag_enabled():
-            non_empty = [(ci, v) for ci, v in enumerate(row) if v]
-            if not non_empty or any(NUMBER.fullmatch(v) for _, v in non_empty):
+            if not non_empty_row or any(NUMBER.fullmatch(v) for _, v in non_empty_row):
                 break
             non_empty_headers = [h for h in headers if h]
             has_repeated_sub = len(non_empty_headers) != len(set(non_empty_headers))
@@ -737,7 +977,7 @@ def _resolve_nested_header_paths(matrix: list[list[str]], header_row: int, sourc
                     if role(headers[ci]) != 'attribute':
                         paths[ci].insert(0, current_group)
                         first_header = hi
-    return paths, first_header
+    return [p or [''] for p in paths], first_header
 
 
 def structured_table_evidence(text: str, tables=None, *, source_version: dict | None = None) -> list[dict]:
@@ -748,7 +988,10 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
     """
     if not stage3b_structured_rag_enabled():
         return []
-    table_list = tables if tables is not None else text_tables(text)
+    raw_tables = tables if tables is not None else text_tables(text)
+    table_list: list[dict] = []
+    for t in raw_tables:
+        table_list.extend(split_horizontal_subtables(t))
     out: list[dict] = []
     cell_total = 0
 
@@ -759,11 +1002,11 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
         cell_total += sum(len(r) for r in matrix)
         table_start = spans[0]['start'] if spans else 0
         table_end = spans[-1]['end'] if spans else 0
-        prev_end = table_list[idx - 1]['row_spans'][-1]['end'] if idx > 0 and table_list[idx - 1].get('row_spans') else 0
-        next_start = table_list[idx + 1]['row_spans'][0]['start'] if idx + 1 < len(table_list) and table_list[idx + 1].get('row_spans') else None
+        prev_end = table_list[idx - 1]['row_spans'][-1]['end'] if idx > 0 and table_list[idx - 1].get('row_spans') and table_list[idx - 1]['row_spans'][-1]['end'] <= table_start else 0
+        next_start = table_list[idx + 1]['row_spans'][0]['start'] if idx + 1 < len(table_list) and table_list[idx + 1].get('row_spans') and table_list[idx + 1]['row_spans'][0]['start'] >= table_end else None
         ctx = extract_table_context(text, table_start, table_end, next_table_start=next_start, prev_table_end=prev_end)
 
-        def make_unresolved(reason, metric_label, raw_val, row_num, col_num, hpath, start_off, end_off, cell_meta=None):
+        def make_unresolved(reason, metric_label, raw_val, row_num, col_num, hpath, start_off, end_off, cell_meta=None, extra_conds=None):
             loc = {**table.get('location', {}), 'kind': 'table', 'table': table['name'], 'table_id': table.get('table_id'),
                    'row': row_num, 'column': col_num, 'header_path': hpath, 'header_origin': table.get('header_origin'),
                    'start': start_off, 'end': end_off,
@@ -777,7 +1020,7 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                 'unit': None,
                 'unit_source': None,
                 'operator': None,
-                'conditions': bind_engineering_conditions([], hpath, [], [], ctx['condition_quotes']),
+                'conditions': extra_conds if extra_conds is not None else bind_engineering_conditions([], hpath, [], [], ctx['condition_quotes']),
                 'source_cell': loc,
                 'source_version': source_version,
                 'status': 'unresolved',
@@ -791,15 +1034,17 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
             out.append(make_unresolved('cell_limit', table['name'], '', 1, 1, [], table_start, table_end))
             break
 
-        hi = header_index(matrix)
+        hi, subtable_unit, subtable_unit_conflict, subtable_conds = _stage3b_header_and_metadata(matrix, sources)
         if hi is None:
             out.append(make_unresolved('unresolved_header', table['name'], '', 1, 1, [], table_start, table_end))
             continue
 
+        all_cond_quotes = [*ctx['condition_quotes'], *subtable_conds]
         header_row = hi
-        headers = [str(v).strip() for v in matrix[header_row]]
-        roles = [role(v) for v in headers]
         paths, first_header = _resolve_nested_header_paths(matrix, header_row, sources)
+        # Effective leaf header label falls back to parent header when leaf cell is vertically merged/blank (e.g. BW/Channel above TX/RX)
+        headers = [str(matrix[header_row][ci] or '').strip() or (paths[ci][-1] if paths[ci] else '') for ci in range(len(matrix[header_row]))]
+        roles = [role(v) for v in headers]
 
         # Optional unit sub-header row immediately after header_row
         sub_units: dict[int, str] = {}
@@ -822,6 +1067,8 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
             hu = extract_header_unit(' '.join(paths[col_i]))
             if hu:
                 return hu, 'header'
+            if subtable_unit and not subtable_unit_conflict:
+                return subtable_unit, 'subtable_header'
             return None, None
 
         def footnote_unit_for(label_text: str) -> tuple[str | None, bool]:
@@ -839,15 +1086,22 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
             for ci, r in enumerate(roles):
                 if r is not None:
                     continue
+                # Never promote dimension/identifier columns (BW, Channel, Band, etc.) to measurement value columns
+                h_low = unicodedata.normalize('NFKC', headers[ci]).strip().casefold()
+                if h_low in {'channel', 'ch', '通道', '頻道', 'bw', 'bandwidth', '頻寬', 'band', '頻段', 'no', 'index', 'id'}:
+                    continue
                 cu, _ = col_unit(ci)
                 fn_u, _ = footnote_unit_for(' '.join(paths[ci]))
                 vals = [str(row[ci]).strip() for row in matrix[data_start:] if len(row) == len(headers) and str(row[ci]).strip() and row != headers]
-                if not vals:
+                non_missing = [v for v in vals if not _is_missing_marker(v)]
+                if not non_missing and not (vals and cu):
                     continue
-                if all(NUMBER.fullmatch(v) or components(v, cu or fn_u) or any(v.startswith(e) for e in _FORMULA_ERRORS) for v in vals):
-                    if cu or fn_u or all((NUMBER.fullmatch(v) and NUMBER.fullmatch(v)['unit']) or any(v.startswith(e) for e in _FORMULA_ERRORS) for v in vals):
-                        value_cols.append(ci)
-                        roles[ci] = 'value'
+                check_vals = non_missing or vals
+                if all(NUMBER.fullmatch(v) or components(v, cu or fn_u) or any(v.startswith(e) for e in _FORMULA_ERRORS) or _is_missing_marker(v) for v in check_vals):
+                    if cu or fn_u or all((NUMBER.fullmatch(v) and NUMBER.fullmatch(v)['unit']) or any(v.startswith(e) for e in _FORMULA_ERRORS) for v in non_missing):
+                        if non_missing or all(_is_missing_marker(v) for v in vals):
+                            value_cols.append(ci)
+                            roles[ci] = 'value'
 
         if not value_cols:
             out.append(make_unresolved('unresolved_value_column', table['name'], '', header_row + 1, 1, headers, table_start, table_end))
@@ -871,7 +1125,7 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                 continue
 
             for vi in value_cols:
-                label = row[metric_col] if metric_col is not None else ' / '.join(p for p in paths[vi] if p != sub_units.get(vi))
+                label = row[metric_col] if metric_col is not None else ' / '.join(p for p in paths[vi] if p and p != sub_units.get(vi))
                 raw = row[vi]
                 if not label or not raw:
                     continue
@@ -879,15 +1133,35 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                 if not 0 <= start < end <= len(text):
                     continue
                 cell_meta = sources[ri][vi] if ri < len(sources) and vi < len(sources[ri]) else None
+
+                dimensions = [
+                    {'attribute': headers[i], 'raw_value': v, 'role': roles[i] or 'dimension'}
+                    for i, v in enumerate(row)
+                    if v and i != metric_col and i != vi and roles[i] not in {'value', 'unit', 'lower', 'upper', 'specification', 'verdict'}
+                ]
+                if len(value_cols) > 1:
+                    dimensions.append({'attribute': 'source_column', 'raw_value': ' / '.join(p for p in paths[vi] if p), 'role': 'dimension'})
+
+                def field(r_name):
+                    return [row[i] for i, x in enumerate(roles) if x == r_name and row[i]]
+
+                models, versions = field('model'), field('version')
+                bounds = {r_name: field(r_name) for r_name in ('lower', 'upper', 'specification') if field(r_name)}
+                verdict = field('verdict')
+                bound_conditions = bind_engineering_conditions(dimensions, paths[vi], models, versions, all_cond_quotes)
+
                 if any(raw.startswith(err) for err in _FORMULA_ERRORS):
-                    out.append(make_unresolved('formula_error', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta))
+                    out.append(make_unresolved('formula_error', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta, extra_conds=bound_conditions))
+                    continue
+                if _is_missing_marker(raw):
+                    out.append(make_unresolved('missing_or_unmeasured_marker', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta, extra_conds=bound_conditions))
                     continue
 
                 # Determine explicit unit & source with strict conflict detection
                 unit_col_vals = [row[i] for i, r in enumerate(roles) if r == 'unit' and row[i]]
                 explicit_unit = None
                 unit_source = None
-                unit_conflict = ctx['unit_conflict']
+                unit_conflict = ctx['unit_conflict'] or subtable_unit_conflict
                 if len(set(unit_col_vals)) > 1:
                     unit_conflict = True
                 elif len(set(unit_col_vals)) == 1:
@@ -903,21 +1177,6 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                         elif fn_u:
                             explicit_unit, unit_source = fn_u, 'footnote'
 
-                dimensions = [
-                    {'attribute': headers[i], 'raw_value': v, 'role': roles[i] or 'dimension'}
-                    for i, v in enumerate(row)
-                    if v and i != metric_col and i != vi and roles[i] not in {'value', 'unit', 'lower', 'upper', 'specification', 'verdict'}
-                ]
-                if len(value_cols) > 1:
-                    dimensions.append({'attribute': 'source_column', 'raw_value': ' / '.join(paths[vi]), 'role': 'dimension'})
-
-                def field(r_name):
-                    return [row[i] for i, x in enumerate(roles) if x == r_name and row[i]]
-
-                models, versions = field('model'), field('version')
-                bounds = {r_name: field(r_name) for r_name in ('lower', 'upper', 'specification') if field(r_name)}
-                verdict = field('verdict')
-                bound_conditions = bind_engineering_conditions(dimensions, paths[vi], models, versions, ctx['condition_quotes'])
                 source_cell = {
                     **table.get('location', {}), 'kind': 'table', 'table': table['name'],
                     'table_id': table.get('table_id'), 'row': ri + 1, 'column': vi + 1,
@@ -934,7 +1193,7 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                         p_conds = bind_engineering_conditions(
                             dimensions + [{'attribute': 'source_qualifier', 'raw_value': part['qualifier'], 'role': 'dimension'}]
                             + ([{'attribute': 'cell_context', 'raw_value': part['cell_context'], 'role': 'dimension'}] if part.get('cell_context') else []),
-                            paths[vi], models, versions, ctx['condition_quotes'],
+                            paths[vi], models, versions, all_cond_quotes,
                         )
                         is_scaled = part.get('numeric_status') == 'scaled_notation_not_normalized'
                         p_status = 'unresolved' if (unit_conflict or is_scaled or not part.get('unit')) else 'resolved'
@@ -958,7 +1217,7 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                 else:
                     match = NUMBER.fullmatch(raw)
                     if not match:
-                        out.append(make_unresolved('non_numeric_value', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta))
+                        out.append(make_unresolved('non_numeric_value', label, raw, ri + 1, vi + 1, paths[vi], start, end, cell_meta, extra_conds=bound_conditions))
                     else:
                         cell_unit = match['unit']
                         if cell_unit and explicit_unit and cell_unit != explicit_unit:
@@ -987,7 +1246,7 @@ def structured_table_evidence(text: str, tables=None, *, source_version: dict | 
                             'reported_verdict': verdict,
                             'extraction_version': STRUCTURED_RAG_VERSION,
                         })
-                if len(out) >= MAX_RECORDS:
+                if len(out) >= MAX_STRUCTURED_RECORDS:
                     return out
     return out
 
