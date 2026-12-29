@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-28。**第二階段問答核心功能維持凍結（整體 PARTIAL）；Stage 3A 與 Stage 3B 已收尾完成；Stage 3C Multimodal RAG 已完成不可變映像驗收與主 DEV 3030 協調部署（`5c4bfb60`，全域四開關維持 `0`），已部署映像＋DGX 本機 `gemma4:12b` 合成四庫閉環與活體原生優先跳過零殘留 PASS，唯活體 DEV 尚無具 `compiled` 譜系之含圖／掃描 PDF 樣本故實境多模態編譯維持 `BLOCKED`（Stage 3C 整體 PARTIAL）；Stage 3D 尚未啟動。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-29。**已完成開發前強制三層永久備份與隔離還原驗證 Gate（保護第二階段真人基線 `b41202e9`＋配套 Worker `4e046f5d`、Stage 3C `5c4bfb60` 原生映像與 DEV 四庫備份），並完成 Stage 3D 深度工程分析整合、不可變 Web／Worker 映像驗收、主 DEV 3030 協調部署（`edaeeac7`，全域五開關維持 `0`＋後端核准試用帳號啟用受控試用範圍）、實境前後對照與自動化 Chromium 畫面驗收；第二階段問答核心維持凍結無退化，第三階段整體維持 PARTIAL，待 Owner 真人試用驗收（不啟動第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,10 +8,11 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 前輪文件基準 HEAD SHA | `095ace3c1a9bbda9b09c3ce0673e4735fc6bf2b3`（Stage 3C 候選完成） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA（已協調部署 READY，零額外改碼）** | **`5c4bfb60ee143305e71f70dd7370aaefb3369e29`**（沿既有 `Pipeline.deploy` 協調升級，全域維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`）：<br>• Web：`km-da40-web:stage3c-5c4bfb60-3030`（`RestartCount=0`、`/health` HTTP `200`、全域四開關 `0`）<br>• Worker：`km-csit-worker:stage3c-5c4bfb60-3030`（`Health=healthy`、`RestartCount=0`、全域四開關 `0`） |
+| 永久保護回退基準（已驗證可隔離還原） | • **Layer 1（第二階段真人驗收基線）**：Web `b41202e9`（原映像 `p2-final-b41202e9-3030`，隔離實測 304/304 PASS）＋實際配套 Worker `4e046f5d`（原映像 `compile-4e046f5d-3030`，非與 Web 同 SHA）<br>• **Layer 2（Stage 3C 穩定基線）**：Web＋Worker `5c4bfb60`（原映像 `stage3c-5c4bfb60-3030`）<br>• **Layer 3（DEV 資料與設定）**：PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`（皆經臨時隔離容器還原驗收 PASS）、Qdrant 唯讀匯出、Neo4j 邏輯匯出（實體 dump 需離線窗口，誠實標記）、Storage 與 14 份前端靜態檔 |
+| 前輪文件基準 HEAD SHA | `054e317c1ddc0839bbbd893ef78d4fce7b1bf024`（Stage 3C 收尾） |
+| **目前 DEV 3030 Web＋Worker Runtime SHA（Stage 3D 已協調部署 READY）** | **`edaeeac74e11dd1495a0dfe1905b41df78955155`**（沿既有 `Pipeline.deploy` 協調升級，全域維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`、`KM_STAGE3D_ENGINEERING_ANALYSIS=0`，Web 後端另設伺服器端受控試用白名單供 Owner 體驗）：<br>• Web：`km-da40-web:stage3d-edaeeac7-3030`（`RestartCount=0`、`/health` HTTP `200`、全域五開關 `0`＋試用範圍受控啟用）<br>• Worker：`km-csit-worker:stage3d-edaeeac7-3030`（`Health=healthy`、`RestartCount=0`、全域五開關 `0`） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 完成 Stage 3C 候選不可變映像驗證、主 DEV 3030 協調部署與受控收尾（零 `src/` 產品改碼，不動第二階段核心／Stage 3A／3B）：1) 查明前輪 `knowledge_access` `38/478` vs `37/451` 差異為 `logging.disable(logging.CRITICAL)` 抑制 `test_central_only` 27 題稽核日誌所致，去抑制後重跑 **38 套件 478/478 PASS**（零退化）；2) 建置並直接於內建 `/app`（無工作樹掛載）驗收 Web（36 檔，Flag 0/1 皆 304+6 PASS）與 Worker（12 檔，Tesseract `chi_tra+eng`、Ollama 本機連通、外部 Vision 預設拒絕、77 題全綠）不可變映像；3) 沿 `Pipeline.deploy` 協調升級主 DEV 3030（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 與第二階段路由 PASS）；4) 完成已部署映像＋DGX 本機 `gemma4:12b`（`think=false`、零外傳）四庫閉環與快取／ACL 驗證，並於活體 DEV 驗證原生優先跳過零殘留（`測試方法.pdf` PASS）及誠實標記活體含圖／掃描 PDF 單來源編譯 `BLOCKED`（舊版 MT8821C 含圖檔缺 `intelligence.compiled`，Fail-Closed `COMPILE_SOURCE_VERSION_MISMATCH`） |
+| 本輪變更 | 1) **開發前永久備份保護 Gate（PASS）**：建立 Git 永久保護標籤、Docker 保護標籤與離線映像封存，並於隔離容器實測 PG/Timescale 還原與 Layer 1 原生 Web 映像 304/304 PASS。<br>2) **Stage 3D 最小增量整合（`edaeeac7`）**：新增 [stage3d.py](src/zone_pages/stage3d.py) 與 [test_stage3d_engineering_analysis.py](tests/document_understanding/test_stage3d_engineering_analysis.py)，微調 [document_intelligence.py](src/document_intelligence.py)、[facts.py](src/zone_pages/facts.py)、[agent.py](src/zone_pages/agent.py)、[zone_routes.py](src/web_api/zone_routes.py)；全域預設關閉，僅對核准伺服器端試用帳號於工程分析問題按需啟用（絕不干擾一般知識／Streaming、零查詢期 Vision、零外部 Vision、零模型生成 SQL）。<br>3) **不可變映像與協調部署（PASS）**：Web（37 檔，Flag 0/1 皆 304+6+7 PASS）與 Worker（12 檔，77/77＋Tesseract＋本機 Ollama 連通＋外部 Vision 拒絕 PASS）協調升級主 DEV 3030（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 PASS）。<br>4) **實境前後對照與自動化 Chromium 畫面驗收（PASS，非真人 UI）**：於已部署不可變映像完成 5 組實境查詢對照與 5 張真實前端截圖（零 `pageerror`），同步誠實揭露活體 DEV 既有索引尚未批次 3B/3C 重編譯、活體 Timescale 舊測報 ACL 隔離 Fail-Closed 及 Stage 3C 活體含圖樣本維持 `BLOCKED` |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -36,7 +37,39 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-28 Stage 3C 候選映像驗證、主 DEV 3030 協調部署與受控收尾（目前優先）
+## 2026-12-29 穩定版本永久保護＋Stage 3D 深度工程分析整合與成品交付（目前優先）
+
+證據 ID：`KM-QA-20261229-STAGE3D-DELIVERY`。本輪先完成強制三層永久備份保護與隔離可還原驗證，再以最小增量完成 Stage 3D 深度工程分析整合與主 DEV 3030 協調部署（`edaeeac74e11dd1495a0dfe1905b41df78955155`），保留第二階段凍結核心零退化；Production、CSIT、Shared Identity、既有索引與 87 個非目標容器完全未動。
+
+### 一、開發前強制三層永久備份與隔離還原驗證（GATE PASS）
+
+| 保護層級 | 保護版本與內容 | 隔離驗證結果 |
+|---|---|---|
+| **Layer 1：第二階段真人驗收穩定基線** | Git 標籤 `km-permanent-p2-b41202e9`（Web `b41202e9`）與 `km-permanent-p2-worker-4e046f5d`（歷史實際配套 Worker `4e046f5d`，非同 SHA）；原生 Docker 映像保護標籤與離線去重封存（皆為原始映像，非重建） | **PASS**：隔離容器（`--network none --read-only`）直接驗證 Layer 1 原生 Web 映像 **21 套件 304/304 PASS**＋`EN-DC`/`DEV-A100` 路由正確；配套原生 Worker 匯入 PASS |
+| **Layer 2：Stage 3C 穩定基線** | Git 標籤 `km-permanent-stage3c-5c4bfb60`（Web＋Worker `5c4bfb60`）；原生 Docker 映像保護標籤與部署命令／設定／14 份靜態資產快照 | **PASS**：映像 digest、設定與 14 份靜態檔 SHA256 全數驗證一致 |
+| **Layer 3：DEV 資料與設定保護** | PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`、Qdrant 唯讀匯出（`170/157/3`）、Neo4j 唯讀邏輯匯出（`13` 約束／`7,238` 節點／`23,378` 關聯）、Storage（140 成員）與 14 份前端靜態資產 | **PASS（附 Neo4j 邊界）**：臨時隔離 PG 還原驗證 `km_csit_v2_jobs=20`、臨時隔離 TimescaleDB 還原驗證 `test_run=3 / test_measurement=1,233`；Neo4j Community 實體離線 `database dump` 依既有政策須維護窗口，已誠實記錄 |
+
+### 二、Stage 3D 不可變映像驗證與主 DEV 3030 協調部署
+
+| 驗證與部署項目 | 結果 | 實測證據 |
+|---|---|---|
+| **1. 真正不可變 Web／Worker 映像（無工作樹掛載）** | **PASS** | • **Web** `km-da40-web:stage3d-edaeeac7-3030`（37 檔）：`KM_STAGE3D_ENGINEERING_ANALYSIS=0` 與 `1` 下，21 Web 套件 **304/304**＋Stage 3B **6/6**＋Stage 3D **7/7** 全綠，外部 Vision 預設拒絕<br>• **Worker** `km-csit-worker:stage3d-edaeeac7-3030`（12 檔）：全模組語法匯入、Tesseract `chi_tra+eng`、外部 Vision 拒絕、離線 **77/77 PASS**、本機 Ollama `/api/tags` 連通（`has_gemma4_12b=True`） |
+| **2. 主 DEV 3030 協調部署與保護確認** | **PASS** | `Pipeline.deploy` 協調升級（`rollback: false`、`RestartCount=0`、`HTTPS 3030 /health=200`、Worker `healthy`）；全域五開關全為 `0`（`3A=0`/`3B=0`/`3C=0`/`ALLOW_EXTERNAL_VISION=0`/`3D=0`），Web 後端啟用伺服器端核准試用白名單（前端不可控、不繞過 ACL）；6 佇列 `active=0`、14 靜態檔與 87 非目標容器零異動、兩層永久保護映像均完整保留 |
+| **3. Playwright 前端基線回歸** | **PASS（3/3）** | [streaming_display.cjs](tests/frontend/streaming_display.cjs)、[extension_actions.cjs](tests/frontend/extension_actions.cjs)、[task_reference_recovery.cjs](tests/frontend/task_reference_recovery.cjs) 全數 PASS |
+
+### 三、實境前後對照（Stage 3D OFF vs 受控試用 ON）與自動化 Chromium 畫面驗收（**非真人 UI**）
+
+| 實測情境（已部署映像 `edaeeac7`，相同授權 DEV 身分） | 耗時／首字 TTFT | 模型呼叫／Token（prompt / comp） | 引用／驗證／Stage 3D 狀態 | 關鍵觀測與誠實邊界 |
+|---|---|---|---|---|
+| **A1. 第二階段保護：`EN-DC` 純一般知識串流（試用 ON）** | 首字可見 **4.64s**（上游 TTFT **4.30s**，61 批 `delta`）／完整 **20.23s** | 1 次（`none`）／441 / 956（1,397） | `citations=0`、`stage3d=null`、`model_general_knowledge` | **PASS**：Stage 3D 零介入、零企業污染、真實 Chromium 確認下方顯示「知識來源：AI 一般知識」且無舊前綴 |
+| **B1-OFF. 配對基準：`DEV-A100` vs `DEV-B200` 比較（Stage 3D OFF）** | 完整 **44.75s**（初稿 33.66s＋修訂 3.88s） | 2 次（`low`）／8,917 / 1,920（10,837） | 3 引用、`source_referenced`、`stage3d=null` | 完整比較表（DL/UL/TRP/TRS 門檻判定），2,283 字 |
+| **B1-ON. 配對比較：`DEV-A100` vs `DEV-B200`（Stage 3D 試用 ON）** | 完整 **71.83s**（初稿 36.06s＋修訂 33.40s） | 2 次（`low`）／9,583 / 3,689（13,272） | 3 引用、`source_referenced`、`stage3d.active=true`（`controlled_trial_subject`、`compile_chunks_reused=4`、`query_time_vision=0`、`external_vision=false`） | 回答明確於首列區分「模擬數據，不得用於正式產品放行」並精確量化門檻差距（+150 / -80 Mbps、TRP/TRS 差 1.7 dB）；初稿僅增 2.4s，整體耗時增加係因輸出較長觸發較長修訂。另誠實記錄：因嚴守「不得全量重建索引」，活體既有 DEV 文件尚無 Stage 3B 預編譯 `structured_evidence`（`structured_resolved=0`），已於單元與隔離四庫驗證 3B/3C 讀回閉環 |
+| **B2-ON. 跨庫圖譜＋TimescaleDB 趨勢查詢（試用 ON）** | 完整 **2.94s**（`neo4j` 125ms、`timescale` 66ms） | **0 次**／0 tok | `insufficient_evidence`、`stage3d.active=true` | **PASS（Fail-Closed 正向安全證據）**：`numeric_scope` 嚴格透過 CSIT 權威檢查 `km_test.test_run`，活體舊測報未具現行授權故拒絕洩漏與偽造趨勢，2.94s 誠實回覆證據不足 |
+| **C1. 負向安全：非試用帳號白名單隔離** | 完整 **12.01s** | 1 次（`low`）／3,182 / 474（3,656） | 2 引用、0 警告、3 項延伸建議、`stage3d=null` | **PASS**：未列伺服器白名單之身分完全不啟用 Stage 3D；自動化 Chromium 亦完成 5 張實際前端截圖與 403 拒答驗證（0 `pageerror`） |
+
+- **目前階段判定**：**第三階段整體維持 PARTIAL（待 Owner 真人試用驗收）**，不提前進入第四階段；Stage 3C 活體含圖／掃描 PDF 單來源實境編譯維持 `BLOCKED`；外部跨帳號／角色／部門／撤權與同部門 `TestReport` 原件驗收維持既有外部待辦。
+
+## 2026-12-28 Stage 3C 候選映像驗證、主 DEV 3030 協調部署與受控收尾（前輪保留）
 
 證據 ID：`KM-QA-20261228-STAGE3C-DEPLOY-AND-CLOSE`。本輪未修改任何 `src/` 產品碼、第二階段問答核心／Prompt／Streaming／延伸知識／引用驗證／模型分流／ACL、Stage 3A／3B 已驗收能力、Production、CSIT 或 Shared Identity，未提前開發 Stage 3D，未進行任何外部 Vision 傳輸；完成全部部署門檻後協調升級主 DEV 3030 Web＋Worker 至 `5c4bfb60ee143305e71f70dd7370aaefb3369e29`（全域四開關維持 `0`）：
 
