@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-29。**已完成開發前強制三層永久備份與隔離還原驗證 Gate（保護第二階段真人基線 `b41202e9`＋配套 Worker `4e046f5d`、Stage 3C `5c4bfb60` 原生映像與 DEV 四庫備份），並完成 Stage 3D 深度工程分析整合、不可變 Web／Worker 映像驗收、主 DEV 3030 協調部署（`edaeeac7`，全域五開關維持 `0`＋後端核准試用帳號啟用受控試用範圍）、實境前後對照與自動化 Chromium 畫面驗收；第二階段問答核心維持凍結無退化，第三階段整體維持 PARTIAL，待 Owner 真人試用驗收（不啟動第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-29。**Owner 已完成 `f5fe06db` 主 DEV 3030 真人 UI 驗收通過（EN-DC 一般知識 19s＋3 項延伸知識正常；DEV-A100／DEV-B200 比較 40s＋工程分析完整＋P1～P3＋延伸知識正常＋零引用修訂受限警示），已將 `f5fe06db` 永久標記為第三階段問答穩定基準（保留既有 `b41202e9` 與 `5c4bfb60` 永久備份，不再修改已通過問答核心）。兩份實際工程驗收文件（`CAM2301` PDF、`RTM4100AH` Excel）目前尚未經由 CSIT DEV 合法管道上傳入庫，且含 `CONFIDENTIAL` 機密標示須先確認文字外傳授權（視覺鎖定本機 `gemma4:12b` 零外傳），故實境入庫與端到端驗收暫列 `BLOCKED` 待 Owner 依合法入口上傳並確認模型外傳政策（不提前進入第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -8,7 +8,7 @@
 |---|---|
 | Repository／branch | `pattymou/KM-System`／`patty/first-task` |
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
-| 永久保護回退基準（已驗證可隔離還原） | • **Layer 1（第二階段真人驗收基線）**：Web `b41202e9`（原映像 `p2-final-b41202e9-3030`，隔離實測 304/304 PASS）＋實際配套 Worker `4e046f5d`（原映像 `compile-4e046f5d-3030`，非與 Web 同 SHA）<br>• **Layer 2（Stage 3C 穩定基線）**：Web＋Worker `5c4bfb60`（原映像 `stage3c-5c4bfb60-3030`）<br>• **Layer 3（DEV 資料與設定）**：PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`（皆經臨時隔離容器還原驗收 PASS）、Qdrant 唯讀匯出、Neo4j 邏輯匯出（實體 dump 需離線窗口，誠實標記）、Storage 與 14 份前端靜態檔 |
+| 永久保護回退基準（已驗證可隔離還原） | • **Layer 1（第二階段真人驗收基線）**：Web `b41202e9`（原映像 `p2-final-b41202e9-3030`，隔離實測 304/304 PASS）＋實際配套 Worker `4e046f5d`（原映像 `compile-4e046f5d-3030`，非與 Web 同 SHA）<br>• **Layer 2（Stage 3C 穩定基線）**：Web＋Worker `5c4bfb60`（原映像 `stage3c-5c4bfb60-3030`）<br>• **Stage 3 問答穩定基準（2026-12-29 真人 UAT PASS）**：Web `f5fe06db`（永久標籤 `km-permanent-stage3-qa-f5fe06db`＋受保護映像 `km-protected/km-da40-web:permanent-stage3-f5fe06db`）<br>• **Layer 3（DEV 資料與設定）**：PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`（皆經臨時隔離容器還原驗收 PASS）、Qdrant 唯讀匯出、Neo4j 邏輯匯出（實體 dump 需離線窗口，誠實標記）、Storage 與 14 份前端靜態檔 |
 | 前輪文件基準 HEAD SHA | `054e317c1ddc0839bbbd893ef78d4fce7b1bf024`（Stage 3C 收尾） |
 | **目前 DEV 3030 Web／Worker Runtime SHA（Stage 3D UAT 修補後已部署 READY）** | • **Web（`km-da40-web-1`）**：**`f5fe06dbce01291b56d7fae1191262346b841f13`**（`km-da40-web:stage3d-f5fe06db-3030`、`RestartCount=0`、`/health` HTTP `200`、全域五開關全為 `0`＋後端受控試用白名單）<br>• **Worker（`km-csit-v1-dev-worker-1`）**：`edaeeac74e11dd1495a0dfe1905b41df78955155`（`km-csit-worker:stage3d-edaeeac7-3030`、`Health=healthy`、`RestartCount=0`、全域五開關 `0`；Worker 12 檔與 `f5fe06db` 100% 位元一致，未不必要重啟） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
@@ -37,7 +37,27 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-29 Stage 3D 首輪真人驗收缺陷查核與最小收尾（目前優先）
+## 2026-12-29 Owner 真人驗收登錄（`f5fe06db` PASS）與實際工程文件入庫前核對（目前優先）
+
+證據 ID：`KM-QA-20261229-OWNER-UAT-AND-REAL-DOCS-PRECHECK`。本輪零程式異動、零部署、零重建索引、零直接寫庫；完整保留既有永久備份與 `f5fe06db` 穩定問答核心。
+
+### 一、2026-12-29 Owner 真人 UI 驗收登錄（`f5fe06db`，主 DEV 3030）
+
+| 真人驗收項目 | 結果 | 實測紀錄與基線保護 |
+|---|---|---|
+| **EN-DC 一般技術知識** | **PASS** | **19 秒**，Streaming 逐步輸出、下方來源標示與 **3 項延伸知識**皆正常 |
+| **DEV-A100／DEV-B200 模擬產品比較與工程改善建議** | **PASS** | **40 秒**，工程分析完整、**P1～P3** 優先改善與驗證順序完整、延伸知識正常、**無「部分回答／引用修訂受限」警示** |
+| **第三階段問答穩定基準保護** | **PASS** | 已建立本機永久 Git 標籤 `km-permanent-stage3-qa-f5fe06db` 與受保護 Docker 映像 `km-protected/km-da40-web:permanent-stage3-f5fe06db`（`b41202e9`、`4e046f5d`、`5c4bfb60` 全數完整保留） |
+
+### 二、兩份實際工程文件入庫與外傳安全前置查核（目前 `BLOCKED` 待 Owner 確認兩項條件）
+
+| 核對項目 | 狀態 | 查核結果與處置方式 |
+|---|---|---|
+| **1. 合法文件庫入庫狀態**（兩份真實工程檔：NR/LTE 測試報告 PDF＋Wi-Fi HaLow 吞吐量 Excel） | **BLOCKED（尚未經合法入口上傳）** | 核對 DEV 檔案系統、`km_csit_v2_jobs`、`km_csit_doclib_jobs` 及 Qdrant `km_csit_docs` 均無此兩檔；依「不得直接寫入資料庫、偽造來源譜系、繞過審核或 ACL」原則停止直寫，已提供 CSIT DEV 合法上傳入口、來源型別與部門（`DEV Test`）操作指引待 Owner 上傳 |
+| **2. 真實機密文件文字外傳授權核對** | **BLOCKED（待 Owner 明確核定）** | PDF 內頁標示 `CONFIDENTIAL`；視覺分析維持 100% DGX 本機 `gemma4:12b`（`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`，零外傳），唯現行 DEV Worker 與 Web 文字模型預設連線外部 Sub2API（`gpt-5.6-luna`），尚未查見真實 `CONFIDENTIAL` 文件文字送往外部模型之既有書面授權，已請 Owner 核定採 **本機 DGX Ollama 零外傳模式** 或明確授權 DEV 衍生文字送往既有核准 `Sub2API` |
+| **3. 預檢兩份文件重點與已知格式限制** | **已完成唯讀審查** | (a) PDF 已預檢出 §3.2 總計失敗數矛盾（`1+1` 卻記 `0`）、§3.3 舊範本殘留、Ethernet `100Mbps` 與實測 `>175 Mbps` 不一致、4.1.2/4.2.2 缺 `Result` 欄與第 8/9 頁圖照定位重點；(b) Excel `US test`／`JP test` 隔離、多層合併表頭與缺值保留已確認，且「測試架構」內嵌向量圖屬目前未支援範圍已誠實標記 |
+
+## 2026-12-29 Stage 3D 首輪真人驗收缺陷查核與最小收尾（前輪保留）
 
 證據 ID：`KM-QA-20261229-STAGE3D-UAT-FIX`。針對 Owner 於 `edaeeac7` 進行的 2 題真人 UI 驗收（Q1 `EN-DC` 17s 無延伸知識；Q3 `DEV-A100/B200` 83s、無延伸知識、「部分回答／引用修訂受限」、重複聲明、深度不足與 Wi-Fi 文件誤套 5G NR 疑慮），先完整保全兩筆實境 Redis 結果、日誌與修訂紀錄，完成根因定錨與最小共用修正（`41662139`＋`f5fe06db`，僅改 [agent.py](src/zone_pages/agent.py)、[stage3d.py](src/zone_pages/stage3d.py) 與 [test_stage3d_engineering_analysis.py](tests/document_understanding/test_stage3d_engineering_analysis.py)），通過離線回歸與不可變映像驗證後部署主 DEV 3030（`f5fe06db`）：
 
