@@ -159,6 +159,8 @@ class OpenAICompatibleClient:
         cancel_check: Callable[[], bool] | None = None,
         **kwargs: Any,
     ) -> Any:
+        from ..egress_governance import assert_egress_allowed
+        assert_egress_allowed(self.base_url, provider=self.provider, operation="llm")
         check_cancel = cancel_check or _cancel_check.get()
         if check_cancel is not None and check_cancel():
             raise StreamCancelled("查詢已取消")
@@ -244,6 +246,8 @@ class OpenAICompatibleClient:
         A stream that fails before the first chunk falls back to one ordinary request reusing the same budget reservation;
         a failure after text was delivered (or cancellation / ACL / budget failure) is raised without retry.
         """
+        from ..egress_governance import assert_egress_allowed
+        assert_egress_allowed(self.base_url, provider=self.provider, operation="llm")
         from ..knowledge_access import AccessDenied, _context, consume_egress_verified
         check_cancel = cancel_check or _cancel_check.get()
         if check_cancel is not None and check_cancel():

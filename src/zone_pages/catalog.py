@@ -177,6 +177,7 @@ class ZoneCatalog:
                         "document_type": p.get("document_type") or ("TestReport" if ident["source_type"] == "TestReport" else None), "summary": p.get("summary"),
                         "keywords": list(p.get("keywords") or []), "indexed_at": p.get("indexed_at"), "superseded_at": p.get("superseded_at"),
                         "analysis_eligible": True, "topic_zone": p.get("topic_zone"), "zone_basis": p.get("zone_basis"),
+                        "local_only": p.get("local_only"), "egress_policy": p.get("egress_policy"),
                         '_compile_revision':current_access().compilations.get((source_key,ident['revision_id'])),
                         "classification": p.get("classification") or {}, "chunks": 0, "_source_key": source_key, "_collection": collection, "_match": ident["match"]}
                     from .classification import project
@@ -235,7 +236,8 @@ class ZoneCatalog:
             current_access().register_payload(doc['_source_key'],doc['revision_id'],payload,doc['source_type'])
             if compilation_visible(doc['_source_key'],doc['revision_id'],payload):
                 rows.append({'chunk_index':payload.get('chunk_index') or 0,'location_label':location(doc['_collection'],payload),'content':payload.get(text_key) or '',
-                             'location':payload.get('location') or {},'document_intelligence':payload.get('document_intelligence')})
+                             'location':payload.get('location') or {},'document_intelligence':payload.get('document_intelligence'),
+                             'local_only':payload.get('local_only'),'egress_policy':payload.get('egress_policy')})
                 if bounded and len(rows)>=count:break
         rows.sort(key=lambda r: r["chunk_index"])
         current_access().require(doc['_source_key'], doc['revision_id'])
@@ -310,7 +312,7 @@ class ZoneCatalog:
                     current_access().register_payload(source_key,revision,p,doc['source_type'])
                     key=str(point.id)
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
-                        'semantic_score':0.0,'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence')}})
+                        'semantic_score':0.0,'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence'), 'local_only':p.get('local_only'), 'egress_policy':p.get('egress_policy')}})
                     if method=='vector':hit['semantic_score']=max(hit['semantic_score'],float(getattr(point,'score',0) or 0))
                     hit['matched_by'].append(method)
                     hit['score']+=1.0/(60+rank) if mode=='hybrid' else (float(getattr(point,'score',0) or 0) if method=='vector' else 1.0/rank)

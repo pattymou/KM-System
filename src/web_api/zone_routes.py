@@ -347,7 +347,17 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
         trusted=history_context(store,body,owner,zone_label) if body.conversation_id else []
         previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else None
         if not body.conversation_id:previous=_previous_answer(store,body,owner,zone_label)
-        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete,timescale_trends=_timescale_trends)
+        from ..egress_governance import is_conversation_tainted, local_ollama_complete, mark_conversation_tainted
+        tainted = is_conversation_tainted(redis, body.conversation_id)
+        agent = ZoneAgent(
+            _catalog(), complete,
+            stats=_stats(complete) if with_stats and complete else None,
+            graph_search=_graph_passages, metadata_search=_metadata_passages,
+            planner_complete=complete, timescale_trends=_timescale_trends,
+            local_complete=local_ollama_complete,
+            conversation_tainted=tainted,
+            mark_tainted=(lambda reason: mark_conversation_tainted(redis, body.conversation_id, reason)),
+        )
         with cancel_scope(lambda: progress.is_cancelled(redis, task_id)):
             result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
                                   owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous,trusted_history=trusted)
@@ -373,7 +383,9 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
         logger.warning("zone answer failed: %s", type(exc).__name__, exc_info=True)
         if isinstance(exc,StreamInterrupted) or progress.stream_mode(redis,task_id)=='pure_general_knowledge':
             emit({'type':'reset'})
-        message=('串流回應中途連線中斷，已清除未完整內容，請重新查詢。' if isinstance(exc,StreamInterrupted)
+        from ..egress_governance import EgressPolicyViolation
+        message=('依零外傳安全政策已阻擋外部模型呼叫，且本機 AI 模型暫無法完成回應，請稍後再試。' if isinstance(exc,EgressPolicyViolation) or 'KM_LOCAL_MODEL_UNAVAILABLE' in str(exc)
+                 else '串流回應中途連線中斷，已清除未完整內容，請重新查詢。' if isinstance(exc,StreamInterrupted)
                  else str(exc) if isinstance(exc,RagBudgetExceeded)
                  else '目前無法確認來源權威，請稍後再試。' if isinstance(exc,AccessDenied) and 'UNAVAILABLE' in str(exc)
                  else '來源授權失效，請重新查詢' if isinstance(exc,AccessDenied)
@@ -712,7 +724,17 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
                 trusted=history_context(store,body,owner,label) if body.conversation_id else []
                 previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else _previous_answer(store,body,owner,label) if not body.conversation_id else None
                 complete=custom if custom is not None else _complete()
-                result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete,timescale_trends=_timescale_trends).answer(
+                from ..egress_governance import is_conversation_tainted, local_ollama_complete, mark_conversation_tainted
+                tainted = is_conversation_tainted(redis, body.conversation_id)
+                result=ZoneAgent(
+                    _catalog(), complete,
+                    stats=_stats(complete) if zone_id=='verification' and complete else None,
+                    graph_search=_graph_passages, metadata_search=_metadata_passages,
+                    planner_complete=complete, timescale_trends=_timescale_trends,
+                    local_complete=local_ollama_complete,
+                    conversation_tainted=tainted,
+                    mark_tainted=(lambda reason: mark_conversation_tainted(redis, body.conversation_id, reason)),
+                ).answer(
                     task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous,trusted_history=trusted)
                 if disconnected.is_set() or progress.is_cancelled(redis, task_id):
                     raise StreamCancelled("查詢已取消")

@@ -279,6 +279,11 @@ class V2QdrantWriter:
     def apply_metadata(self,flt,payload):
         self.client.set_payload(self.collection,payload=payload,points=flt,wait=True)
 
+def generic_report_ingest_enabled() -> bool:
+    """Feature flag: compile non-registered TestReport PDFs/Excels via Stage 3A/3B/3C without fabricating km_test rows."""
+    return os.getenv("KM_STAGE3_GENERIC_REPORT_INGEST", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
 class V2Pipeline:
     def __init__(self,settings,repository,client,qdrant_writer,parser=None,semantic=None,images=None,reports=None,knowledge_writer=None):
         self.settings,self.repo,self.client,self.qdrant=settings,repository,client,qdrant_writer
@@ -318,31 +323,93 @@ class V2Pipeline:
         self.repo.set_hash_job(job,digest)
         self.repo.phase_job(job,"Validating")
         validate_v2_file(path,suffix,job["original_file_name"],s)
+        from src.egress_governance import classify_source_egress, egress_metadata_fields, local_only_egress_scope
+        from contextlib import nullcontext
+        initial_policy=policy_check()
+        egress=classify_source_egress(
+            source_type=job.get("source_type"),
+            document_id=str(job.get("document_id") or ""),
+            access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+            owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+            filename=job.get("original_file_name"),
+        )
         self.repo.phase_job(job,"Parsing")
         method,ocr_used,reading_warnings="Text",False,[]
-        if suffix in IMAGE_SUFFIXES:
-            reading=self.images.read(path,root)
-            method,ocr_used,reading_warnings=reading.method,reading.ocr_used,reading.warnings
-            extraction=normalize(Extraction(text=reading.text),job,())
-        else:
-            parsed=self.parser.parse(path,suffix)
-            if suffix==".pdf":
-                parsed,pdf_ocr_warning,pdf_ocr_used=pdf_ocr.apply(parsed,path,root,self.images)
-                if pdf_ocr_used:method,ocr_used,reading_warnings="Mixed",True,[*reading_warnings,pdf_ocr_warning]
-            extraction=normalize(parsed,job,())
+        scope_cm=(lambda: local_only_egress_scope("v2_ingest",sources=[str(job.get("document_id") or "")])) if egress["local_only"] else nullcontext
+        with scope_cm():
+            if suffix in IMAGE_SUFFIXES:
+                reading=self.images.read(path,root)
+                method,ocr_used,reading_warnings=reading.method,reading.ocr_used,reading.warnings
+                extraction=normalize(Extraction(text=reading.text),job,())
+            else:
+                parsed=self.parser.parse(path,suffix)
+                if suffix==".pdf":
+                    parsed,pdf_ocr_warning,pdf_ocr_used=pdf_ocr.apply(parsed,path,root,self.images)
+                    if pdf_ocr_used:method,ocr_used,reading_warnings="Mixed",True,[*reading_warnings,pdf_ocr_warning]
+                extraction=normalize(parsed,job,())
+        # Sticky re-classification after text extraction (e.g., explicit CONFIDENTIAL notice inside document)
+        egress=classify_source_egress(
+            source_type=job.get("source_type"),
+            document_id=str(job.get("document_id") or ""),
+            access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+            owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+            filename=job.get("original_file_name"),
+            content_sample=extraction.text[:4000],
+            existing_local_only=egress["local_only"],
+            existing_egress_policy=egress["egress_policy"],
+        )
+        egress_meta=egress_metadata_fields(egress)
+        job["_egress_metadata"]=egress_meta
         # Spec v1.4.1 C.4: Completed means something was parsed and indexed. A file with no extractable text (a scan, an empty sheet) is not.
         if not extraction.text.strip():raise IntegrationError("EMPTY_EXTRACTION","No text could be extracted from the document; nothing was indexed")
         package=lineage=None
+        generic_report=False
         if report:
             from .v2_reports import prepare
-            package,extraction,lineage=prepare(path,extraction,job,policy_check())
+            try:
+                package,extraction,lineage=prepare(path,extraction,job,policy_check())
+            except IntegrationError as exc:
+                if exc.code in {"PDF_REPORT_TEMPLATE_UNSUPPORTED","REPORT_TEMPLATE_UNSUPPORTED"} and generic_report_ingest_enabled():
+                    generic_report=True
+                    package=None
+                    lineage={"sourceSystem":"CSIT","documentId":str(job["document_id"]),"version":int(job["version"]),
+                             "sourceType":"TestReport","sourceEntityId":str(job["source_entity_id"])}
+                    reading_warnings=[*reading_warnings,"REPORT_TEMPLATE_GENERIC_COMPILED"]
+                else:
+                    raise
+        multimodal_evidence=None
+        from src.multimodal_evidence import stage3c_multimodal_enabled
+        if stage3c_multimodal_enabled() and suffix==".pdf":
+            from src.multimodal_evidence import extract_document_multimodal_evidence, make_vision_adapter, render_multimodal_blocks, ScopedMultimodalCache
+            mm_scope=(lambda: local_only_egress_scope("v2_multimodal",sources=[str(job.get("document_id") or "")])) if egress["local_only"] else nullcontext
+            with mm_scope():
+                v_adapter,v_meta=make_vision_adapter(provider="ollama_local") if egress["local_only"] else make_vision_adapter()
+                acl_pol=policy_check()
+                acl_hash=(acl_pol.get("policyHash") if isinstance(acl_pol,dict) else None) or str(job.get("expected_sha256") or "")
+                mm_cache=ScopedMultimodalCache(root/".multimodal-cache")
+                multimodal_evidence=extract_document_multimodal_evidence(
+                    source_file=path,
+                    native_text=extraction.text,
+                    source_version={"document_id":str(job["document_id"]),"version":int(job["version"]),
+                                    "source_type":job["source_type"],"source_entity_id":str(job["source_entity_id"]),
+                                    "source_digest":str(job["expected_sha256"])},
+                    vision_adapter=v_adapter,
+                    vision_meta=v_meta,
+                    cache=mm_cache,
+                    acl_scope_hash=str(acl_hash),
+                )
+                merged_text,mm_locs=render_multimodal_blocks(extraction.text,multimodal_evidence)
+                if mm_locs:
+                    extraction=extraction.model_copy(update={"text":merged_text,"locations":[*extraction.locations,*mm_locs]})
         semantic=None
         if self.semantic and extraction.text.strip():
             policy_check()
             self.repo.phase_job(job,"Extracting")
-            semantic=self.semantic(extraction.text)
+            sem_scope=(lambda: local_only_egress_scope("v2_semantic",sources=[str(job.get("document_id") or "")])) if egress["local_only"] else nullcontext
+            with sem_scope():
+                semantic=self.semantic(extraction.text)
         from .pipeline import enrich_extraction
-        extraction=enrich_extraction(extraction,semantic,job=job)
+        extraction=enrich_extraction(extraction,semantic,job=job,multimodal_evidence=multimodal_evidence)
         job['_document_intelligence']=extraction.intelligence
         self.repo.phase_job(job,"Storage")
         stored=root/"normalized.json"
@@ -350,7 +417,10 @@ class V2Pipeline:
         try:
             with temporary.open('w',encoding='utf-8') as artifact:
                 json.dump({"documentId":str(job["document_id"]),"eventId":str(job["event_id"]),"parserVersion":PARSER_VERSION,
-                    "extraction":extraction.model_dump(mode="json"),**({'reportPackage':package} if report else {})},artifact,ensure_ascii=False,sort_keys=True)
+                    **egress_meta,
+                    "extraction":extraction.model_dump(mode="json"),
+                    **({"reportPackage":package} if (report and package is not None) else {}),
+                    **({"reportMode":"generic_non_registered_template"} if generic_report else {})},artifact,ensure_ascii=False,sort_keys=True)
                 artifact.flush();os.fsync(artifact.fileno())
             temporary.replace(stored)
             if hasattr(os,'O_DIRECTORY'):
@@ -361,19 +431,31 @@ class V2Pipeline:
         references={'Storage':{'artifact':str(stored)}}
         if report:
             try:
-                for phase,write in [('Timescale',lambda:self.reports.numeric(package)),
-                                    ('Neo4j',lambda:self.reports.graph.write((extraction.entities,extraction.relations),lineage,job))]:
-                    self.repo.phase_job(job,phase);policy_check()
-                    references[phase]=write()
-                    self.repo.checkpoint_job(job,phase,references[phase])
+                if generic_report:
+                    self.repo.phase_job(job,'Timescale');policy_check()
+                    references['Timescale']={'status':'generic_non_registered_template','rows':0,'table':'none'}
+                    self.repo.checkpoint_job(job,'Timescale',references['Timescale'])
+                    graph_target=self.reports.graph if self.reports is not None else self.knowledge_writer
+                    self.repo.phase_job(job,'Neo4j');policy_check()
+                    references['Neo4j']=graph_target.write((extraction.entities,extraction.relations),lineage,job)
+                    self.repo.checkpoint_job(job,'Neo4j',references['Neo4j'])
+                else:
+                    for phase,write in [('Timescale',lambda:self.reports.numeric(package)),
+                                        ('Neo4j',lambda:self.reports.graph.write((extraction.entities,extraction.relations),lineage,job))]:
+                        self.repo.phase_job(job,phase);policy_check()
+                        references[phase]=write()
+                        self.repo.checkpoint_job(job,phase,references[phase])
             except (IntegrationError,LeaseLost):raise
             except Exception:raise IntegrationError('STORAGE_UNAVAILABLE','Report staging store unavailable',True) from None
         self.repo.phase_job(job,"Qdrant")
         policy=policy_check()
-        overrides=self.repo.overrides_job(job)
+        overrides={**self.repo.overrides_job(job),**egress_meta}
         if report:
-            overrides={**overrides,'document_type':'TestReport','dut_model':package['test_run']['dut_model'],
-                       'test_items':list(dict.fromkeys(r['item_label'] for r in package['results']))}
+            if generic_report:
+                overrides={**overrides,'document_type':'TestReport','report_mode':'generic_non_registered_template'}
+            else:
+                overrides={**overrides,'document_type':'TestReport','dut_model':package['test_run']['dut_model'],
+                           'test_items':list(dict.fromkeys(r['item_label'] for r in package['results']))}
         if policy:overrides={**overrides,"access_policy":policy,"permission_version":policy["permissionVersion"],"policy_hash":policy["policyHash"]}
         try:
             indexed=self.qdrant.write(extraction.text,job,overrides,semantic)
@@ -390,7 +472,7 @@ class V2Pipeline:
             references['Neo4j']=self.knowledge_writer.write((extraction.entities,extraction.relations),source,job)
 
         result=build_result_v2(job,extraction,suffix,path,semantic,indexed["indexId"],indexed["pointCount"],indexed_at,reading_warnings,method,ocr_used)
-        if report:
+        if report and package is not None:
             result['sourceSpecific'].update(testCaseIds=list(dict.fromkeys(r['test_case_id'] for r in package['results'])),
                 testItems=package['results'],measurements=package['measurements'],passFail=package['test_run'].get('overall_result'),
                 evidenceLocations=[{'sheet':m['source_sheet'],'cellRange':m['source_cell_range']} for m in package['measurements']])

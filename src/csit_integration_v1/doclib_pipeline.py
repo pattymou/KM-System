@@ -45,11 +45,12 @@ class DocLibQdrantWriter:
         self.client.delete(self.collection,points_selector=self.flt(fid),wait=True)
         from src.document_intelligence import chunk_understanding
         analysis=job.get('_document_intelligence')
+        egress_meta=job.get('_egress_metadata') if isinstance(job.get('_egress_metadata'),dict) else {}
         points=[PointStruct(id=stable_id("CSIT","DocumentLibraryFile",fid,job["expected_sha256"],"chunk",i),vector=v,
             payload={"content":t,"source_system":"CSIT","source_type":"DocumentLibraryFile","document_file_id":fid,
                 "csit_job_id":str(job["csit_job_id"]),"doc_name":job["original_file_name"],"source_name":job["original_file_name"],
                 "source_ext":Path(job["original_file_name"]).suffix.lower(),"chunk_index":i,**({'document_intelligence':chunk_understanding(analysis,spans[i][0],spans[i][0]+len(t),t)} if analysis else {}),"sha256":job["expected_sha256"],
-                "classification":names,"classification_ids":ids,**browse,**zone_fields("DocumentLibraryFile",names,semantic,text)}) for i,(t,v) in enumerate(zip(chunks,vectors))]
+                "classification":names,"classification_ids":ids,**browse,**zone_fields("DocumentLibraryFile",names,semantic,text),**egress_meta}) for i,(t,v) in enumerate(zip(chunks,vectors))]
         if points:self.client.upsert(collection_name=self.collection,points=points,wait=True)
         return {"collection":self.collection,"pointCount":len(points),"indexId":self.collection+"/"+fid}
     def delete(self,document_file_id):
@@ -76,23 +77,49 @@ class DocLibPipeline:
         # CSIT's declared MIME is advisory here; the extension and the file signature decide.
         if suffix in EXTRA_SUFFIXES:validate_v2_file(path,suffix,job["original_file_name"],s)
         else:validate_file(path,{"file_name":job["original_file_name"],"content_type":FORMAT_MIME[suffix]},s)
+        from src.egress_governance import classify_source_egress, egress_metadata_fields, local_only_egress_scope
+        from contextlib import nullcontext
+        initial_policy=require_processing_policy(job,"DocumentLibraryFile",enforce=True)
+        egress=classify_source_egress(
+            source_type="DocumentLibraryFile",
+            document_id=str(job.get("document_file_id") or ""),
+            access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+            owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+            filename=job.get("original_file_name"),
+        )
         self.repo.phase(job,"Parsing")
-        parsed=self.parser.parse(path,suffix)
-        if suffix==".pdf":parsed,_pdf_ocr_warning,_pdf_ocr_used=pdf_ocr.apply(parsed,path,root)
+        parse_scope=(lambda: local_only_egress_scope("doclib_ingest",sources=[str(job.get("document_file_id") or "")])) if egress["local_only"] else nullcontext
+        with parse_scope():
+            parsed=self.parser.parse(path,suffix)
+            if suffix==".pdf":parsed,_pdf_ocr_warning,_pdf_ocr_used=pdf_ocr.apply(parsed,path,root)
         extraction=normalize(parsed,job,())
+        egress=classify_source_egress(
+            source_type="DocumentLibraryFile",
+            document_id=str(job.get("document_file_id") or ""),
+            access_scope=(initial_policy.get("accessScope") if isinstance(initial_policy,dict) else None),
+            owning_department=(initial_policy.get("owningDepartment") if isinstance(initial_policy,dict) else None),
+            filename=job.get("original_file_name"),
+            content_sample=extraction.text[:4000],
+            existing_local_only=egress["local_only"],
+            existing_egress_policy=egress["egress_policy"],
+        )
+        egress_meta=egress_metadata_fields(egress)
+        job["_egress_metadata"]=egress_meta
         if not extraction.text.strip():raise IntegrationError("EMPTY_EXTRACTION","No text could be extracted from the document")
         semantic=None
         if self.semantic:
             require_processing_policy(job,"DocumentLibraryFile",enforce=True)
             self.repo.phase(job,"Extracting")
-            semantic=self.semantic(extraction.text)
+            sem_scope=(lambda: local_only_egress_scope("doclib_semantic",sources=[str(job.get("document_file_id") or "")])) if egress["local_only"] else nullcontext
+            with sem_scope():
+                semantic=self.semantic(extraction.text)
         from .pipeline import enrich_extraction
         extraction=enrich_extraction(extraction,semantic,job=job)
         job['_document_intelligence']=extraction.intelligence
         self.repo.phase(job,"Storage")
         stored=root/"normalized.json"
         stored.write_text(json.dumps({"documentFileId":str(job["document_file_id"]),"csitJobId":str(job["csit_job_id"]),
-            "parserVersion":PARSER_VERSION,"extraction":extraction.model_dump(mode="json")},ensure_ascii=False,sort_keys=True),encoding="utf-8")
+            "parserVersion":PARSER_VERSION,**egress_meta,"extraction":extraction.model_dump(mode="json")},ensure_ascii=False,sort_keys=True),encoding="utf-8")
         self.repo.phase(job,"Qdrant")
         require_processing_policy(job,"DocumentLibraryFile",enforce=True)
         try:

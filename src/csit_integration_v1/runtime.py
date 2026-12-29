@@ -124,7 +124,7 @@ def worker():
             timescale_connect=(lambda:psycopg.connect(dsn)) if dsn else None,cache_clear=_cache_clear,cache_check=_cache_check)
         from .image_reader import ImageReader
         vision=None
-        if os.getenv("KM_CSIT_VISION_ENABLED")=="1" and os.getenv("KM_CSIT_LLM_BASE_URL"):
+        if os.getenv("KM_CSIT_VISION_ENABLED")=="1":
             from .doclib_llm import describe_image
             vision=describe_image
         images=ImageReader(vision=vision) if os.getenv("KM_CSIT_IMAGES_ENABLED")=="1" else None

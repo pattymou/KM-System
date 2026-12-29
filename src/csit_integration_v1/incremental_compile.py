@@ -59,6 +59,8 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None, *,
     identity and validates the complete stored output rather than trusting a name.
     """
     from src.multimodal_evidence import stage3c_multimodal_enabled, STAGE3C_MULTIMODAL_VERSION
+    from src.egress_governance import classify_source_egress, egress_metadata_fields, local_only_egress_scope
+    from contextlib import nullcontext
     source_policy=authorize(job)
     path=Path(artifact);raw=path.read_bytes();original_digest=hashlib.sha256(raw).hexdigest()
     original=json.loads(raw)
@@ -69,6 +71,17 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None, *,
          'version':int(job.get('version') or 1),
          'source_type':job.get('source_type') or ('DocumentLibraryFile' if job.get('document_file_id') else 'TestReport'),
          'source_entity_id':str(job['source_entity_id']) if job.get('source_entity_id') else None}
+    egress=classify_source_egress(
+        source_type=ref['source_type'],
+        document_id=ref['document_id'],
+        access_scope=(source_policy.get('accessScope') if isinstance(source_policy,dict) else None),
+        owning_department=(source_policy.get('owningDepartment') if isinstance(source_policy,dict) else None),
+        filename=job.get('original_file_name') or job.get('file_name'),
+        content_sample=extraction.text[:4000],
+        existing_local_only=original.get('local_only'),
+        existing_egress_policy=original.get('egress_policy'),
+    )
+    egress_meta=egress_metadata_fields(egress)
     source_digest=job.get('expected_sha256') or job.get('content_sha256')
     if not source_digest or compiled.get('source')!=ref or compiled.get('source_digest')!=source_digest:
         raise ValueError('COMPILE_SOURCE_VERSION_MISMATCH')
@@ -121,30 +134,52 @@ def prepare_revision(artifact, destination, job, authorize, source_file=None, *,
                 render_multimodal_blocks,
                 ScopedMultimodalCache,
             )
-            v_adapter,v_meta=(vision_adapter,vision_meta) if vision_adapter is not None else make_vision_adapter()
-            acl_hash=(source_policy.get('policyHash') if isinstance(source_policy,dict) else None) or _digest(source_policy or ref)
-            mm_cache=ScopedMultimodalCache(directory/'.multimodal-cache')
-            multimodal_evidence=extract_document_multimodal_evidence(
-                source_file=file,
-                native_text=base.text,
-                source_version={**ref,'source_digest':source_digest},
-                vision_adapter=v_adapter,
-                vision_meta=v_meta,
-                budget=multimodal_budget,
-                cache=mm_cache,
-                acl_scope_hash=str(acl_hash),
-            )
+            mm_scope=(lambda: local_only_egress_scope('compile_multimodal',sources=[ref['document_id']])) if egress['local_only'] else nullcontext
+            with mm_scope():
+                v_adapter,v_meta=(vision_adapter,vision_meta) if vision_adapter is not None else (make_vision_adapter(provider='ollama_local') if egress['local_only'] else make_vision_adapter())
+                acl_hash=(source_policy.get('policyHash') if isinstance(source_policy,dict) else None) or _digest(source_policy or ref)
+                mm_cache=ScopedMultimodalCache(directory/'.multimodal-cache')
+                multimodal_evidence=extract_document_multimodal_evidence(
+                    source_file=file,
+                    native_text=base.text,
+                    source_version={**ref,'source_digest':source_digest},
+                    vision_adapter=v_adapter,
+                    vision_meta=v_meta,
+                    budget=multimodal_budget,
+                    cache=mm_cache,
+                    acl_scope_hash=str(acl_hash),
+                )
             merged_text,mm_locs=render_multimodal_blocks(base.text,multimodal_evidence)
             if mm_locs:
                 base=base.model_copy(update={'text':merged_text,'locations':[*base.locations,*mm_locs]})
         if ref['source_type']=='TestReport':
             from .v2_reports import prepare
+            from .errors import IntegrationError
+            from .v2_pipeline import generic_report_ingest_enabled
             bridge={**job,'original_file_name':job.get('original_file_name') or job['file_name'],
                     'source_entity_id':job.get('source_entity_id'),
                     'request_payload':{**job['request_payload'],'occurredAt':job['request_payload'].get('occurredAt') or job['request_payload']['committedAt']}}
-            report_package,base,_=prepare(file,base,bridge,source_policy)
+            try:
+                report_package,base,_=prepare(file,base,bridge,source_policy)
+            except IntegrationError as exc:
+                if exc.code in {'PDF_REPORT_TEMPLATE_UNSUPPORTED','REPORT_TEMPLATE_UNSUPPORTED'} and generic_report_ingest_enabled():
+                    report_package=None
+                else:
+                    raise
+    egress=classify_source_egress(
+        source_type=ref['source_type'],
+        document_id=ref['document_id'],
+        access_scope=(source_policy.get('accessScope') if isinstance(source_policy,dict) else None),
+        owning_department=(source_policy.get('owningDepartment') if isinstance(source_policy,dict) else None),
+        filename=job.get('original_file_name') or job.get('file_name'),
+        content_sample=base.text[:4000],
+        existing_local_only=egress['local_only'],
+        existing_egress_policy=egress['egress_policy'],
+    )
+    egress_meta=egress_metadata_fields(egress)
     updated=enrich_extraction(base,job=job,multimodal_evidence=multimodal_evidence).model_dump(mode='json')
     result={'identity':identity,'revision':revision,'status':'PREPARED','published':False,
+            **egress_meta,
             'previous_compiled':compiled,'extraction':updated,'payload_digest':_digest(updated)}
     if report_package:result.update(reportPackage=report_package,package_digest=_digest(report_package))
     authorize(job)
@@ -337,13 +372,17 @@ class CompilationStores:
         lineage={'sourceSystem':'CSIT','documentId':source['document_id'],'version':source['version'],
                  'sourceType':source['source_type'],'sourceEntityId':source['source_entity_id'],'compilationRevision':revision}
         base={'revision':revision,'verified':True}
+        egress_meta=({'egress_policy':data['egress_policy'],'local_only':bool(data.get('local_only')),
+                      'egress_policy_version':data.get('egress_policy_version')} if 'egress_policy' in data else {})
         if name=='Storage':return {**base,'artifact':artifact,'digest':hashlib.sha256(Path(artifact).read_bytes()).hexdigest()}
-        if name=='Neo4j':return {**base,**self.graph.write((e.entities,e.relations),lineage,job),'source':graph_source(lineage)}
+        if name=='Neo4j':
+            gjob={**job,**({'_egress_metadata':egress_meta} if egress_meta else {})}
+            return {**base,**self.graph.write((e.entities,e.relations),lineage,gjob),'source':graph_source(lineage)}
         if name=='Qdrant':
             # Existing source metadata and ACL remain unchanged. Superseded is
             # deliberate: deployed old readers must ignore the shadow points.
             staged={**job,'_compile_revision':revision,'_document_intelligence':e.intelligence,'_reuse_vectors':self.reuse_vectors}
-            result=self.vector.write(e.text,staged,self.overrides)
+            result=self.vector.write(e.text,staged,{**self.overrides,**egress_meta})
             return {**base,**result}
         if name=='Timescale':
             pkg=self._package(data)
@@ -405,6 +444,8 @@ class CompilationStores:
                     p.get('source_type')!=source['source_type'] or p.get('source_entity_id')!=source['source_entity_id'] or
                     p.get('document_id')!=source['document_id'] or p.get('document_version')!=source['version'] or p.get('sha256')!=data['identity']['source_digest']):
                     raise ValueError('COMPILE_VECTOR_SOURCE_MISMATCH')
+                if data.get('local_only') is True and (p.get('local_only') is not True or p.get('egress_policy')!='local_only'):
+                    raise ValueError('COMPILE_VECTOR_EGRESS_MARKER_MISSING')
                 if analysis and chunk_understanding is not None:
                     start,chunk_text=spans[index]
                     expected_di=chunk_understanding(analysis,start,start+len(chunk_text),chunk_text)

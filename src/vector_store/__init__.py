@@ -50,6 +50,9 @@ class VectorStore:
         self._init_qdrant()
 
     def _configured_model_name(self) -> str:
+        env_model = (os.getenv("KM_CSIT_EMBEDDING_MODEL") or "").strip()
+        if env_model:
+            return env_model
         config_path = Path(__file__).parent.parent.parent / "config" / "config.yaml"
         if config_path.exists():
             try:
@@ -65,8 +68,12 @@ class VectorStore:
         try:
             from sentence_transformers import SentenceTransformer
             logger.info(f"載入 embedding 模型: {self.model_name}")
-            # 使用 CPU 避免 CUDA fork 問題
-            self.model = SentenceTransformer(self.model_name, device='cpu')
+            offline = any(
+                os.getenv(k, "").strip().lower() in {"1", "true", "yes", "on"}
+                for k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "KM_EMBEDDING_LOCAL_ONLY")
+            ) or Path(self.model_name).is_dir()
+            # 使用 CPU 避免 CUDA fork 問題; 離線/本機限定時禁止外部下載
+            self.model = SentenceTransformer(self.model_name, device='cpu', local_files_only=offline)
             self.vector_dim = int(self.model.get_sentence_embedding_dimension())
             try:
                 self.embedding_runtime_version = importlib_metadata.version("sentence-transformers")

@@ -229,6 +229,9 @@ def make_vision_adapter(
         return call_ollama, {"provider": "ollama_local", "model": mdl, "local_only": True}
 
     if prov == "openai_approved":
+        from .egress_governance import assert_egress_allowed, is_local_only_scope, EgressPolicyViolation
+        if is_local_only_scope():
+            raise EgressPolicyViolation("KM_EXTERNAL_EGRESS_BLOCKED")
         ext_ok = (
             allow_external
             if allow_external is not None
@@ -237,12 +240,14 @@ def make_vision_adapter(
         if not ext_ok:
             raise ValueError("STAGE3C_EXTERNAL_VISION_NOT_AUTHORIZED")
         url = (base_url or os.getenv("KM_STAGE3C_VISION_BASE_URL") or os.getenv("KM_CSIT_LLM_BASE_URL", "")).rstrip("/")
+        assert_egress_allowed(url, provider="openai_approved", operation="vision")
         mdl = (model or os.getenv("KM_STAGE3C_VISION_MODEL") or os.getenv("KM_CSIT_LLM_MODEL", "")).strip()
         kfile = api_key_file or os.getenv("KM_CSIT_LLM_API_KEY_FILE", "")
         if not url or not mdl or not kfile or not Path(kfile).is_file():
             raise ValueError("STAGE3C_APPROVED_VISION_CONFIG_INCOMPLETE")
 
         def call_openai(png_bytes: bytes) -> VisionCallResult:
+            assert_egress_allowed(url, provider="openai_approved", operation="vision")
             t0 = time.monotonic()
             key = Path(kfile).read_text(encoding="utf-8").strip()
             uri = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")

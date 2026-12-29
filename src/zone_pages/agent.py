@@ -747,12 +747,15 @@ class _GeneralStreamEmitter:
 
 
 class ZoneAgent:
-    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None, timescale_trends: Callable | None = None):
+    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None, timescale_trends: Callable | None = None, *, local_complete: Callable[[list[dict]], str] | None = None, conversation_tainted: bool = False, mark_tainted: Callable[[str], None] | None = None):
         self.catalog, self.complete, self.clock, self.stats = catalog, complete, clock, stats   # stats: zone_pages.stats.ReportStats, for the zones that hold test reports
         self.graph_search = graph_search
         self.metadata_search = metadata_search
         self.planner_complete = planner_complete
         self.timescale_trends = timescale_trends
+        self.local_complete = local_complete
+        self.conversation_tainted = bool(conversation_tainted)
+        self.mark_tainted = mark_tainted
         from datetime import datetime, timezone
         self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
 
@@ -769,8 +772,9 @@ class ZoneAgent:
             emit({'type':'delta','text':text})
         return result
 
-    def _general(self,task_id,owner,question,plan,executor,started,emit,discarded_passages=(),allow_stream=False):
+    def _general(self,task_id,owner,question,plan,executor,started,emit,discarded_passages=(),allow_stream=False,complete_fn=None):
         import os
+        active_complete = self.complete if complete_fn is None else complete_fn
         prompt="""你回答公開的一般技術知識。只能回答下列已通過伺服器檢查的公開技術問題。
 不得回答公司文件、部門報告、公司測試數值、設備狀態、預約或案件進度；不得聲稱查過 KM 文件。
 不使用文件引用、頁碼、來源名稱、網址或 [S] 編號。不猜當前日期；需要時採提供的系統時間。
@@ -786,7 +790,7 @@ class ZoneAgent:
         plan['reasoning_effort']=effort
         emit({'type':'tool','label':'生成一般技術回答'})
         access=current_access()
-        stream_fn=getattr(self.complete,'stream',None) if getattr(self.complete,'_km_supports_stream',None) is True else None
+        stream_fn=getattr(active_complete,'stream',None) if getattr(active_complete,'_km_supports_stream',None) is True else None
         stream_enabled=os.getenv('KM_GENERAL_STREAMING_ENABLED','1').strip().lower() not in {'0','false','off','no'}
         can_stream=(allow_stream and stream_enabled and callable(stream_fn)
                     and not discarded_passages and not plan.get('mixed') and not plan.get('denied')
@@ -808,7 +812,7 @@ class ZoneAgent:
                 streamed=True
         else:
             with reasoning_effort(effort):
-                reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:self.complete(messages))
+                reply=executor.call('general_knowledge',{'query':plan['public_question']},lambda:active_complete(messages))
         main,raw_followups=split_followups(reply)
         if not main.strip():
             if streamed:
@@ -885,9 +889,10 @@ class ZoneAgent:
 
 
     @measured('citation_repair')
-    def _repair_citations(self, reply, passages, messages, budget, task_id=None, emit=None):
+    def _repair_citations(self, reply, passages, messages, budget, task_id=None, emit=None, complete_fn=None):
         """One optional correction, inside the existing model/time/input budgets."""
         from ..web_api.openai_compatible_client import RagBudgetExceeded, StreamCancelled
+        active_complete = self.complete if complete_fn is None else complete_fn
         form_slot=re.compile(r'\|[ \t]*(?:—|待填|□|☐)[ \t]*(?=\|)')
         if emit is not None:emit({'type':'tool','label':'驗證引用與數值'})
         checked=citation_check(reply,passages)
@@ -1003,12 +1008,14 @@ class ZoneAgent:
             repair_effort=select_reasoning_effort({},{'mode':'analysis','formula_detail':False},repair=True)
             diagnostic['reasoning_effort']=repair_effort
             with budget.completion_window(),stage('citation_repair_model'),access.egress_verified(),reasoning_effort(repair_effort):
-                candidate=self.complete(correction)
+                candidate=active_complete(correction)
             budget.check();access.revalidate()
         except (AccessDenied,StreamCancelled):raise
         except RagBudgetExceeded:
             return incomplete('skipped_budget')
-        except RuntimeError:
+        except RuntimeError as exc:
+            from ..egress_governance import EgressPolicyViolation
+            if isinstance(exc, EgressPolicyViolation):raise
             return incomplete('unavailable')
         candidate=re.sub(r'^\s*MODE:SOURCES\s*','',candidate or '')
         if local:
@@ -1073,9 +1080,55 @@ class ZoneAgent:
         asked=((previous.get('_retrieval_question') or previous['question'])[:1000]+'\n接續問題：'+question) if previous else question
         from .planning import response_strategy
         from ..keeper import routing
+        from ..egress_governance import (
+            EGRESS_CLOUD_ALLOWED,
+            EGRESS_LOCAL_ONLY,
+            local_only_egress_scope,
+            record_is_local_only,
+            requires_pre_retrieval_local_scope,
+        )
+        from contextlib import nullcontext
         config=routing._config()
         current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
-        plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else self.planner_complete,now=self.wall_clock(),attachments=bool(file_records),current_zone=current)
+        pre_local, pre_reasons = requires_pre_retrieval_local_scope(
+            question=question,
+            zone_names=zone_names,
+            zone_id=current,
+            catalog=self.catalog,
+            history=trusted_history or history,
+            previous=trusted_previous or previous,
+            conversation_tainted=self.conversation_tainted,
+            file_records=file_records,
+        )
+        local_only_active = bool(pre_local)
+        egress_reasons = list(pre_reasons)
+        def _activate_local(reason: str) -> None:
+            nonlocal local_only_active
+            local_only_active = True
+            if reason and reason not in egress_reasons:
+                egress_reasons.append(reason)
+            if self.mark_tainted is not None:
+                self.mark_tainted(reason)
+        if local_only_active and self.mark_tainted is not None:
+            self.mark_tainted(','.join(egress_reasons) or 'pre_retrieval_local_only')
+        def _stamp(res: dict[str, Any]) -> dict[str, Any]:
+            res['egress_policy'] = EGRESS_LOCAL_ONLY if local_only_active else EGRESS_CLOUD_ALLOWED
+            res['local_only'] = bool(local_only_active)
+            if egress_reasons:
+                res['egress_reasons'] = list(dict.fromkeys(egress_reasons))
+            return res
+        def _local_unavailable(plan_obj, exec_obj):
+            res = self._simple(
+                task_id, owner, question, plan_obj, exec_obj,
+                '本題涉及僅限本機處理之受保護資料，目前本機 AI 模型暫無法使用；依零外傳安全政策已停止外部模型呼叫。',
+                'status', 'local_only_model_unavailable', started, emit,
+            )
+            res['generation_status'] = 'unavailable'
+            return _stamp(res)
+        active_planner = None if local_only_active else self.planner_complete
+        active_stats = None if local_only_active else self.stats
+        active_complete = self.local_complete if local_only_active else self.complete
+        plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else active_planner,now=self.wall_clock(),attachments=bool(file_records),current_zone=current)
         plan['response_strategy']=response_strategy(question)
         definition=bool(re.search(r'定義|原理|概念|是什麼|\b(?:definition|principle|what is)\b',question,re.I))
         product_zone='產品驗證專區' in [zone_label,*zone_names]
@@ -1112,7 +1165,7 @@ class ZoneAgent:
                     document_refs={json.dumps(c['source_reference'],sort_keys=True) for c in previous.get('citations',[]) if c.get('source_reference')}
         executor=ToolExecutor(plan,budget)
         if plan['denied'] and not plan['mixed']:
-            return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
+            return _stamp(self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit))
         if current and access.permissions is not None and not document_followup:
             decision=routing.route(asked if intent!='none' else question,None,
                 allowed_zone_ids=access.permissions.zones,external=access.permissions.external,product_context=intent!='none')
@@ -1134,45 +1187,51 @@ class ZoneAgent:
                 if intent!='none':text+='產品數據可依相關、已授權且可追溯的資料回答；模擬結果須明確標示，正式驗收及放行另需相應原始證據。'
                 result=self._simple(task_id,owner,question,plan,executor,text,'zone_guidance','zone_guidance',started,emit)
                 result['navigation']={'zone_ids':[z['id'] for z in choices],'question':question[:routing.MAX_QUESTION]}
-                return result
+                return _stamp(result)
             elif decision['intent']=='denied':
-                return self._simple(task_id,owner,question,plan,executor,decision['answer'],'status','denied',started,emit)
+                return _stamp(self._simple(task_id,owner,question,plan,executor,decision['answer'],'status','denied',started,emit))
         if with_graph and plan['strategy'] not in {'live_business','system_time'}:
             plan['graph']=True
             if 'neo4j' not in plan['tools']:plan['tools'].append('neo4j')
         emit({'type':'tool','label':'規劃查詢：'+'、'.join(plan['tools'])})
         budget.check()
         if plan['denied'] and not plan['mixed']:
-            return self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit)
-        if plan['denied'] and plan['mixed'] and plan['general_allowed'] and self.complete is not None:
-            return self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=False)
-        if not document_followup and not file_records and plan.get('general_only') and plan['general_allowed'] and self.complete is not None:
-            return self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not history and not previous and not plan['mixed'] and not plan['denied']))
+            return _stamp(self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit))
+        if plan['denied'] and plan['mixed'] and plan['general_allowed'] and active_complete is not None:
+            scope_cm=(lambda: local_only_egress_scope('general_mixed',sources=egress_reasons)) if local_only_active else nullcontext
+            with scope_cm():
+                return _stamp(self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=False,complete_fn=active_complete))
+        if not document_followup and not file_records and plan.get('general_only') and plan['general_allowed'] and active_complete is not None:
+            scope_cm=(lambda: local_only_egress_scope('general_local',sources=egress_reasons)) if local_only_active else nullcontext
+            with scope_cm():
+                return _stamp(self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not local_only_active and not history and not previous and not plan['mixed'] and not plan['denied']),complete_fn=active_complete))
+        if not document_followup and not file_records and plan.get('general_only') and plan['general_allowed'] and local_only_active and active_complete is None:
+            return _local_unavailable(plan,executor)
         if plan['strategy']=='system_time':
             value=executor.call('system_time',{},lambda:plan['time_context'])
             resolved=value['date_start'] or value['now'][:10]
             text='依伺服器 Asia/Taipei 時間，'+(value['relative_text']+'是 ' if value['relative_text'] else '目前日期時間為 ')+ (resolved if value['date_start'] else value['now'])+'。'
-            return self._simple(task_id,owner,question,plan,executor,text,'system_time','ok',started,emit)
+            return _stamp(self._simple(task_id,owner,question,plan,executor,text,'system_time','ok',started,emit))
         if plan['strategy']=='live_business':
             if plan['operation']!='equipment_live_status':
                 text=plan['capability_limitation'] or '此即時業務能力尚未接入 KM，無法確認。'
                 if plan['time_context']['date_start']:text+='\n已解析日期：'+plan['time_context']['date_start']+'（Asia/Taipei）。'
-                return self._simple(task_id,owner,question,plan,executor,text,'status','capability_unavailable',started,emit)
+                return _stamp(self._simple(task_id,owner,question,plan,executor,text,'status','capability_unavailable',started,emit))
             from .tools import equipment_lookup
             value=equipment_lookup(plan,executor)
             result=self._simple(task_id,owner,question,plan,executor,value['answer'],'live_api' if value['items'] else 'status',value['status'],started,emit)
             result['live_result']={'status':value['status'],'items':value['items'],'results':value.get('results',[])}
-            return result
+            return _stamp(result)
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
-        consult = executor.call('timescale',{'query':asked},lambda:self.stats.consult(asked, [])) if plan['numeric'] and self.stats is not None and self.complete is not None else None
+        consult = executor.call('timescale',{'query':asked},lambda:active_stats.consult(asked, [])) if plan['numeric'] and active_stats is not None and active_complete is not None else None
         if consult and consult['ask'] and intent!='none':consult=None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             result=self._ask(task_id,question,owner,consult['ask'],started,emit)
             result.update(_authority_zone=zone_label,query_plan=plan,time_context=plan['time_context'],tool_results=executor.events,_authority_passages=[])
             result['grounding']=evidence_state('not_applicable')
             result['generation_status']='not_requested'
-            return result
+            return _stamp(result)
         trace = []
         rankings=[];retrieval=[]
         from .relevance import identifiers_match,model_identifiers,document_name
@@ -1235,6 +1294,8 @@ class ZoneAgent:
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"], '_source_key':h['doc']['_source_key'],
                      '_document_intelligence': h['chunk'].get('document_intelligence'),
+                     'local_only': h['doc'].get('local_only') if h['doc'].get('local_only') is not None else h['chunk'].get('local_only'),
+                     'egress_policy': h['doc'].get('egress_policy') or h['chunk'].get('egress_policy'),
                      'evidence_kind':'document_fact','document_type':h['doc'].get('document_type'),'source_reference':__import__('dataclasses').asdict(access.references[(h['doc']['_source_key'],h['doc']['revision_id'])])} for h in hits]
         compiled_used=0
         from ..document_intelligence import compiled_chunk, compiled_properties
@@ -1300,9 +1361,9 @@ class ZoneAgent:
             eligible=[p for p in passages if original_report(p)]
             formal_evidence_missing=len(eligible)<len(passages)
             if not passages:
-                return self._simple(task_id,owner,question,plan,executor,
+                return _stamp(self._simple(task_id,owner,question,plan,executor,
                     '目前獲授權範圍未取得可用於此項產品驗收的原始測試報告。技術指南或模擬樣本不能代替實測與正式驗收證據；請補充可授權的產品原始報告、測試條件及適用門檻。',
-                    'insufficient_evidence','original_product_report_required',started,emit)
+                    'insufficient_evidence','original_product_report_required',started,emit))
         # A declared threshold is a calculation input, not a document measurement.
         # Never use the rest of the user's question as numerical evidence.
         from .planning import threshold_conditions
@@ -1314,16 +1375,27 @@ class ZoneAgent:
                 passages.append({'source':'本輪使用者指定門檻（非文件證據）','revision_id':'user-condition:'+task_id,
                     'location_label':'本輪明示條件','publisher':'本輪使用者條件','analysis_eligible':False,
                     'evidence_kind':'user_condition','source_reference':None,'content':'\n'.join(conditions)})
-        if passages and plan['general_allowed'] and not plan['mixed'] and self.complete is not None and budget.calls<2 and not _has_applicable_public_evidence(question,passages):
+        # Post-retrieval / mixed-query taint escalation: if ANY retrieved passage, graph item,
+        # or turn is local_only, escalate the entire turn and conversation to strict local-only.
+        if not local_only_active and (any(record_is_local_only(p) for p in passages) or any(record_is_local_only(g) for g in graph)):
+            _activate_local('retrieved_local_only_source')
+            active_complete = self.local_complete
+        if passages and plan['general_allowed'] and not plan['mixed'] and active_complete is not None and budget.calls<2 and not _has_applicable_public_evidence(question,passages):
             retrieval.append({'status':'insufficient_for_answer_general_mode'})
-            result=self._general(task_id,owner,question,plan,executor,started,emit,discarded_passages=passages)
+            scope_cm=(lambda: local_only_egress_scope('general_fallback',sources=egress_reasons)) if local_only_active else nullcontext
+            with scope_cm():
+                result=self._general(task_id,owner,question,plan,executor,started,emit,discarded_passages=passages,allow_stream=False,complete_fn=active_complete)
             result['retrieval']=retrieval
             result['_authority_sources']=list(access.dependencies)
-            return result
-        if not passages and plan['general_allowed'] and self.complete is not None and budget.calls<2:
-            result=self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not document_followup and not file_records and not history and not previous and not plan['mixed'] and not plan['denied']))
+            return _stamp(result)
+        if not passages and plan['general_allowed'] and active_complete is not None and budget.calls<2:
+            scope_cm=(lambda: local_only_egress_scope('general_no_passages',sources=egress_reasons)) if local_only_active else nullcontext
+            with scope_cm():
+                result=self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not local_only_active and not document_followup and not file_records and not history and not previous and not plan['mixed'] and not plan['denied']),complete_fn=active_complete)
             result['retrieval']=retrieval
-            return result
+            return _stamp(result)
+        if not passages and plan['general_allowed'] and local_only_active and active_complete is None:
+            return _local_unavailable(plan,executor)
         stage3d_bundle = None
         from .stage3d import stage3d_enabled_for_access, should_activate_stage3d, rerank_engineering_passages, build_stage3d_bundle, timescale_trend_passage, tag_cross_domain_passages
         stage3d_on, stage3d_mode = stage3d_enabled_for_access(access)
@@ -1386,8 +1458,10 @@ class ZoneAgent:
         fact=extract_fact(asked,passages) if intent!='threshold' and not history and not file_records and not consult and not plan['graph'] else None
         generated=False;general_generated=False;citation_repair=None
         invalid_refs=[]
-        direct_answer=plan['direct'] or self.complete is None or budget.calls>=2 or formal_evidence_missing
+        direct_answer=plan['direct'] or (active_complete is None and not local_only_active) or budget.calls>=2 or formal_evidence_missing
         if formal_evidence_missing:fact=None
+        if local_only_active and active_complete is None and passages and not fact and not direct_answer:
+            return _local_unavailable(plan,executor)
         if fact:
             access.revalidate()
             main=fact['answer'];n=fact['candidates'][0]['index']+1;p=passages[n-1]
@@ -1395,7 +1469,7 @@ class ZoneAgent:
         elif direct_answer and passages:
             main='\n\n'.join('[S'+str(i)+'] '+p['content'][:p.get('limit',MAX_PASSAGE_CHARS)] for i,p in enumerate(passages[:4],1))
             cited=[{'ref':'S'+str(i),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':p.get('evidence_kind','document_fact'),'source_reference':p.get('source_reference')} for i,p in enumerate(passages[:4],1)]
-        elif passages and self.complete is not None:
+        elif passages and active_complete is not None:
             emit({"type": "tool", "label": "讀取引用段落"})
             trace.append({"tool": "read_chunks"})
             budget.check()
@@ -1410,19 +1484,21 @@ class ZoneAgent:
             from ..web_api.openai_compatible_client import reasoning_effort
             effort=select_reasoning_effort(plan,plan['response_strategy'],passages=passages,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,has_history=bool(previous or history),intent=intent,question=question)
             plan['reasoning_effort']=effort
-            with stage('answer_generation'), access.egress_verified(), reasoning_effort(effort):
-                reply = self.complete(messages)
-            general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
-            if public_fallback and general_header:
-                general_generated=True
-                reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
-                reply=re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*','',reply)
-                reply=_strip_general_retrieval_leak(reply,question,passages)
-                retrieval.append({'status':'insufficient_for_answer_general_mode'})
-            else:
-                reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
-                reply,citation_repair=self._repair_citations(reply,passages,messages,budget,task_id=task_id,emit=emit)
-                trace.append({'tool':'check_citations','status':citation_repair['status'],'attempted':citation_repair['attempted']})
+            gen_scope=(lambda: local_only_egress_scope('answer_generation',sources=egress_reasons)) if local_only_active else nullcontext
+            with gen_scope():
+                with stage('answer_generation'), access.egress_verified(), reasoning_effort(effort):
+                    reply = active_complete(messages)
+                general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
+                if public_fallback and general_header:
+                    general_generated=True
+                    reply=REF.sub('',re.sub(r'^\s*MODE:GENERAL\s*','',reply))
+                    reply=re.sub(r'^\s*模型一般知識，未經KM文件驗證[。.\s]*','',reply)
+                    reply=_strip_general_retrieval_leak(reply,question,passages)
+                    retrieval.append({'status':'insufficient_for_answer_general_mode'})
+                else:
+                    reply=re.sub(r'^\s*MODE:SOURCES\s*','',reply)
+                    reply,citation_repair=self._repair_citations(reply,passages,messages,budget,task_id=task_id,emit=emit,complete_fn=active_complete)
+                    trace.append({'tool':'check_citations','status':citation_repair['status'],'attempted':citation_repair['attempted']})
             budget.check()
             generated=True
             main, followups = split_followups(reply)
@@ -1466,8 +1542,8 @@ class ZoneAgent:
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
                   "citation_warnings":[*("無法驗證引用 S"+n for n in invalid_refs), *("回答引用與清單不一致："+ref for ref in missing_citation_refs)],
                   "citation_consistency": citation_consistency,
-                  "generation_status":"completed" if generated else "unavailable" if self.complete is None else "not_requested",
-                  "stop_reason": "model_unavailable_quotes" if self.complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited},source_identities(passages)) if passages else evidence_state("not_applicable"),
+                  "generation_status":"completed" if generated else "unavailable" if active_complete is None else "not_requested",
+                  "stop_reason": "model_unavailable_quotes" if active_complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited},source_identities(passages)) if passages else evidence_state("not_applicable"),
                   "extension": {"related": "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}
@@ -1495,4 +1571,4 @@ class ZoneAgent:
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):
             emit({"type": "delta", "text": main[i:i + 24]})
-        return result
+        return _stamp(result)

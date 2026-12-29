@@ -69,10 +69,13 @@ def store_scope(connect, document_id, version):
 
 def ready(references):
     if not isinstance(references,dict) or not STORES <= references.keys() or not all(isinstance(references[k],dict) for k in STORES):return False
+    ts=references['Timescale']
+    ts_ok=((ts.get('table')=='km_test.test_run' and bool(ts.get('testRunId'))) or
+           (ts.get('status')=='generic_non_registered_template' and ts.get('rows')==0))
     return (isinstance(references['Storage'].get('artifact'),str) and bool(references['Storage']['artifact'])
             and type(references['Qdrant'].get('pointCount')) is int and references['Qdrant']['pointCount']>0
             and bool(references['Qdrant'].get('indexId')) and bool(references['Neo4j'].get('entityIds'))
-            and references['Timescale'].get('table')=='km_test.test_run' and bool(references['Timescale'].get('testRunId')))
+            and ts_ok)
 
 
 class ReportPublication:

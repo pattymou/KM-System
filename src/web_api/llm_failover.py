@@ -22,6 +22,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from ..egress_governance import EgressPolicyViolation
 from ..knowledge_access import AccessDenied
 from .openai_compatible_client import OpenAICompatibleClient, StreamInterrupted, RagBudgetExceeded
 
@@ -77,7 +78,7 @@ class FailoverClient:
         for client, is_backup in order:
             try:
                 result = call(client, is_backup)
-            except (StreamInterrupted, RagBudgetExceeded, AccessDenied):
+            except (StreamInterrupted, RagBudgetExceeded, AccessDenied, EgressPolicyViolation):
                 raise
             except Exception as exc:  # noqa: BLE001 - any failure of one tier moves on to the next
                 last = exc

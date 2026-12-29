@@ -91,6 +91,10 @@ def openai_describer(settings: DescriberSettings) -> Callable[[bytes, str], str]
     extra = {"reasoning_effort": settings.reasoning_effort} if settings.reasoning_effort else {}
 
     def describe(data: bytes, extension: str) -> str:
+        from ..egress_governance import assert_egress_allowed, is_local_only_scope, local_ollama_vision
+        if is_local_only_scope():
+            return local_ollama_vision(data, PROMPT, timeout=settings.timeout_seconds, keep_alive=0)
+        assert_egress_allowed(settings.base_url, provider="wifi8_image_describer", operation="vision")
         url = f"data:{IMAGE_TYPES[extension]};base64,{base64.b64encode(data).decode('ascii')}"
         response = client.chat.completions.create(messages=[{"role": "user", "content": [
             {"type": "text", "text": PROMPT}, {"type": "image_url", "image_url": {"url": url}}]}], temperature=0, **extra)

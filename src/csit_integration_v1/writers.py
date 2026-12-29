@@ -65,19 +65,26 @@ class Neo4jWriter:
         source=graph_source(lineage)
         ids={e.key:stable_id(source,"entity",e.key) for e in entities}
         encoded=json.dumps(lineage,ensure_ascii=False,sort_keys=True)
+        egress=job.get("_egress_metadata") if isinstance(job,dict) else None
+        egress_policy=egress.get("egress_policy") if isinstance(egress,dict) else None
+        local_only=bool(egress.get("local_only")) if isinstance(egress,dict) else None
         def write(tx):
             tx.run(self.query('MATCH (n) WHERE (n:CsitKnowledgeEntity OR n:CsitKnowledgeRelation) AND n.sourceVersion=$source DETACH DELETE n'),source=source).consume()
             # Unique node/relation-identity-node constraints are provisioned by explicit management migration.
             for e in entities:
                 tx.run(self.query("""MERGE (e:CsitKnowledgeEntity {id:$id})
-                 SET e.kind=$kind,e.name=$name,e.sourceVersion=$source,e.lineage=$lineage,e.evidence=$evidence"""),
-                 id=ids[e.key],kind=e.kind,name=e.name,source=source,lineage=encoded,evidence=json.dumps(e.evidence,ensure_ascii=False) if e.evidence else None).consume()
+                 SET e.kind=$kind,e.name=$name,e.sourceVersion=$source,e.lineage=$lineage,e.evidence=$evidence,
+                     e.egressPolicy=coalesce($egress_policy,e.egressPolicy),e.localOnly=coalesce($local_only,e.localOnly)"""),
+                 id=ids[e.key],kind=e.kind,name=e.name,source=source,lineage=encoded,evidence=json.dumps(e.evidence,ensure_ascii=False) if e.evidence else None,
+                 egress_policy=egress_policy,local_only=local_only).consume()
             for r in relations:
                 key=stable_id(source,"relation",r.source,r.kind,r.target)
                 tx.run(self.query("""MATCH (a:CsitKnowledgeEntity {id:$a}),(b:CsitKnowledgeEntity {id:$b})
-                 MERGE (r:CsitKnowledgeRelation {id:$id}) SET r.kind=$kind,r.sourceVersion=$source,r.lineage=$lineage,r.evidence=$evidence
+                 MERGE (r:CsitKnowledgeRelation {id:$id}) SET r.kind=$kind,r.sourceVersion=$source,r.lineage=$lineage,r.evidence=$evidence,
+                     r.egressPolicy=coalesce($egress_policy,r.egressPolicy),r.localOnly=coalesce($local_only,r.localOnly)
                  MERGE (a)-[:CSIT_RELATION_SOURCE]->(r) MERGE (r)-[:CSIT_RELATION_TARGET]->(b)"""),
-                 a=ids[r.source],b=ids[r.target],id=key,kind=r.kind,source=source,lineage=encoded,evidence=json.dumps(r.evidence,ensure_ascii=False) if r.evidence else None).consume()
+                 a=ids[r.source],b=ids[r.target],id=key,kind=r.kind,source=source,lineage=encoded,evidence=json.dumps(r.evidence,ensure_ascii=False) if r.evidence else None,
+                 egress_policy=egress_policy,local_only=local_only).consume()
         with self.driver.session(database=self.database) as session:
             constraints=list(session.run("SHOW CONSTRAINTS YIELD name RETURN name"))
             names={r["name"] for r in constraints}
