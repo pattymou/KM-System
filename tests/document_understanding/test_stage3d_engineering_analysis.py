@@ -467,6 +467,17 @@ class Stage3DEngineeringAnalysisTests(unittest.TestCase):
         self.assertIn("Wi-Fi 專屬文件", tagged[1]["cross_domain_warning"])
         self.assertNotIn("cross_domain_warning", tagged[0])
 
+    def test_priority_subheadings_not_pruned_while_factual_headings_still_checked(self):
+        from src.zone_pages.agent import citation_check
+        passages = [{"source": "5G NR 指南", "original_file_name": "nr.pdf", "content": "DEV-A100 DL 850 Mbps"}]
+        ok_md = "### P1：固定測試條件與工具驗證\n- DEV-A100 的 DL 為 850 Mbps。[S1]"
+        rep_ok = citation_check(ok_md, passages)
+        self.assertEqual(rep_ok["status"], "source_referenced", rep_ok["flagged"])
+
+        bad_md = "### DEV-A100 實測為 999 Mbps\n- DEV-A100 的 DL 為 850 Mbps。[S1]"
+        rep_bad = citation_check(bad_md, passages)
+        self.assertEqual(rep_bad["status"], "insufficient")
+
 
 if __name__ == "__main__":
     unittest.main()
