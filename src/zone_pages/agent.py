@@ -473,12 +473,18 @@ def source_identities(passages):
     return {'S'+str(i):[p.get('source',''),p.get('original_file_name','')] for i,p in enumerate(passages,1)}
 
 
-def citation_check(reply, passages):
-    main,_=split_followups(reply)
-    sources={'S'+str(i):passage_evidence(p) for i,p in enumerate(passages,1)}
-    source_extra_pairs: dict[str, list[tuple[str, str]]] = {}
+def _verified_passage_grounding_inputs(passages, *, use_evidence: bool = True, refs: list[str] | None = None):
+    """Build per-source text and verified Stage 3B/3C evidence maps for grounding & citation_check."""
     from ..document_intelligence import compiled_structured_evidence, compiled_multimodal_evidence
+    allowed = set(refs) if refs is not None else None
+    sources: dict[str, str] = {}
+    source_extra_pairs: dict[str, list[tuple[str, str]]] = {}
     for i, p in enumerate(passages, 1):
+        key = 'S' + str(i)
+        if allowed is not None and key not in allowed:
+            continue
+        base_text = passage_evidence(p) if use_evidence else str(p.get('content') or '')
+        sources[key] = base_text
         if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
             continue
         di = p.get('document_intelligence') or p.get('_document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
@@ -488,13 +494,13 @@ def citation_check(reply, passages):
         source_ref = p.get('source_reference')
         if not isinstance(source_ref, dict):
             continue
-        key = 'S' + str(i)
         se_items = compiled_structured_evidence(di, content, source_ref, include_unresolved=False, allow_stage3d_trial=True) or []
         if se_items:
-            verified_pairs = []
-            for rec in se_items:
-                if rec.get('status') == 'resolved' and rec.get('value') not in (None, '') and rec.get('unit'):
-                    verified_pairs.append((str(rec['value']), str(rec['unit'])))
+            verified_pairs = [
+                (str(rec['value']), str(rec['unit']))
+                for rec in se_items
+                if rec.get('status') == 'resolved' and rec.get('value') not in (None, '') and rec.get('unit')
+            ]
             if verified_pairs:
                 source_extra_pairs[key] = verified_pairs
         mm_items = compiled_multimodal_evidence(di, content, source_ref, include_unresolved=False, allow_stage3d_trial=True) or []
@@ -516,6 +522,12 @@ def citation_check(reply, passages):
                     mm_lines.append(joined)
             if mm_lines:
                 sources[key] = sources[key] + '\n' + '\n'.join(mm_lines)
+    return sources, source_extra_pairs
+
+
+def citation_check(reply, passages):
+    main,_=split_followups(reply)
+    sources, source_extra_pairs = _verified_passage_grounding_inputs(passages, use_evidence=True)
     checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources,source_identities(passages),source_extra_pairs=source_extra_pairs or None)
     invalid=list(dict.fromkeys(n for n in REF.findall(main) if 'S'+n not in sources))
     if invalid:
@@ -1610,8 +1622,13 @@ class ZoneAgent:
             plan['reasoning_effort']=effort
             gen_scope=(lambda: local_only_egress_scope('answer_generation',sources=egress_reasons)) if local_only_active else nullcontext
             with gen_scope():
-                with stage('answer_generation'), access.egress_verified(), reasoning_effort(effort):
-                    reply = active_complete(messages)
+                try:
+                    with stage('answer_generation'), access.egress_verified(), reasoning_effort(effort):
+                        reply = active_complete(messages)
+                except RuntimeError as exc:
+                    if local_only_active and 'KM_LOCAL_MODEL_UNAVAILABLE' in str(exc):
+                        return _local_unavailable(plan, executor)
+                    raise
                 general_header=re.match(r'^\s*(?:MODE:GENERAL|[* ]*模型一般知識|以下為[* ]*一般[^。\n]{0,30}(?:非|不是)企業文件)',reply or '')
                 if public_fallback and general_header:
                     general_generated=True
@@ -1656,6 +1673,9 @@ class ZoneAgent:
         access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
         followups=novel_followups(followups,question,history+([previous] if previous else []),answer=main,evidence=None if general_generated else passages)
         if general_generated:followups=[f for f in followups if not re.search(r'\[S\d+\]|《[^》]+》',f)]
+        cited_sources, cited_extra_pairs = _verified_passage_grounding_inputs(
+            passages, use_evidence=bool(generated), refs=[c['ref'] for c in cited]
+        ) if passages and not general_generated else ({}, {})
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   '_retrieval_question':asked[:2000],
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
@@ -1667,7 +1687,7 @@ class ZoneAgent:
                   "citation_warnings":[*("無法驗證引用 S"+n for n in invalid_refs), *("回答引用與清單不一致："+ref for ref in missing_citation_refs)],
                   "citation_consistency": citation_consistency,
                   "generation_status":"completed" if generated else "unavailable" if active_complete is None else "not_requested",
-                  "stop_reason": "model_unavailable_quotes" if active_complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), {c['ref']:(passage_evidence(passages[int(c['ref'][1:])-1]) if generated else passages[int(c['ref'][1:])-1]['content']) for c in cited},source_identities(passages)) if passages else evidence_state("not_applicable"),
+                  "stop_reason": "model_unavailable_quotes" if active_complete is None and passages else "end_turn（完成）", "trace": trace, "grounding": evidence_state("model_general_knowledge",main) if general_generated else grounding(main, text, len(docs), sum(1 for c in docs if c["analysis_eligible"]), cited_sources, source_identities(passages), source_extra_pairs=cited_extra_pairs or None) if passages else evidence_state("not_applicable"),
                   "extension": {"related": "", "followups": followups},
                   "elapsed_ms": int((self.clock() - started) * 1000)}
         result['grounding']['evidence_types']={kind:sum(p.get('evidence_kind')==kind for p in passages if any(c['ref']=='S'+str(passages.index(p)+1) for c in cited)) for kind in ('document_fact','database_calculation','graph_association','metadata_record','user_condition')}

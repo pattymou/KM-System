@@ -436,11 +436,12 @@ def local_ollama_complete(
         raise StreamCancelled("查詢已取消")
 
     budget = _rag_budget.get() if _rag_budget is not None else None
-    env_max = int(os.getenv("KM_LOCAL_TEXT_MAX_TOKENS", "1280"))
+    env_max = int(os.getenv("KM_LOCAL_TEXT_MAX_TOKENS", "960"))
     chosen_max = min(int(max_tokens), env_max) if max_tokens is not None else env_max
     req_timeout = float(timeout or os.getenv("KM_LOCAL_TEXT_TIMEOUT", "180"))
     if budget is not None:
         chosen_max, remaining = budget.reserve(messages, chosen_max, 256)
+        chosen_max = min(chosen_max, max(384, int(remaining * 10)))
         req_timeout = min(req_timeout, max(1.0, remaining))
 
     ctx = _context.get() if _context is not None else None
