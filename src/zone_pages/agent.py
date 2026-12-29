@@ -155,25 +155,44 @@ def _table_header_unit_pairs(hay: str, plain, normalize_unit) -> set[tuple[str, 
     lines = hay.splitlines()
     # 1. Pipe-delimited tables with explicit (unit) in header cells
     pipe_units: dict[int, str] = {}
+    pipe_cols: int = 0
+    prev_partial_cols: int = 0
     for ln in lines:
         if '|' not in ln:
             pipe_units = {}
+            pipe_cols = 0
+            prev_partial_cols = 0
             continue
         if re.fullmatch(r'[\s|:–-]+', ln):
             continue
-        cells = [c.strip() for c in ln.strip().strip('|').split('|')]
+        raw_stripped = ln.strip()
+        trailing_pipe = raw_stripped.endswith('|') and not raw_stripped.startswith('|')
+        cells = [c.strip() for c in raw_stripped.strip('|').split('|')]
         if len(cells) < 2:
             pipe_units = {}
+            pipe_cols = 0
+            prev_partial_cols = 0
             continue
-        hdr_map = {idx: m.group(1) for idx, cell in enumerate(cells) if not bare_num.search(cell) and (m := hdr_unit.search(cell))}
+        hdr_map = {
+            idx: m.group(1)
+            for idx, cell in enumerate(cells)
+            if (m := hdr_unit.search(cell)) and not bare_num.search(cell[:m.start()])
+        }
         if hdr_map:
             pipe_units = hdr_map
+            pipe_cols = len(cells)
+            prev_partial_cols = 0
             continue
+        col_offset = 0
+        if pipe_units and prev_partial_cols and len(cells) < pipe_cols and prev_partial_cols + len(cells) == pipe_cols:
+            col_offset = prev_partial_cols
         for idx, u in pipe_units.items():
-            if idx < len(cells):
-                for nm in bare_num.finditer(cells[idx]):
-                    if not inline_unit.match(cells[idx][nm.end():].lstrip()):
+            local_idx = idx - col_offset
+            if 0 <= local_idx < len(cells):
+                for nm in bare_num.finditer(cells[local_idx]):
+                    if not inline_unit.match(cells[local_idx][nm.end():].lstrip()):
                         out.add((plain(nm.group(1)), normalize_unit(u)))
+        prev_partial_cols = len(cells) if (trailing_pipe and pipe_cols and len(cells) < pipe_cols) else 0
     # 2. Space-aligned PDF tables with >= 2 explicit (unit) column headers on one line
     col_units: list[tuple[int, int, str]] = []
     for ln in lines:
@@ -216,7 +235,7 @@ def _has_applicable_public_evidence(question: str, passages: list[dict]) -> bool
 
 
 @measured('grounding')
-def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None, source_names=None) -> dict[str, Any]:
+def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sources=None, source_names=None, source_extra_pairs=None) -> dict[str, Any]:
     attached = re.sub(r'([。！？.!?])\s*((?:\[S\d+\][ \t]*)+)',r'\2\1',answer)
     def label(line):
         text = REF.sub('', line).strip()
@@ -312,7 +331,15 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
         for token in versions.findall(text):
             if (re.search(r'[A-Za-z]',token) or token.count('.')>1) and token not in versions.findall(hay):missing.append(token)
         available={plain(n) for n in numeric.findall(hay)}
-        pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}|_table_header_unit_pairs(hay,plain,normalize_unit)
+        extra_pairs=set()
+        if source_extra_pairs is not None:
+            for ref_num in valid(claim):
+                for raw_val, raw_unit in source_extra_pairs.get('S'+ref_num, ()):
+                    pv=plain(raw_val)
+                    available.add(pv)
+                    if raw_unit:
+                        extra_pairs.add((pv, normalize_unit(raw_unit)))
+        pairs={(plain(n),normalize_unit(u)) for n,u in unit.findall(hay)}|_table_header_unit_pairs(hay,plain,normalize_unit)|extra_pairs
         if analysis_claim and not re.search(r'實測|量測(?:值|結果|為)|原文(?:記載|數值)|文件記載',text):
             from decimal import Decimal
             for refs,value,suffix in proofs:
@@ -449,7 +476,47 @@ def source_identities(passages):
 def citation_check(reply, passages):
     main,_=split_followups(reply)
     sources={'S'+str(i):passage_evidence(p) for i,p in enumerate(passages,1)}
-    checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources,source_identities(passages))
+    source_extra_pairs: dict[str, list[tuple[str, str]]] = {}
+    from ..document_intelligence import compiled_structured_evidence, compiled_multimodal_evidence
+    for i, p in enumerate(passages, 1):
+        if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
+            continue
+        di = p.get('document_intelligence') or p.get('_document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
+        if not isinstance(di, dict):
+            continue
+        content = p.get('content') if 'content' in p else (p.get('chunk') or {}).get('content', '')
+        source_ref = p.get('source_reference')
+        if not isinstance(source_ref, dict):
+            continue
+        key = 'S' + str(i)
+        se_items = compiled_structured_evidence(di, content, source_ref, include_unresolved=False, allow_stage3d_trial=True) or []
+        if se_items:
+            verified_pairs = []
+            for rec in se_items:
+                if rec.get('status') == 'resolved' and rec.get('value') not in (None, '') and rec.get('unit'):
+                    verified_pairs.append((str(rec['value']), str(rec['unit'])))
+            if verified_pairs:
+                source_extra_pairs[key] = verified_pairs
+        mm_items = compiled_multimodal_evidence(di, content, source_ref, include_unresolved=False, allow_stage3d_trial=True) or []
+        if mm_items:
+            mm_lines = []
+            for item in mm_items:
+                if item.get('evidence_type') not in {'vision_description', 'ocr_candidate'}:
+                    continue
+                parts = [
+                    f"第 {item['page']} 頁" if item.get('page') else '',
+                    str(item.get('image_id') or ''),
+                    str(item.get('visual_description') or ''),
+                    ' '.join(str(x) for x in (item.get('recognized_labels') or [])),
+                    ' '.join(str(x) for x in (item.get('recognized_units') or [])),
+                    str(item.get('ocr_text') or ''),
+                ]
+                joined = ' '.join(x.strip() for x in parts if x and x.strip())
+                if joined:
+                    mm_lines.append(joined)
+            if mm_lines:
+                sources[key] = sources[key] + '\n' + '\n'.join(mm_lines)
+    checked=grounding(main,'\n'.join(sources.values()),len(sources),len(sources),sources,source_identities(passages),source_extra_pairs=source_extra_pairs or None)
     invalid=list(dict.fromkeys(n for n in REF.findall(main) if 'S'+n not in sources))
     if invalid:
         checked['status']='insufficient'

@@ -285,6 +285,7 @@ class ZoneCatalog:
                 except Exception:
                     raise RuntimeError("KM_VECTOR_READ_FAILED") from None
                 rankings.append(('vector',points))
+            req_pages={int(a or b) for a,b in re.findall(r'(?:第\s*(\d{1,4})\s*頁|\b(?:page|p\.?)\s*(\d{1,4})\b)',query,re.I)}
             if mode != 'semantic':
                 latin,han=tokens(query);terms=latin+list(han)
                 lexical=[]
@@ -295,11 +296,17 @@ class ZoneCatalog:
                     doc=docs.get(source_key)
                     if doc is None or not compilation_visible(source_key,revision,payload):continue
                     current_access().register_payload(source_key,revision,payload,doc['source_type'])
-                    # Filename/title is searchable even when it is absent from
+                    # Filename/title and location label are searchable even when absent from
                     # the passage. The doc is already inside the authorized,
                     # current-generation candidate set above.
-                    text=(document_name(doc)+' '+str(payload.get(text_key) or '')).casefold()
+                    loc_label=location(collection,payload)
+                    text=(document_name(doc)+' '+loc_label+' '+str(payload.get(text_key) or '')).casefold()
                     score=sum(len(re.findall(r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])',text)) if term.isascii() else text.count(term) for term in terms)
+                    loc=payload.get('location') or {}
+                    chunk_pages=set(loc.get('pages') or ([loc['page']] if type(loc.get('page')) is int else []))
+                    page_hits=len(req_pages & chunk_pages) if req_pages else 0
+                    if page_hits:
+                        score += page_hits * 4
                     if score:lexical.append((score,point))
                 lexical.sort(key=lambda v:(-v[0],str(v[1].id)))
                 rankings.append(('fulltext',[p for _,p in lexical[:CANDIDATES]]))
@@ -311,15 +318,22 @@ class ZoneCatalog:
                     if doc is None or not compilation_visible(source_key,revision,p):continue
                     current_access().register_payload(source_key,revision,p,doc['source_type'])
                     key=str(point.id)
+                    loc=p.get('location') or {}
+                    chunk_pages=set(loc.get('pages') or ([loc['page']] if type(loc.get('page')) is int else []))
                     hit=fused.setdefault(key,{'score':0.0,'doc':doc,'_point_id':key,'matched_by':[],
-                        'semantic_score':0.0,'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence'), 'local_only':p.get('local_only'), 'egress_policy':p.get('egress_policy')}})
+                        'semantic_score':0.0,'page_matches':len(req_pages & chunk_pages) if req_pages else 0,
+                        'chunk':{'chunk_index':p.get('chunk_index') or 0,'location_label':location(collection,p),'content':p.get(text_key) or '', 'document_intelligence':p.get('document_intelligence'), 'local_only':p.get('local_only'), 'egress_policy':p.get('egress_policy')}})
                     if method=='vector':hit['semantic_score']=max(hit['semantic_score'],float(getattr(point,'score',0) or 0))
                     hit['matched_by'].append(method)
                     hit['score']+=1.0/(60+rank) if mode=='hybrid' else (float(getattr(point,'score',0) or 0) if method=='vector' else 1.0/rank)
             hits.extend(fused.values())
         candidate_count=len(hits)
         for hit in hits:
-            hit['relevance']=relevance(query,hit['chunk']['content'],document_name(hit['doc']),hit.get('semantic_score'))
+            rel=relevance(query,hit['chunk']['content'],document_name(hit['doc']),hit.get('semantic_score'))
+            if hit.get('page_matches'):
+                rel['lexical_matches']+=hit['page_matches']*2
+                rel['page_matches']=hit['page_matches']
+            hit['relevance']=rel
         hits=[h for h in hits if h['relevance']['accepted']]
         hits.sort(key=lambda h:(h['relevance']['anchor_matches'],h['relevance']['lexical_matches'],h['score']),reverse=True)
         _search_diagnostics.set({'status':'matched' if hits else 'below_relevance' if candidate_count else 'no_match',
@@ -332,15 +346,32 @@ class ZoneCatalog:
         return spread(hits, query, top_k)
 
 
+def _hit_searchable_text(hit: dict) -> str:
+    doc = hit.get("doc") or {}
+    return (document_name(doc) + " " + str((hit.get("chunk") or {}).get("content") or "")).lower()
+
+
+def _starts_mid_table(hit: dict) -> bool:
+    content = str((hit.get("chunk") or {}).get("content") or "")
+    for line in content.splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        if clean.startswith("#") or re.match(r"^page-\d+-table-\d+$", clean, re.I):
+            return False
+        return "|" in clean and bool(re.search(r"\d", clean))
+    return False
+
+
 def subjects(query: str, hits: list[dict]) -> list[str]:
-    """The names (NG, Xn, SCU2050 ...) the question mentions that some candidate passage also mentions, in the order asked."""
+    """The names (NG, Xn, SCU2050 ...) the question mentions that some candidate passage or its authorized document name also mentions, in the order asked."""
     out = []
     for word in re.findall(r"[A-Za-z][A-Za-z0-9]+", query):
         low = word.lower()
         if low in STOPWORDS or low in out:
             continue
         pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(low) + r"(?![A-Za-z0-9])")
-        if any(pattern.search(h["chunk"]["content"].lower()) for h in hits):
+        if any(pattern.search(_hit_searchable_text(h)) for h in hits):
             out.append(low)
     return out[:MAX_SUBJECTS]
 
@@ -348,24 +379,64 @@ def subjects(query: str, hits: list[dict]) -> list[str]:
 def spread(hits: list[dict], query: str, top_k: int) -> list[dict]:
     """The best passages, but at least PER_SUBJECT for each name the question mentions: a question comparing NG with Xn must reach both, even when
     the passages of one are the closer match for every word of the question."""
-    chosen = hits[:top_k]
+    chosen = list(hits[:top_k])
     names = subjects(query, hits)
-    if len(names) < 2:
-        return chosen
-    has = lambda h, n: re.search(r"(?<![A-Za-z0-9])" + re.escape(n) + r"(?![A-Za-z0-9])", h["chunk"]["content"].lower()) is not None
-    for n in names:
-        missing = PER_SUBJECT - sum(1 for h in chosen if has(h, n))
-        if missing <= 0:
+    has = lambda h, n: re.search(r"(?<![A-Za-z0-9])" + re.escape(n) + r"(?![A-Za-z0-9])", _hit_searchable_text(h)) is not None
+    if len(names) >= 2:
+        for n in names:
+            missing = PER_SUBJECT - sum(1 for h in chosen if has(h, n))
+            if missing <= 0:
+                continue
+            extra = [h for h in hits[top_k:] if has(h, n)][:missing]
+            for add in extra:
+                # make room by dropping the lowest-ranked passage that no subject needs
+                drop = next((h for h in reversed(chosen) if not any(has(h, m) and sum(1 for c in chosen if has(c, m)) <= PER_SUBJECT for m in names)), None)
+                if drop is None:
+                    break
+                chosen.remove(drop)
+                chosen.append(add)
+    # If a selected passage starts mid-table across a chunk split, include its
+    # already-authorized immediate predecessor chunk (same doc & revision) when present in hits.
+    chosen_keys = {(h["doc"].get("_source_key"), h["doc"].get("revision_id"), h["chunk"].get("chunk_index")) for h in chosen}
+    by_chunk = {(h["doc"].get("_source_key"), h["doc"].get("revision_id"), h["chunk"].get("chunk_index")): h for h in hits}
+    protected = set()
+    for h in list(chosen):
+        ci = h["chunk"].get("chunk_index")
+        if not isinstance(ci, int) or ci <= 0 or not _starts_mid_table(h):
             continue
-        extra = [h for h in hits[top_k:] if has(h, n)][:missing]
-        for add in extra:
-            # make room by dropping the lowest-ranked passage that no subject needs
-            drop = next((h for h in reversed(chosen) if not any(has(h, m) and sum(1 for c in chosen if has(c, m)) <= PER_SUBJECT for m in names)), None)
-            if drop is None:
-                return chosen
-            chosen.remove(drop)
-            chosen.append(add)
-    chosen.sort(key=lambda h: h["score"], reverse=True)
+        pred_key = (h["doc"].get("_source_key"), h["doc"].get("revision_id"), ci - 1)
+        if pred_key in chosen_keys or pred_key not in by_chunk:
+            continue
+        pred = by_chunk[pred_key]
+        cur_key = (h["doc"].get("_source_key"), h["doc"].get("revision_id"), ci)
+        protected.add(cur_key)
+        protected.add(pred_key)
+        if len(chosen) < top_k:
+            chosen.append(pred)
+            chosen_keys.add(pred_key)
+        else:
+            drop = next(
+                (
+                    c for c in reversed(chosen)
+                    if (c["doc"].get("_source_key"), c["doc"].get("revision_id"), c["chunk"].get("chunk_index")) not in protected
+                    and (len(names) < 2 or not any(has(c, m) and not has(pred, m) and sum(1 for x in chosen if has(x, m)) <= PER_SUBJECT for m in names))
+                ),
+                None,
+            )
+            if drop is not None:
+                chosen.remove(drop)
+                chosen_keys.discard((drop["doc"].get("_source_key"), drop["doc"].get("revision_id"), drop["chunk"].get("chunk_index")))
+                chosen.append(pred)
+                chosen_keys.add(pred_key)
+    if len(names) >= 2 or protected:
+        chosen.sort(
+            key=lambda h: (
+                (h.get("relevance") or {}).get("anchor_matches", 0),
+                (h.get("relevance") or {}).get("lexical_matches", 0),
+                h.get("score", 0.0),
+            ),
+            reverse=True,
+        )
     return chosen
 
 

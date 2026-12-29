@@ -197,7 +197,8 @@ def rerank_engineering_passages(question: str, passages: list[dict[str, Any]]) -
     if len(passages) < 4:
         return passages, False
     tokens = list(dict.fromkeys(t.casefold() for t in _MODEL_OR_METRIC_RE.findall(question or "") if len(t) >= 2))
-    if not tokens:
+    req_pages = {int(a or b) for a, b in re.findall(r'(?:第\s*(\d{1,4})\s*頁|\b(?:page|p\.?)\s*(\d{1,4})\b)', question or '', re.I)}
+    if not tokens and not req_pages:
         return passages, False
 
     def score(item: tuple[int, dict[str, Any]]) -> tuple[float, int]:
@@ -211,8 +212,10 @@ def rerank_engineering_passages(question: str, passages: list[dict[str, Any]]) -
         mm_items = (di.get("multimodal") or {}).get("items") or []
         struct_bonus = 0.5 if et.get("structured_evidence") or p.get("_compiled_properties") else 0.0
         mm_bonus = 0.35 if mm_items and _MULTIMODAL_HINT_RE.search(question or "") else 0.0
+        loc_nums = {int(n) for n in re.findall(r'\d+', str(p.get("location_label") or ""))}
+        page_bonus = 1.5 if (req_pages and (req_pages & loc_nums)) else 0.0
         # Preserve original RRF rank heavily so we never displace strong semantic top hits without clear token overlap
-        return (hits * 2.0 + struct_bonus + mm_bonus - idx * 0.35, -idx)
+        return (hits * 2.0 + struct_bonus + mm_bonus + page_bonus - idx * 0.35, -idx)
 
     indexed = list(enumerate(passages))
     ordered = [p for _, p in sorted(indexed, key=score, reverse=True)]
@@ -381,7 +384,7 @@ def build_stage3d_bundle(
                 if ev_type == "vision_description"
                 else "無法可靠判讀（unresolved）"
             )
-            detail = (item.get("visual_description") or item.get("ocr_text") or "內容無法可靠判讀")[:220].replace("\n", " ")
+            detail = (item.get("visual_description") or item.get("ocr_text") or "內容無法可靠判讀")[:420].replace("\n", " ")
             units = f"；可見單位={','.join(item.get('recognized_units') or [])}" if item.get("recognized_units") else ""
             lines.append(f"- [{ref}] {page_txt}／{item.get('image_id')}｜{tag}｜{detail}{units}")
 

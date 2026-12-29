@@ -478,6 +478,120 @@ class Stage3DEngineeringAnalysisTests(unittest.TestCase):
         rep_bad = citation_check(bad_md, passages)
         self.assertEqual(rep_bad["status"], "insufficient")
 
+    def test_citation_check_validates_stage3b_structured_pairs_strictly(self):
+        from src.zone_pages.agent import citation_check
+        doc_id = "33333333-3333-4333-8333-333333333333"
+        src = {"document_id": doc_id, "version": 1, "source_type": "VerificationApplicationAttachment", "source_entity_id": None}
+        text = "US test#sub1\nUnit：Mbps\nBW | CH | TX | RX\n4M | 8 | 4.71 | 5.55"
+        i1 = text.index("4.71")
+        i2 = text.index("5.55")
+        se = [
+            {"status": "resolved", "metric": "TX", "value": "4.71", "raw_value": "4.71", "unit": "Mbps", "conditions": {"bandwidth": "4M"}, "source_cell": {"quote": "4.71", "start": i1, "end": i1 + 4}, "source_version": src},
+            {"status": "resolved", "metric": "RX", "value": "5.55", "raw_value": "5.55", "unit": "Mbps", "conditions": {"bandwidth": "4M"}, "source_cell": {"quote": "5.55", "start": i2, "end": i2 + 4}, "source_version": src},
+        ]
+        passages = [{
+            "source": "SUBGHZ-X1.xlsx", "original_file_name": "SUBGHZ-X1.xlsx", "revision_id": "rev-x1",
+            "location_label": "第 1 段", "evidence_kind": "document_fact", "analysis_eligible": True,
+            "source_reference": src, "content": text,
+            "_document_intelligence": _compiled_annotation(text, src, structured_items=se),
+        }]
+        ok = citation_check("Channel 8 的 TX 為 4.71 Mbps，RX 為 5.55 Mbps。[S1]", passages)
+        self.assertEqual(ok["status"], "source_referenced", ok["flagged"])
+
+        # Wrong number or wrong unit MUST still be blocked!
+        bad_val = citation_check("Channel 8 的 TX 為 4.99 Mbps。[S1]", passages)
+        self.assertEqual(bad_val["status"], "insufficient")
+        bad_unit = citation_check("Channel 8 的 TX 為 4.71 dBm。[S1]", passages)
+        self.assertEqual(bad_unit["status"], "insufficient")
+
+        # Tampered chunk_digest MUST NOT register structured pairs
+        tampered = [{**passages[0], "content": text + " tampered"}]
+        rep_tampered = citation_check("Channel 8 的 TX 為 4.71 Mbps。[S1]", tampered)
+        self.assertEqual(rep_tampered["status"], "insufficient")
+
+    def test_citation_check_validates_stage3c_multimodal_evidence_strictly(self):
+        from src.zone_pages.agent import citation_check
+        doc_id = "44444444-4444-4444-8444-444444444444"
+        src = {"document_id": doc_id, "version": 1, "source_type": "TestReport", "source_entity_id": None}
+        text = "Page: 8/18\n### PDF 第 9 頁圖片\nDUT Front and Back"
+        mm = [{
+            "evidence_type": "vision_description",
+            "verification_status": "vision_unverified",
+            "formal_measurement_eligible": False,
+            "pass_fail_eligible": False,
+            "page": 8,
+            "image_id": "p8-fig",
+            "asset_locator": {"kind": "pdf_page_snapshot", "page": 8, "uri": "asset://pdf/doc/pages/page-008.png"},
+            "visual_description": "Figure 1 shows LTE setup and Figure 2 shows NR SA setup with Control PC and DUT.",
+            "recognized_labels": ["Figure 1. LTE", "Figure 2. NR SA"],
+            "recognized_units": [],
+            "source_version": src,
+        }]
+        passages = [{
+            "source": "NR-Report.pdf", "original_file_name": "NR-Report.pdf", "revision_id": "rev-nr",
+            "location_label": "第 8、9 頁", "evidence_kind": "document_fact", "analysis_eligible": True,
+            "source_reference": src, "content": text,
+            "_document_intelligence": _compiled_annotation(text, src, multimodal_items=mm),
+        }]
+        ok = citation_check("第 8 頁包含 Figure 1（LTE）與 Figure 2（NR SA）測試架構圖。[S1]", passages)
+        self.assertEqual(ok["status"], "source_referenced", ok["flagged"])
+
+        # Unverified fabricated figure or measurement MUST still fail
+        bad = citation_check("第 8 頁 Figure 9 顯示吞吐量為 500 Mbps。[S1]", passages)
+        self.assertEqual(bad["status"], "insufficient")
+
+    def test_table_header_with_percentage_and_mid_row_split_grounding(self):
+        from src.zone_pages.agent import citation_check
+        p1 = {
+            "source": "NR.pdf", "original_file_name": "NR.pdf", "content": (
+                "Band (MHz) | MAC (Mbps) | Measured (Mbps) | Baseline (Mbps) : 90% of Theoretical MAC | IP Throughput (Mbps) | Result\n"
+                "n38A 20MHz | 160 | 155 | 144.0 | 145 | Pass\n"
+                "n40A 20MHz | 164 | 155 |"
+            ),
+        }
+        p2 = {
+            "source": "NR.pdf", "original_file_name": "NR.pdf", "content": (
+                "147.6 | 145 | Fail\n"
+                "n41A 20MHz | 167 | 155 | 150.3 | 145 | Fail"
+            ),
+        }
+        ok = citation_check("n40A Baseline 為 147.6 Mbps、實測為 145 Mbps；n41A Baseline 為 150.3 Mbps、實測為 145 Mbps。[S1][S2]", [p1, p2])
+        self.assertEqual(ok["status"], "source_referenced", ok["flagged"])
+        bad = citation_check("n41A Baseline 為 199.9 Mbps。[S1][S2]", [p1, p2])
+        self.assertEqual(bad["status"], "insufficient")
+
+    def test_catalog_spread_matches_filename_subjects_and_promotes_mid_table_predecessor(self):
+        from src.zone_pages.catalog import subjects, spread
+        hits = []
+        for idx in range(5):
+            hits.append({
+                "score": 0.03 - idx * 0.001,
+                "doc": {"title": "REPORT-ALPHA99.pdf", "original_file_name": "REPORT-ALPHA99.pdf", "_source_key": "k:a", "revision_id": "ra"},
+                "chunk": {"chunk_index": idx, "content": f"ALPHA99 throughput row {idx}"},
+                "relevance": {"anchor_matches": 1, "lexical_matches": 1},
+            })
+        # Second product appears ONLY in document filename, not in chunk text
+        for idx in range(3):
+            hits.append({
+                "score": 0.02 - idx * 0.001,
+                "doc": {"title": "REPORT-BETA88.xlsx", "original_file_name": "REPORT-BETA88.xlsx", "_source_key": "k:b", "revision_id": "rb"},
+                "chunk": {"chunk_index": idx, "content": f"US test 60dB 4M 4.7{idx} 5.5{idx}"},
+                "relevance": {"anchor_matches": 1, "lexical_matches": 1},
+            })
+        found_subjects = subjects("請比較 ALPHA99 與 BETA88 的吞吐量", hits)
+        self.assertEqual(found_subjects, ["alpha99", "beta88"])
+        chosen = spread(hits, "請比較 ALPHA99 與 BETA88 的吞吐量", top_k=6)
+        self.assertGreaterEqual(sum(1 for h in chosen if "BETA88" in h["doc"]["title"]), 3)
+
+        # Mid-table predecessor promotion: chunk 11 starts mid-table, chunk 10 sits outside top_k
+        tbl_hits = [
+            {"score": 0.030, "doc": {"title": "DOC-Z1.pdf", "original_file_name": "DOC-Z1.pdf", "_source_key": "k:z", "revision_id": "rz"}, "chunk": {"chunk_index": 11, "content": "147.6 | 145 | Fail\nn41A | 167 | 155 | 150.3 | 145 | Fail"}, "relevance": {"anchor_matches": 3, "lexical_matches": 3}},
+            {"score": 0.029, "doc": {"title": "DOC-Z1.pdf", "original_file_name": "DOC-Z1.pdf", "_source_key": "k:z", "revision_id": "rz"}, "chunk": {"chunk_index": 2, "content": "General intro text"}, "relevance": {"anchor_matches": 2, "lexical_matches": 2}},
+            {"score": 0.028, "doc": {"title": "DOC-Z1.pdf", "original_file_name": "DOC-Z1.pdf", "_source_key": "k:z", "revision_id": "rz"}, "chunk": {"chunk_index": 10, "content": "Band (MHz) | Baseline (Mbps) | Result\nn40A | 164 | 155 |"}, "relevance": {"anchor_matches": 2, "lexical_matches": 2}},
+        ]
+        chosen_tbl = spread(tbl_hits, "DOC-Z1 Fail Baseline", top_k=2)
+        self.assertEqual({h["chunk"]["chunk_index"] for h in chosen_tbl}, {10, 11})
+
 
 if __name__ == "__main__":
     unittest.main()
