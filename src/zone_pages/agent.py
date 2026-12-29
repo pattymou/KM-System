@@ -1083,11 +1083,13 @@ class ZoneAgent:
         from ..egress_governance import (
             EGRESS_CLOUD_ALLOWED,
             EGRESS_LOCAL_ONLY,
+            load_egress_policy,
             local_only_egress_scope,
             record_is_local_only,
             requires_pre_retrieval_local_scope,
         )
         from contextlib import nullcontext
+        egress_configured = bool(load_egress_policy().get('configured'))
         config=routing._config()
         current=next((z['id'] for z in config['zones'] if z['name']==zone_label or z['name'] in zone_names),None)
         pre_local, pre_reasons = requires_pre_retrieval_local_scope(
@@ -1125,7 +1127,9 @@ class ZoneAgent:
             )
             res['generation_status'] = 'unavailable'
             return _stamp(res)
-        active_planner = None if local_only_active else self.planner_complete
+        # When server-controlled egress policy is active, NEVER send an unverified enterprise
+        # question to an external semantic_planner or external ReportStats before retrieval!
+        active_planner = None if (local_only_active or egress_configured) else self.planner_complete
         active_stats = None if local_only_active else self.stats
         active_complete = self.local_complete if local_only_active else self.complete
         plan=query_strategy(question,numeric_available=with_stats,complete=None if previous else active_planner,now=self.wall_clock(),attachments=bool(file_records),current_zone=current)
@@ -1224,7 +1228,9 @@ class ZoneAgent:
             return _stamp(result)
         # The planner is also an LLM boundary: old client turns have no current
         # source provenance, just like the history excluded from _messages.
-        consult = executor.call('timescale',{'query':asked},lambda:active_stats.consult(asked, [])) if plan['numeric'] and active_stats is not None and active_complete is not None else None
+        # When egress policy is configured, defer external ReportStats until AFTER retrieval
+        # proves zero local_only sources were touched.
+        consult = executor.call('timescale',{'query':asked},lambda:active_stats.consult(asked, [])) if (not egress_configured and plan['numeric'] and active_stats is not None and active_complete is not None) else None
         if consult and consult['ask'] and intent!='none':consult=None
         if consult and consult["ask"]:           # technology, kind of report and project are settled in that order before any number is fetched
             result=self._ask(task_id,question,owner,consult['ask'],started,emit)
@@ -1380,6 +1386,25 @@ class ZoneAgent:
         if not local_only_active and (any(record_is_local_only(p) for p in passages) or any(record_is_local_only(g) for g in graph)):
             _activate_local('retrieved_local_only_source')
             active_complete = self.local_complete
+            active_stats = None
+        if egress_configured and not local_only_active and consult is None and plan['numeric'] and active_stats is not None and active_complete is not None:
+            consult = executor.call('timescale',{'query':asked},lambda:active_stats.consult(asked, []))
+            if consult and consult['ask'] and intent!='none':consult=None
+            if consult and consult['ask']:
+                result=self._ask(task_id,question,owner,consult['ask'],started,emit)
+                result.update(_authority_zone=zone_label,query_plan=plan,time_context=plan['time_context'],tool_results=executor.events,_authority_passages=[])
+                result['grounding']=evidence_state('not_applicable')
+                result['generation_status']='not_requested'
+                return _stamp(result)
+            if consult and consult.get('passages'):
+                from dataclasses import asdict
+                for passage in consult['passages']:
+                    passage.setdefault('source_dependencies',[asdict(access.references[key]) for key in access.dependencies if key in access.references])
+                numbers = consult['passages']
+                emit({'type':'tool','label':'查詢測試數據'})
+                trace.append({'tool':'query_test_data'})
+                passages = [{**p,'evidence_kind':'database_calculation'} for p in numbers] + passages
+                scope = numbers[0].get('scope')
         if passages and plan['general_allowed'] and not plan['mixed'] and active_complete is not None and budget.calls<2 and not _has_applicable_public_evidence(question,passages):
             retrieval.append({'status':'insufficient_for_answer_general_mode'})
             scope_cm=(lambda: local_only_egress_scope('general_fallback',sources=egress_reasons)) if local_only_active else nullcontext
