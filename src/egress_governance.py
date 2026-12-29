@@ -431,7 +431,7 @@ def local_ollama_complete(
 
     budget = _rag_budget.get() if _rag_budget is not None else None
     max_tokens = int(os.getenv("KM_LOCAL_TEXT_MAX_TOKENS", "2048"))
-    req_timeout = float(timeout or os.getenv("KM_LOCAL_TEXT_TIMEOUT", "120"))
+    req_timeout = float(timeout or os.getenv("KM_LOCAL_TEXT_TIMEOUT", "180"))
     if budget is not None:
         max_tokens, remaining = budget.reserve(messages, max_tokens, 256)
         req_timeout = min(req_timeout, max(1.0, remaining))
@@ -445,7 +445,11 @@ def local_ollama_complete(
         "messages": messages,
         "stream": False,
         "keep_alive": keep_alive,
-        "options": {"temperature": float(temperature), "num_predict": int(max_tokens)},
+        "options": {
+            "temperature": float(temperature),
+            "num_predict": int(max_tokens),
+            "num_ctx": int(os.getenv("KM_LOCAL_TEXT_NUM_CTX", "8192")),
+        },
     }
     if chosen_model.lower().startswith("gemma4"):
         payload["think"] = False
@@ -497,7 +501,7 @@ def local_ollama_vision(
         "model": chosen_model,
         "stream": False,
         "keep_alive": keep_alive,
-        "options": {"temperature": 0, "num_predict": 512},
+        "options": {"temperature": 0, "num_predict": 512, "num_ctx": int(os.getenv("KM_LOCAL_VISION_NUM_CTX", "4096"))},
         "messages": [
             {
                 "role": "user",

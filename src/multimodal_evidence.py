@@ -205,7 +205,7 @@ def make_vision_adapter(
                 "stream": False,
                 "think": False,
                 "keep_alive": keep_alive,
-                "options": {"temperature": 0, "num_predict": max_tokens},
+                "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": int(os.getenv("KM_LOCAL_VISION_NUM_CTX", "4096"))},
                 "messages": [{"role": "user", "content": MULTIMODAL_VISION_PROMPT, "images": [b64]}],
             }
             req = urllib.request.Request(
