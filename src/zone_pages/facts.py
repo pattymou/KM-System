@@ -51,26 +51,26 @@ def extract_fact(question, passages):
                 answer=first['attribute']+'：'+display+'。[S'+str(first['index']+1)+']')
 
 
-def structured_evidence_records(passages, *, include_unresolved: bool = False) -> list[dict]:
+def structured_evidence_records(passages, *, include_unresolved: bool = False, allow_stage3d_trial: bool = False) -> list[dict]:
     """Read-only Stage 3B structured evidence projection over already-ACL-authorized passages.
 
-    Strictly gated by KM_STAGE3B_STRUCTURED_RAG (default OFF). Never bypasses source ACL,
-    version binding, or chunk digest checks, and never alters Phase 2 extract_fact() behavior.
+    Strictly gated by KM_STAGE3B_STRUCTURED_RAG (default OFF) unless explicitly authorized by
+    server-side Stage 3D trial. Never bypasses source ACL, version binding, or chunk digest checks.
     """
     from ..document_tables import stage3b_structured_rag_enabled
     from ..document_intelligence import compiled_structured_evidence
-    if not stage3b_structured_rag_enabled():
+    if not (stage3b_structured_rag_enabled() or allow_stage3d_trial):
         return []
     out = []
     for index, p in enumerate(passages or ()):
         if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
             continue
-        di = p.get('document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
+        di = p.get('document_intelligence') or p.get('_document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
         content = p.get('content') if 'content' in p else (p.get('chunk') or {}).get('content', '')
         source = p.get('source_reference')
         if not isinstance(di, dict) or not isinstance(source, dict):
             continue
-        validated = compiled_structured_evidence(di, content, source, include_unresolved=include_unresolved)
+        validated = compiled_structured_evidence(di, content, source, include_unresolved=include_unresolved, allow_stage3d_trial=allow_stage3d_trial)
         if validated is None:
             continue
         for item in validated:
@@ -85,12 +85,12 @@ def structured_evidence_records(passages, *, include_unresolved: bool = False) -
     return out
 
 
-def compare_passage_evidence(passages) -> list[dict]:
+def compare_passage_evidence(passages, *, allow_stage3d_trial: bool = False) -> list[dict]:
     """Deterministic cross-document comparability over ACL-authorized structured evidence passages."""
     from ..document_tables import stage3b_structured_rag_enabled, assess_comparability
-    if not stage3b_structured_rag_enabled():
+    if not (stage3b_structured_rag_enabled() or allow_stage3d_trial):
         return []
-    records = structured_evidence_records(passages, include_unresolved=True)
+    records = structured_evidence_records(passages, include_unresolved=True, allow_stage3d_trial=allow_stage3d_trial)
     if not records:
         return []
     groups: dict[str, list[dict]] = {}
@@ -110,28 +110,28 @@ def compare_passage_evidence(passages) -> list[dict]:
     return out[:60]
 
 
-def multimodal_evidence_records(passages, *, include_unresolved: bool = False) -> list[dict]:
+def multimodal_evidence_records(passages, *, include_unresolved: bool = False, allow_stage3d_trial: bool = False) -> list[dict]:
     """Read-only Stage 3C multimodal evidence projection over already-ACL-authorized passages.
 
-    Strictly gated by KM_STAGE3C_MULTIMODAL_RAG (default OFF). Never invokes Vision AI at query time,
-    never bypasses ACL/source_version/digest validation, and strictly preserves non-official status
-    (formal_measurement_eligible=False, pass_fail_eligible=False) with original viewer anchors.
+    Strictly gated by KM_STAGE3C_MULTIMODAL_RAG (default OFF) unless explicitly authorized by
+    server-side Stage 3D trial. Never invokes Vision AI at query time, never bypasses ACL/source_version/digest
+    validation, and strictly preserves non-official status with original viewer anchors.
     """
     from ..multimodal_evidence import stage3c_multimodal_enabled
     from ..document_intelligence import compiled_multimodal_evidence
-    if not stage3c_multimodal_enabled():
+    if not (stage3c_multimodal_enabled() or allow_stage3d_trial):
         return []
     out = []
     seen = set()
     for index, p in enumerate(passages or ()):
         if p.get('evidence_kind') != 'document_fact' or not p.get('source_reference') or p.get('analysis_eligible') is False:
             continue
-        di = p.get('document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
+        di = p.get('document_intelligence') or p.get('_document_intelligence') or (p.get('chunk') or {}).get('document_intelligence')
         content = p.get('content') if 'content' in p else (p.get('chunk') or {}).get('content', '')
         source = p.get('source_reference')
         if not isinstance(di, dict) or not isinstance(source, dict):
             continue
-        validated = compiled_multimodal_evidence(di, content, source, include_unresolved=include_unresolved)
+        validated = compiled_multimodal_evidence(di, content, source, include_unresolved=include_unresolved, allow_stage3d_trial=allow_stage3d_trial)
         if validated is None:
             continue
         for item in validated:

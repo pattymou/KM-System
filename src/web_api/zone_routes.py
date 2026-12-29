@@ -165,6 +165,23 @@ def _stats(complete) -> ReportStats:
     return ReportStats(complete, source)
 
 
+def _timescale_trends(question: str) -> dict:
+    """Read-only, strictly parameterized, ACL-scoped TimescaleDB engineering trends for Stage 3D."""
+    import os
+    url = os.environ.get("TIMESCALEDB_URL")
+    if not url:
+        return {"status": "unavailable", "rows": []}
+    from ..zone_pages.stage3d import query_timescale_engineering_trends
+
+    @contextmanager
+    def connect():
+        import psycopg
+        with psycopg.connect(url, options="-c default_transaction_read_only=on -c statement_timeout=8000", connect_timeout=5) as conn:
+            yield conn
+
+    return query_timescale_engineering_trends(connect, question)
+
+
 def _digest() -> DigestService:
     # Cached generated highlights lack a complete source dependency manifest.
     return DigestService(None)
@@ -330,7 +347,7 @@ def _run_bounded(task_id: str, zone_label: str, names: list[str], body: AgentBod
         trusted=history_context(store,body,owner,zone_label) if body.conversation_id else []
         previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else None
         if not body.conversation_id:previous=_previous_answer(store,body,owner,zone_label)
-        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete)
+        agent = ZoneAgent(_catalog(), complete, stats=_stats(complete) if with_stats and complete else None, graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete,timescale_trends=_timescale_trends)
         with cancel_scope(lambda: progress.is_cancelled(redis, task_id)):
             result = agent.answer(task_id=task_id, zone_label=zone_label, zone_names=names, question=body.question.strip(), history=[t.model_dump() for t in body.history],
                                   owner=owner, file_records=records, emit=emit, with_stats=with_stats,trusted_previous=previous,trusted_history=trusted)
@@ -695,7 +712,7 @@ async def zone_agent_websocket(zone: str,websocket: WebSocket):
                 trusted=history_context(store,body,owner,label) if body.conversation_id else []
                 previous=trusted[-1] if trusted and continues_question(body.question,trusted[-1]) else _previous_answer(store,body,owner,label) if not body.conversation_id else None
                 complete=custom if custom is not None else _complete()
-                result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete).answer(
+                result=ZoneAgent(_catalog(),complete,stats=_stats(complete) if zone_id=='verification' and complete else None,graph_search=_graph_passages,metadata_search=_metadata_passages,planner_complete=complete,timescale_trends=_timescale_trends).answer(
                     task_id=task_id,zone_label=label,zone_names=names,question=body.question,history=[],owner=owner,file_records=records,emit=lambda _:None,with_stats=zone_id=='verification',trusted_previous=previous,trusted_history=trusted)
                 if disconnected.is_set() or progress.is_cancelled(redis, task_id):
                     raise StreamCancelled("查詢已取消")

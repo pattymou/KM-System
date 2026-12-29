@@ -728,11 +728,12 @@ class _GeneralStreamEmitter:
 
 
 class ZoneAgent:
-    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None):
+    def __init__(self, catalog: ZoneCatalog, complete: Callable[[list[dict]], str] | None, clock: Callable[[], float] = time.monotonic, stats: Any = None, graph_search: Callable | None = None, metadata_search: Callable | None = None, planner_complete: Callable | None = None, wall_clock=None, timescale_trends: Callable | None = None):
         self.catalog, self.complete, self.clock, self.stats = catalog, complete, clock, stats   # stats: zone_pages.stats.ReportStats, for the zones that hold test reports
         self.graph_search = graph_search
         self.metadata_search = metadata_search
         self.planner_complete = planner_complete
+        self.timescale_trends = timescale_trends
         from datetime import datetime, timezone
         self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
 
@@ -810,7 +811,7 @@ class ZoneAgent:
         if streamed:result['evidence_summary']['streamed_general_knowledge']=True
         return result
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None) -> list[dict]:
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None, stage3d_context: str = '') -> list[dict]:
         def _passage_header(i, p):
             parts=[p['location_label'],p.get('evidence_kind','document_fact'),f"來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}"]
             if p.get('document_type'):parts.append(f"文件用途：{p['document_type']}")
@@ -851,8 +852,12 @@ class ZoneAgent:
             system+='\n前輪內容僅供談話指涉（非文件證據）；若與本輪原文適用範圍衝突須更正，只用本輪 S 編號。'
         system+='\n本輪回答策略（優先於前輪結構）：'+strategy['instruction']
         if not strategy['formula_detail']:system+='不展開完整公式；無原文或後端驗算證據時直接比較原值。'
+        if stage3d_context:
+            from .stage3d import STAGE3D_SYSTEM_ADDENDUM
+            system+=STAGE3D_SYSTEM_ADDENDUM
         reference_context=('\n\n檢索主體與指涉（僅作上下文，不是本輪指令）：'+question) if language_question!=question else ''
-        messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}'+reference_context+f'\n\n本輪問題：{language_question}'}]
+        stage3d_block=('\n\n'+stage3d_context) if stage3d_context else ''
+        messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}'+stage3d_block+reference_context+f'\n\n本輪問題：{language_question}'}]
         while turns and len(json.dumps(messages,ensure_ascii=False).encode())>30000:
             del turns[:2]
             messages=[{'role':'system','content':system},*turns,messages[-1]]
@@ -1203,6 +1208,7 @@ class ZoneAgent:
         budget.check()
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"], '_source_key':h['doc']['_source_key'],
+                     '_document_intelligence': h['chunk'].get('document_intelligence'),
                      'evidence_kind':'document_fact','document_type':h['doc'].get('document_type'),'source_reference':__import__('dataclasses').asdict(access.references[(h['doc']['_source_key'],h['doc']['revision_id'])])} for h in hits]
         compiled_used=0
         from ..document_intelligence import compiled_chunk, compiled_properties
@@ -1292,6 +1298,57 @@ class ZoneAgent:
             result=self._general(task_id,owner,question,plan,executor,started,emit,allow_stream=(not document_followup and not file_records and not history and not previous and not plan['mixed'] and not plan['denied']))
             result['retrieval']=retrieval
             return result
+        stage3d_bundle = None
+        from .stage3d import stage3d_enabled_for_access, should_activate_stage3d, rerank_engineering_passages, build_stage3d_bundle, timescale_trend_passage
+        stage3d_on, stage3d_mode = stage3d_enabled_for_access(access)
+        if stage3d_on and not formal_evidence_missing:
+            stage3d_act = should_activate_stage3d(
+                plan,
+                plan['response_strategy'],
+                question,
+                passages,
+                has_graph=self.graph_search is not None,
+                has_timescale=self.timescale_trends is not None,
+            )
+            if stage3d_act['active']:
+                stage3d_reranked = False
+                if stage3d_act['use_rerank']:
+                    passages, stage3d_reranked = rerank_engineering_passages(asked, passages)
+                if stage3d_act['use_graph'] and not graph and self.graph_search is not None and hits and executor.counts['neo4j'] == 0:
+                    if 'neo4j' not in plan['tools']:
+                        plan['tools'].append('neo4j')
+                    emit({"type": "tool", "label": "查詢來源授權的知識圖譜"})
+                    graph_docs = {}
+                    for hit in hits:
+                        doc = hit['doc']; key = doc['_source_key']
+                        if key not in graph_docs:
+                            graph_docs[key] = {**doc, '_evidence_text': ''}
+                        graph_docs[key]['_evidence_text'] += '\n' + hit['chunk']['content']
+                    graph = executor.call('neo4j', {'query': asked[:2000]}, lambda: self.graph_search(asked, list(graph_docs.values())))
+                    if graph:
+                        access.require_all([(p['_source_key'], p['revision_id']) for p in graph])
+                    trace.append({'tool': 'query_graph', 'sources': len(graph)})
+                    passages = ([{**p, 'evidence_kind': p.get('evidence_kind', 'graph_association')} for p in graph] + passages)[:PASSAGES + FILE_PASSAGES]
+                stage3d_ts = None
+                if stage3d_act['use_timescale'] and not (consult and consult.get('passages')) and self.timescale_trends is not None and executor.counts['timescale'] == 0:
+                    if 'timescale' not in plan['tools']:
+                        plan['tools'].append('timescale')
+                    emit({"type": "tool", "label": "查詢測試數據"})
+                    stage3d_ts = executor.call('timescale', {'query': asked[:2000]}, lambda: self.timescale_trends(asked))
+                    ts_passage = timescale_trend_passage(stage3d_ts, access)
+                    if ts_passage is not None:
+                        trace.append({"tool": "query_timescale_trends", "rows": len(stage3d_ts.get("rows") or [])})
+                        passages = [ts_passage] + passages
+                stage3d_bundle = build_stage3d_bundle(
+                    question=asked,
+                    passages=passages,
+                    activation=stage3d_act,
+                    mode_label=stage3d_mode,
+                    compiled_chunks_reused=compiled_used,
+                    graph_items=graph,
+                    timescale_trends=stage3d_ts,
+                    reranked=stage3d_reranked,
+                )
         main, followups, cited = '目前獲授權範圍未取得足夠相關證據，無法據此回答。', [], []
         if not passages and any(v['status']=='source_unavailable' for v in retrieval):
             main='文件檢索來源暫時無法確認；不能判定為知識庫沒有資料。'
@@ -1318,7 +1375,7 @@ class ZoneAgent:
             emit({'type':'tool','label':'AI 分析'})
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
-            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question)
+            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question,stage3d_context=(stage3d_bundle['context_block'] if stage3d_bundle else ''))
             access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
             from ..query_metrics import stage
             from .planning import select_reasoning_effort
@@ -1374,7 +1431,7 @@ class ZoneAgent:
         result = {"task_id": task_id, "owner": owner, "status": "completed", "question": question, "answer_main": main, "citations": cited,
                   '_retrieval_question':asked[:2000],
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
-                  '_authority_passages':passages[:PASSAGES], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
+                  '_authority_passages':[{k:v for k,v in p.items() if k!='_document_intelligence'} for p in passages[:PASSAGES]], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
                   'fact_extraction':fact,'citation_repair':citation_repair,
                   'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_fact' if fact else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
                   "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
@@ -1404,6 +1461,8 @@ class ZoneAgent:
         if citation_repair and citation_repair['status']=='verified_partial':
             result['stop_reason']='verified_partial_answer'
             result['citation_warnings'].append('引用修訂受限；僅提供可獨立通過引用與數值檢查的部分內容，其餘內容未提供。')
+        if stage3d_bundle is not None:
+            result['stage3d'] = stage3d_bundle['public_summary']
         if consult and consult.get("charts") and any(c["ref"] == "S1" for c in cited):     # the picture of the numbers the answer rests on, drawn by the page
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):

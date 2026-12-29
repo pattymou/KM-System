@@ -718,10 +718,10 @@ def compiled_properties(annotation: dict, content: str, source: dict) -> list[di
     return out
 
 
-def compiled_structured_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False) -> list[dict] | None:
+def compiled_structured_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False, allow_stage3d_trial: bool = False) -> list[dict] | None:
     """Validated Stage 3B structured evidence projection; fail-closed on source, digest, or quote mismatch."""
     from .document_tables import stage3b_structured_rag_enabled, STRUCTURED_RAG_VERSION
-    if not stage3b_structured_rag_enabled():
+    if not (stage3b_structured_rag_enabled() or allow_stage3d_trial):
         return None
     if compiled_chunk(annotation, content, source) is None:
         return None
@@ -767,7 +767,7 @@ def compiled_structured_evidence(annotation: dict, content: str, source: dict, *
     return out
 
 
-def compiled_multimodal_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False) -> list[dict] | None:
+def compiled_multimodal_evidence(annotation: dict, content: str, source: dict, *, include_unresolved: bool = False, allow_stage3d_trial: bool = False) -> list[dict] | None:
     """Validated Stage 3C multimodal evidence projection; fail-closed on source, digest, or tier tampering."""
     from .multimodal_evidence import (
         stage3c_multimodal_enabled,
@@ -776,7 +776,7 @@ def compiled_multimodal_evidence(annotation: dict, content: str, source: dict, *
         ALLOWED_VERIFICATION_STATUSES,
         EVIDENCE_TIER_UNRESOLVED,
     )
-    if not stage3c_multimodal_enabled():
+    if not (stage3c_multimodal_enabled() or allow_stage3d_trial):
         return None
     if compiled_chunk(annotation, content, source) is None:
         return None
