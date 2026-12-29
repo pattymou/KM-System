@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-29。**Owner 已完成 `f5fe06db` 主 DEV 3030 真人 UI 驗收通過（EN-DC 一般知識 19s＋3 項延伸知識正常；DEV-A100／DEV-B200 比較 40s＋工程分析完整＋P1～P3＋延伸知識正常＋零引用修訂受限警示），已將 `f5fe06db` 永久標記為第三階段問答穩定基準（保留既有 `b41202e9` 與 `5c4bfb60` 永久備份，不再修改已通過問答核心）。兩份實際工程驗收文件（`CAM2301` PDF、`RTM4100AH` Excel）目前尚未經由 CSIT DEV 合法管道上傳入庫，且含 `CONFIDENTIAL` 機密標示須先確認文字外傳授權（視覺鎖定本機 `gemma4:12b` 零外傳），故實境入庫與端到端驗收暫列 `BLOCKED` 待 Owner 依合法入口上傳並確認模型外傳政策（不提前進入第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-29。**現行主 DEV 3030 維持已通過 Owner 真人 UI 驗收之第三階段問答穩定基準（Web `f5fe06db`／Worker `edaeeac7`，完全未動，五組永久備份完整保留）。依 Owner 決議「方案 A：全程本機零外傳」，已完成通用企業機密零外傳治理、本機模型選型（`qwen2.5:32b`＋`gemma4:12b`＋離線 `bge-base-zh-v1.5`）及非舊範本 `TestReport` 通用編譯候選實作（Commit `0215dd0808cf7fa141a1e9a0a0f7af2348b49f76`），並於不可變候選 Web／Worker 映像完成 `--network none --read-only` 保護回歸與實境容器網路層蜜罐 E2E 驗收（全情境 `external_honeypot_hits=0`）。本輪止於候選驗收點，尚未部署至活體 DEV 3030，兩份真實工程檔尚未上傳，待 Owner 核准部署後始進行協調升級與合法上傳驗收（不提前進入第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -10,9 +10,10 @@
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
 | 永久保護回退基準（已驗證可隔離還原） | • **Layer 1（第二階段真人驗收基線）**：Web `b41202e9`（原映像 `p2-final-b41202e9-3030`，隔離實測 304/304 PASS）＋實際配套 Worker `4e046f5d`（原映像 `compile-4e046f5d-3030`，非與 Web 同 SHA）<br>• **Layer 2（Stage 3C 穩定基線）**：Web＋Worker `5c4bfb60`（原映像 `stage3c-5c4bfb60-3030`）<br>• **Stage 3 問答穩定基準（2026-12-29 真人 UAT PASS）**：Web `f5fe06db`（永久標籤 `km-permanent-stage3-qa-f5fe06db`＋受保護映像 `km-protected/km-da40-web:permanent-stage3-f5fe06db`）<br>• **Layer 3（DEV 資料與設定）**：PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`（皆經臨時隔離容器還原驗收 PASS）、Qdrant 唯讀匯出、Neo4j 邏輯匯出（實體 dump 需離線窗口，誠實標記）、Storage 與 14 份前端靜態檔 |
 | 前輪文件基準 HEAD SHA | `054e317c1ddc0839bbbd893ef78d4fce7b1bf024`（Stage 3C 收尾） |
-| **目前 DEV 3030 Web／Worker Runtime SHA（Stage 3D UAT 修補後已部署 READY）** | • **Web（`km-da40-web-1`）**：**`f5fe06dbce01291b56d7fae1191262346b841f13`**（`km-da40-web:stage3d-f5fe06db-3030`、`RestartCount=0`、`/health` HTTP `200`、全域五開關全為 `0`＋後端受控試用白名單）<br>• **Worker（`km-csit-v1-dev-worker-1`）**：`edaeeac74e11dd1495a0dfe1905b41df78955155`（`km-csit-worker:stage3d-edaeeac7-3030`、`Health=healthy`、`RestartCount=0`、全域五開關 `0`；Worker 12 檔與 `f5fe06db` 100% 位元一致，未不必要重啟） |
+| **目前 DEV 3030 Web／Worker Runtime SHA（維持零異動）** | • **Web（`km-da40-web-1`）**：**`f5fe06dbce01291b56d7fae1191262346b841f13`**（`km-da40-web:stage3d-f5fe06db-3030`、`RestartCount=0`、HTTPS 正常、全域五開關全為 `0`＋後端受控試用白名單）<br>• **Worker（`km-csit-v1-dev-worker-1`）**：`edaeeac74e11dd1495a0dfe1905b41df78955155`（`km-csit-worker:stage3d-edaeeac7-3030`、`Health=healthy`、`RestartCount=0`、全域五開關 `0`） |
+| **本輪零外傳治理候選 Commit SHA（已推送、不可變映像已建置驗收、尚未部署）** | **`0215dd0808cf7fa141a1e9a0a0f7af2348b49f76`**（候選 Web：`km-da40-web:local-egress-0215dd08-3030`，40 檔 overlay；候選 Worker：`km-csit-worker:local-egress-0215dd08-3030`，17 檔 overlay） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
-| 本輪變更 | 1) **開發前永久備份保護 Gate（PASS）**：建立 Git 永久保護標籤、Docker 保護標籤與離線映像封存，並於隔離容器實測 PG/Timescale 還原與 Layer 1 原生 Web 映像 304/304 PASS。<br>2) **Stage 3D 最小增量整合（`edaeeac7`）**：新增 [stage3d.py](src/zone_pages/stage3d.py) 與 [test_stage3d_engineering_analysis.py](tests/document_understanding/test_stage3d_engineering_analysis.py)，微調 [document_intelligence.py](src/document_intelligence.py)、[facts.py](src/zone_pages/facts.py)、[agent.py](src/zone_pages/agent.py)、[zone_routes.py](src/web_api/zone_routes.py)；全域預設關閉，僅對核准伺服器端試用帳號於工程分析問題按需啟用（絕不干擾一般知識／Streaming、零查詢期 Vision、零外部 Vision、零模型生成 SQL）。<br>3) **不可變映像與協調部署（PASS）**：Web（37 檔，Flag 0/1 皆 304+6+7 PASS）與 Worker（12 檔，77/77＋Tesseract＋本機 Ollama 連通＋外部 Vision 拒絕 PASS）協調升級主 DEV 3030（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 PASS）。<br>4) **實境前後對照與自動化 Chromium 畫面驗收（PASS，非真人 UI）**：於已部署不可變映像完成 5 組實境查詢對照與 5 張真實前端截圖（零 `pageerror`），同步誠實揭露活體 DEV 既有索引尚未批次 3B/3C 重編譯、活體 Timescale 舊測報 ACL 隔離 Fail-Closed 及 Stage 3C 活體含圖樣本維持 `BLOCKED` |
+| 本輪變更 | 1) **通用零外傳資料治理核心（[egress_governance.py](src/egress_governance.py)）**：無個別產品／檔名硬編碼，以可信來源型別（`source_type`）、伺服器外傳政策檔（`KM_LOCAL_ONLY_POLICY_FILE`）、顯式來源 ID、所屬部門、存取範圍與黏性標記（`local_only=True`/`egress_policy="local_only"`）管控，封鎖外部轉發閘道埠（如 `:18080`），政策缺失／損壞／未明來源型別一律 Fail-Closed。<br>2) **全流程六項安全邊界修補**：統一閘門接入 [openai_compatible_client.py](src/web_api/openai_compatible_client.py)、[llm_failover.py](src/web_api/llm_failover.py)（零外部備援）、[doclib_llm.py](src/csit_integration_v1/doclib_llm.py)（本機 `qwen2.5:32b` 摘要＋舊版 Vision 預設鎖定本機 `gemma4:12b`）、[multimodal_evidence.py](src/multimodal_evidence.py)、[wifi8/images.py](src/wifi8/images.py)、[vector_store/__init__.py](src/vector_store/__init__.py)（強制離線 `local_files_only=True`）、[v2_pipeline.py](src/csit_integration_v1/v2_pipeline.py)、[doclib_pipeline.py](src/csit_integration_v1/doclib_pipeline.py)、[writers.py](src/csit_integration_v1/writers.py)、[incremental_compile.py](src/csit_integration_v1/incremental_compile.py)（四庫與重編譯黏性保留）、[catalog.py](src/zone_pages/catalog.py)、[agent.py](src/zone_pages/agent.py)（檢索前停用外部 `semantic_planner` 與延後外部 `ReportStats` 至檢索零本機限定確認後、混合查詢升級、跨專區／刪關鍵字對話黏性傳染、本機引用修訂與本機故障 Fail-Closed）與 [zone_routes.py](src/web_api/zone_routes.py)。<br>3) **非舊範本真實 `TestReport` 通用入庫支援**：沿用 Stage 3A／3B／3C 管線，以 `KM_STAGE3_GENERIC_REPORT_INGEST`（預設 `0`）受控啟用；不符合舊固定範本之 PDF／Excel 保留原始 `TestReport` 分類與部門 ACL 並完成 Storage／Qdrant／Neo4j 與結構化／多模態編譯，[report_publication.py](src/csit_integration_v1/report_publication.py) 支援明確 `rows=0` 通用收據（零捏造 TimescaleDB 測項／數值／PASS／FAIL）。<br>4) **雙不可變映像與實境容器網路蜜罐驗收（PASS，未部署）**：本機模型評測選定 `qwen2.5:32b`（文字）＋`gemma4:12b`（`think=false`，視覺）＋離線 `bge-base-zh-v1.5`；雙映像 `--network none --read-only` 全回歸與實境容器網路層蜜罐 E2E 全情境 **`external_honeypot_hits=0`** |
 
 ```bash
 git log -1 --format=%H -- KM_QA_STATUS.md
@@ -37,7 +38,27 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-29 Owner 真人驗收登錄（`f5fe06db` PASS）與實際工程文件入庫前核對（目前優先）
+## 2026-12-29 企業機密資料零外傳治理與真實報告通用入庫候選驗收（目前優先，未部署待核准）
+
+證據 ID：`KM-QA-20261229-ZERO-EGRESS-CANDIDATE`。本輪候選 Commit **`0215dd0808cf7fa141a1e9a0a0f7af2348b49f76`**，嚴守零產品／檔名硬編碼，未修改既通過問答核心 Prompt／Streaming／延伸知識／前端／ACL／引用驗證標準，未部署主 DEV 3030（現行活體維持 Web `f5fe06db`／Worker `edaeeac7` 零異動、五組永久保護映像完整無損），兩份真實工程檔尚未上傳；不提前進入第四階段。
+
+### 一、DGX 本機文字模型合成對照選型（純合成工程題，零外部呼叫）
+
+| 模型（DGX Ollama 本機） | 磁碟大小 | 合成工程比較＋引用＋延伸知識 | 嚴格 JSON 條件可比性與缺值偵測 | 選型結論 |
+|---|---|---|---|---|
+| **`qwen2.5:32b`** | 19.85 GB | **37.75s**（冷載 6.64s、生成 30.71s、252/304 tok）；`[S1]`/`[S2]` 正確、拒絕跨技術混比、保留缺值 `CH 116`、產出 **2 項不重複延伸追問** | **8.57s**（熱態、120/82 tok）；有效 JSON、`comparable=false`、準確標出 `CH 116 為 '-'` | **採用為預設本機文字模型**（視覺固定 `gemma4:12b` `think=false`；Embedding 固定本機離線 `bge-base-zh-v1.5`） |
+| `gemma4:31b`（`think=false`） | 19.87 GB | 36.44s（冷載 8.97s、生成 27.01s、252/270 tok）；引用正確，但延伸追問重複已回答指標 | 8.23s（熱態、121/76 tok）；有效 JSON，但漏抓 `CH 116` 缺值且將 `60dB` 衰減誤稱信號強度 | 不採用（保留本機 `gemma4:12b` 專責視覺） |
+
+### 二、雙不可變候選映像離線回歸與實境容器網路層零外傳蜜罐驗收（`0215dd08`）
+
+| 驗收項目 | 結果 | 實測證據 |
+|---|---|---|
+| **1. 不可變 Web 映像離線回歸（`--network none --read-only`）** | **PASS** | `km-da40-web:local-egress-0215dd08-3030`（40 檔 overlay）：於 `KM_STAGE3D_ENGINEERING_ANALYSIS=0` 與 `1` 下，Web 21 套件 **304/304**＋Stage 3B **6/6**＋Stage 3D **12/12**＋Web 零外傳治理 **13/13**（4 項 Worker 專屬略過）全數 PASS |
+| **2. 不可變 Worker 映像離線回歸（`--network none --read-only`）** | **PASS** | `km-csit-worker:local-egress-0215dd08-3030`（17 檔 overlay）：全模組 AST／匯入＋Tesseract `chi_tra+eng`＋Worker 功能 6 套件 **53/53**＋`pdf_measurements` **5/5**＋Worker 零外傳治理 **9/9**（8 項 Web 專屬略過）＋無網下本機 `bge-base-zh-v1.5` **768 維**真實 Embedding 計算全數 PASS |
+| **3. 實境容器網路層零外傳蜜罐 E2E（Worker＋Web 對真實 DGX Ollama＋外部 HTTP 蜜罐）** | **PASS（`external_honeypot_hits=0`）** | 以真實主機 HTTP 蜜罐偽裝外部主／備閘道並啟用真實 DGX `qwen2.5:32b`＋`gemma4:12b`＋離線 BGE：<br>• **Worker 實境容器**：合成含圖機密 PDF（本機 `qwen2.5:32b` 摘要＋本機 `gemma4:12b` Stage 3C 視覺描述 `22.5s`＋離線 768 維 BGE＋通用 `TestReport` 編譯 `Timescale rows=0`＋三庫黏性 `local_only=True`）、合成多工作表機密 Excel（`US test`/`JP test` 保留與缺值 `-` 未補造）、舊版 `describe_image` 本機視覺（`276` 字）與本機 Ollama 故障斷線（`LOCAL_LLM_UNAVAILABLE` 零外部備援）全過，**`external_honeypot_hits=0`**。<br>• **Web 實境容器（43.5s 完成 6 情境）**：(S1) 單一機密 PDF 問答（本機 `qwen2.5:32b`、引用＋2 延伸）、(S2) 雲端指南＋機密 Excel 混合查詢（實測初版曾被蜜罐攔出跨區檢索前 `ReportStats` 外呼，已立即於 `0215dd08` 封堵並複驗 0 外呼）、(S3) 受污染對話跨專區且刪關鍵字追問維持本機、(S4) 本機引用修訂 2 次呼叫修正錯誤數值 `999.9 → 24.1 Mbps`、(S5) 本機模型故障 Fail-Closed（`KM_LOCAL_MODEL_UNAVAILABLE` 零外部備援）、(S6) 外傳政策檔缺失 Fail-Closed（`policy_error_fail_closed`），全情境 **`external_honeypot_hits=0`**，測畢 Ollama VRAM 清空（`models=[]`） |
+| **4. 現行活體 DEV 3030 與永久備份保護確認** | **PASS（零異動）** | `km-da40-web-1` 維持 `f5fe06db`、`km-csit-v1-dev-worker-1` 維持 `edaeeac7`（`healthy`）、五組永久受保護映像（`b41202e9`、`4e046f5d`、`5c4bfb60` Web/Worker、`f5fe06db`）完整無損 |
+
+## 2026-12-29 Owner 真人驗收登錄（`f5fe06db` PASS）與實際工程文件入庫前核對（前輪保留）
 
 證據 ID：`KM-QA-20261229-OWNER-UAT-AND-REAL-DOCS-PRECHECK`。本輪零程式異動、零部署、零重建索引、零直接寫庫；完整保留既有永久備份與 `f5fe06db` 穩定問答核心。
 
