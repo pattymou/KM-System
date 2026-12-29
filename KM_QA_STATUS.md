@@ -1,6 +1,6 @@
 # KM 功能驗收與接續狀態
 
-更新／實測核對：2026-12-29。**依 Owner 核准，已完成企業機密零外傳治理與真實報告通用入庫之主 DEV 3030 Web＋Worker 協調部署 READY（Web＋Worker Runtime SHA 統一對齊 `d7d2442de7a05268936dd49b50aa1f4b97ab1244`，含部署後活體發現並修補純一般知識 `general_only` 快速路徑以保護雲端 Streaming 零退化；五組永久備份完整保留）。已於活體部署環境完成 Worker 摘要／舊新版 Vision／離線 BGE／檢索前與混合問答／外部主備端點阻擋／故障不備援／政策檔唯讀與失效 Fail-Closed 全部安全驗收，並確認既有 `EN-DC` 雲端串流（18.14s、688 delta、3 延伸）與 `DEV-A100/B200` 雲端比較（`end_turn`、0 警告、Stage 3D 正常）及 Playwright 3/3 均未遭誤攔截。目前停於上傳前就緒點，等待 Owner 依合法 CSIT DEV 管道上傳兩份真實工程文件（不提前進入第四階段）。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
+更新／實測核對：2026-12-29。**兩份真實授權工程文件（PDF `TestReport` 走 v1 端點、Excel `VerificationApplicationAttachment` 走 v2 端點）已於主 DEV 3030（Web＋Worker 維持 `d7d2442de7a05268936dd49b50aa1f4b97ab1244`，零改碼、未重新部署、五組永久備份完整保留）完成正常入庫對帳、HTTP 204 Completed 回呼、100% 全本機零外傳驗證（Worker＋Web 外部 LLM 請求數為 `0`）、`DepartmentExclusive` 跨部門負向隔離（0 筆洩漏）及單來源受控 Stage 3A–3D 實境驗收（整體狀態 PARTIAL）。Excel 已完成 Stage 3A 四庫發布對帳（`COMPILE_ACTIVE` 生效），PDF 已完成 Stage 3A/3B/3C 編譯產出（含 53 筆結構化證據與本機 `gemma4:12b` 第 8 頁架構圖／第 9 頁 DUT 圖片定位）但於 `publish_revision` Qdrant `bbox` 浮點數 1e-6 往返精確雜湊校驗安全中止（未切換活體索引）。兩份文件均保留於 `產品驗證專區` 供 Owner 試用，已備妥 7 道實測驗收題與標準答案，不啟動第四階段。** 階段與完成條件見 [KM_ROADMAP.md](KM_ROADMAP.md)；架構、決策、私有證據對照及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。本文件是目前進度、驗收結果及待辦的維護位置，歷史 README 或舊 Phase 紀錄不能取代本頁。
 
 ## 版本與證據範圍
 
@@ -37,7 +37,20 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-29 零外傳治理主 DEV 3030 協調部署與上傳前活體安全驗收（目前優先，DEV READY）
+## 2026-12-29 兩份真實工程文件入庫對帳與第三階段實境驗收（目前優先，PARTIAL，零改碼保留供 Owner 試用）
+
+證據 ID：`KM-QA-20261229-REAL-DOCS-STAGE3-ACCEPTANCE`。主 DEV 3030 Web／Worker 全程維持 **`d7d2442de7a05268936dd49b50aa1f4b97ab1244`**，零改碼、未重新部署、全域五組 Stage 3 開關維持 `0`、Production／CSIT／Shared Identity／五組永久備份零異動。兩份文件皆保留於 `產品驗證專區` 供 Owner 試用。
+
+| 驗收項目 | 結果 | 實測證據與實證限制 |
+|---|---|---|
+| **1. 實際入庫、雜湊、回呼與 ACL 隔離** | **PASS** | • **PDF（`TestReport`，v1 端點）**：`Completed`（14.595s），SHA256 一致，v1 回呼 HTTP 204 Delivered；入庫 `knowledge_base` 43 段、Neo4j 314 實體／313 關聯。<br>• **Excel（`VerificationApplicationAttachment`，v2 端點）**：已於 15:21:13 完成 `Completed`（總耗時 5m50s，係因 v2 語意萃取呼叫本機 `qwen2.5:32b` 3×115s 未解析出 JSON 並誠實記警告，故 15:18:45 仍為 `Processing`），SHA256 一致，v2 回呼 HTTP 204 Delivered；入庫 `km_csit_docs` 11 段。<br>• **ACL 隔離**：Owner（同部門）可見 2 份文件；異部門負向測試可見 0 份、目標文件洩漏 **0 筆**。 |
+| **2. 全程本機零外傳與無外部備援** | **PASS** | 入庫至問答期間 Web／Worker 外部 LLM 請求數均為 **`0`**；Live `ZoneAgent` 檢索前即觸發 `zone_contains_local_only_docs:2`（`egress_policy=local_only`、`local_only=true`），外掛外部模型攔截陷阱 `external_calls=0`；PDF 雖因 v1 舊管線未於 `knowledge_base` 頂層寫入 `local_only`，但由政策 `local_only_source_types=["TestReport"]` 保護仍判定 `record_is_local_only=True`；實測本機修訂超時取消（90s 預算）時嚴格 Fail-Closed 不轉外部備援。 |
+| **3. Stage 3A Compile-time RAG（單次受控程序）** | **PARTIAL** | • **Excel**：`prepare_revision`（0.10s）→ `publish_revision`（2.16s）→ `reconcile_revision` **RECONCILED**（四庫全驗、11 向量點皆帶 `local_only=True`、`COMPILE_ACTIVE` 已生效）。<br>• **PDF**：`prepare_revision` **PREPARED**（319.87s，帶 `local_only=True`），Storage／Timescale（`rows=0` 誠實記錄）／Neo4j 均驗證通過；但 `publish_revision` 於 Qdrant `verify()` 觸發 **`COMPILE_VECTOR_INTELLIGENCE_MISMATCH`**（實證根因：`pdfplumber` 原始 float64 `bbox` 經 Qdrant JSON 往返於小數第 6 位產生 `1e-6` 差異，致嚴格 `_digest()` 不符），安全中止未切換 `COMPILE_ACTIVE`，已清理未發布暫存點，活體安全維持原 v1 43 段。 |
+| **4. Stage 3B Structured RAG** | **PARTIAL** | • **PDF（編譯產物）**：17 張表、951 儲存格、120 筆 `structured_evidence`（**53 resolved／67 unresolved**），保留原始數值、單位與頁／格定位。<br>• **Excel（已發布）**：保留 `測試架構`/`US test`/`JP test` 3 工作表與 33/31 組對合併格原值；因 `US test`/`JP test` 採「同工作表空欄分隔並列多子表（如 60dB 與 123dB 並列）＋浮動列 `Unit：Mbps`」，Stage 3B 保守標記 3/3 `unresolved_value_column`（拒絕猜值補造），原文段落與儲存格內容可由混合檢索取回。 |
+| **5. Stage 3C Multimodal RAG（DGX 本機 `gemma4:12b`）** | **PARTIAL** | • **PDF（編譯產物，零外傳）**：本機 `gemma4:12b`（`think=false`，13 頁呼叫、單頁 12.8–36.2s、總 315.3s）成功產出 **第 8 頁測試架構圖**（`architecture_diagram`，辨識 Control PC／Amarisoft／LTE／NR SA RedCap／DUT／Client PC／Ethernet、`bbox` 與頁快照定位）與 **第 9 頁 DUT 圖片**（Front／Back 白色圓柱機體與暗室背景、`bbox` 與頁快照定位），且 `formal_measurement_eligible=false`／`pass_fail_eligible=false`。<br>• **實證限制**：PDF 尚未發布至 `COMPILE_ACTIVE` 故線上問答尚未讀回第 8/9 頁視覺描述；另因每頁含 41px 頁首 Logo 致 18 頁全入候選且第 14–18 頁觸及 300s 預算裁切、部分回傳帶 JSON 圍欄觸發 fallback；Excel `測試架構` 內嵌向量圖屬既知不支援。 |
+| **6. Stage 3D 本機問答、工程分析與原文追溯** | **PARTIAL** | • 兩份文件於 `產品驗證專區` 混合檢索均正常命中且可追溯來源版本／段落。<br>• 兩道真實問答實測（Q1 PDF 85.38s／本機 1 次 64.08s＋修訂於 16.1s 達 90s 預算安全取消；Q2 Excel＋跨產品比較 75.55s／本機 2 次 40.42s＋32.81s）均 **100% 走本機 `qwen2.5:32b`（`external_calls=0`）** 且觸發 `stage3d.active=true`（`controlled_trial_subject`）；但 `qwen2.5:32b` 初稿與修訂稿於現行嚴格引用／數值覆核下出現 `no_source`/`value_not_found`（Q1 10/7、Q2 4/6）致終態回退 `insufficient_evidence`，顯示本機 32B 模型於複雜工程多欄表格之引用格式遵循與 90 秒預算需針對性調整（待 Owner 核准，本輪不改 Prompt／驗證規則）。 |
+
+## 2026-12-29 零外傳治理主 DEV 3030 協調部署與上傳前活體安全驗收（前輪保留）
 
 證據 ID：`KM-QA-20261229-ZERO-EGRESS-DEPLOYED`。依 Owner 核准執行 `Pipeline.deploy` 協調升級，並於部署後活體回歸捕捉並即時修補一項純一般知識 `general_only` 快速路徑相容性細節（`d7d2442d`），使活體 Web 與 Worker 統一對齊 **`d7d2442de7a05268936dd49b50aa1f4b97ab1244`**；兩份真實工程檔尚未上傳，Production、CSIT、Shared Identity 與五組永久備份零異動。
 

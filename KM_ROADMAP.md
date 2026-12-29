@@ -67,7 +67,7 @@
 - **按需啟用 GraphRAG 及 Agentic RAG**：僅於多跳關聯與複雜跨來源分析時受控啟用。
 - **跨文件、跨產品及跨案件深度工程分析**：涵蓋 Benchmark、歷史趨勢、設備綜合分析、異常／RCA、風險與改善驗證建議。
 
-**目前狀態：PARTIAL（`f5fe06db` 問答穩定基準永久保留；零外傳治理與真實報告通用入庫 `d7d2442d` 已完成主 DEV 3030 Web＋Worker 協調部署 READY、部署後活體零外傳安全驗收與既有雲端／Streaming 零退化驗收，目前等待 Owner 依合法 CSIT DEV 管道上傳兩份真實工程文件後執行 Stage 3A–3D 端到端驗收）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段與第三階段問答基準。
+**目前狀態：PARTIAL（`f5fe06db` 問答穩定基準與五組永久備份保留；主 DEV 3030 Web＋Worker 維持 `d7d2442d` 零異動；兩份真實授權工程文件已依正常 CSIT DEV 管道完成入庫、HTTP 204 回呼、全程本機零外傳與 `DepartmentExclusive` 跨部門負向隔離驗證，並完成單來源受控 Stage 3A–3D 實境對帳與試用保留；尚存 4 項實證編譯／本機問答限制待 Owner 評估是否核准最小修補，暫不啟動第四階段）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段與第三階段問答基準。
 
 **最小增量開發順序（依序推進，皆採可開關受控接入並保留 Qdrant／Neo4j／TimescaleDB）：**
 1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（收尾完成，全域開關維持 `0`）**：已完成 `28c6315e` 主 DEV 3030 Web＋Worker 協調部署，並於實境 DEV 以單次受控程序（`KM_STAGE3A_COMPILE_RECONCILE=1`）完成單一合法授權 v2 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment`）之編譯、四庫發布對帳、既有 Web `ZoneCatalog`／ACL 正負向查詢讀回、無損回退與零殘留清理驗證。
@@ -77,7 +77,7 @@
 
 **已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`）、Stage 3A 主 DEV 3030 協調部署（`28c6315e`）與單來源實境受控驗收、Stage 3B Structured RAG 主 DEV 3030 協調部署（`5e50eec2`）與單來源實境受控驗收、Stage 3C Multimodal RAG 主 DEV 3030 協調部署（`5c4bfb60`）與本機 `gemma4:12b` 合成閉環／活體原生優先跳過零殘留驗收、三層永久回退備份與隔離還原驗證、Stage 3D 深度工程分析整合與主 DEV 3030 協調部署（`edaeeac7`，全域五開關維持 `0`、後端受控試用帳號啟用）、離線／不可變映像保護回歸、實境前後對照（Stage 3D OFF vs ON）與自動化 Chromium 畫面驗收。來源 lineage、版本及 digest 仍是重用條件。
 
-**未完成項目：**Owner 於主 DEV 3030 實際操作之第三階段真人 UI 試用驗收、Stage 3C 活體 DEV 補入具 `intelligence.compiled` 譜系之合法授權含圖／掃描 PDF 樣本後之單來源實境編譯補驗（目前 `BLOCKED`）、既有 DEV 文件尚未進行批次 Stage 3B／3C 重編譯（依「不得全量重建索引」原則維持原狀，待未來受控增量導入），以及外部跨帳號／角色／部門／撤權與同部門 `TestReport` 原件驗收。待 Owner 試用驗收完成後始評估是否進入第四階段。
+**未完成項目：**Owner 於主 DEV 3030 實際操作之兩份真實工程文件真人 UI 試用驗收；已實證之四項實境工程檔限制待 Owner 核准最小修補：(1) PDF `publish_revision` Qdrant `verify()` 對 `pdfplumber` `bbox` 浮點數 1e-6 往返精度過嚴致 `COMPILE_VECTOR_INTELLIGENCE_MISMATCH`（`prepare_revision` 與 Storage／Timescale／Neo4j 已通過，活體 PDF 安全維持原 v1）；(2) PDF 重複頁首 Logo 佔用 Stage 3C 頁數／視覺預算與偶發 Markdown JSON 圍欄回退；(3) Excel 同工作表並列多子表結構於 Stage 3B 保守標記 `unresolved`（不猜值），且內嵌向量架構圖未支援；(4) 本機 `qwen2.5:32b` 於複雜工程表格問答耗時逼近 90 秒預算與引用覆核偏嚴（v2 語意萃取 3×115 秒重試未產出 JSON）；以及外部跨帳號／角色／撤權矩陣。待 Owner 試用與修補決議完成後始評估是否進入第四階段。
 
 **完成條件：**代表格式的數值、單位、適用條件及位置核對原文；不相容條件不混排或排名；推論與建議附前提及缺口；增量更新、重試、中斷／換版／刪除在相關儲存體對帳，保留既有成功行為。
 
