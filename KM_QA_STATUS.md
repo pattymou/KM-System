@@ -10,7 +10,7 @@
 | Remote | `https://github.com/pattymou/KM-System.git`；可見性 PUBLIC，發布僅含必要原碼、合成回歸及去敏文件 |
 | 永久保護回退基準（已驗證可隔離還原） | • **Layer 1（第二階段真人驗收基線）**：Web `b41202e9`（原映像 `p2-final-b41202e9-3030`，隔離實測 304/304 PASS）＋實際配套 Worker `4e046f5d`（原映像 `compile-4e046f5d-3030`，非與 Web 同 SHA）<br>• **Layer 2（Stage 3C 穩定基線）**：Web＋Worker `5c4bfb60`（原映像 `stage3c-5c4bfb60-3030`）<br>• **Layer 3（DEV 資料與設定）**：PostgreSQL `km_control`、TimescaleDB `kb_timeseries_da40`（皆經臨時隔離容器還原驗收 PASS）、Qdrant 唯讀匯出、Neo4j 邏輯匯出（實體 dump 需離線窗口，誠實標記）、Storage 與 14 份前端靜態檔 |
 | 前輪文件基準 HEAD SHA | `054e317c1ddc0839bbbd893ef78d4fce7b1bf024`（Stage 3C 收尾） |
-| **目前 DEV 3030 Web＋Worker Runtime SHA（Stage 3D 已協調部署 READY）** | **`edaeeac74e11dd1495a0dfe1905b41df78955155`**（沿既有 `Pipeline.deploy` 協調升級，全域維持 `KM_STAGE3A_COMPILE_RECONCILE=0`、`KM_STAGE3B_STRUCTURED_RAG=0`、`KM_STAGE3C_MULTIMODAL_RAG=0`、`KM_STAGE3C_ALLOW_EXTERNAL_VISION=0`、`KM_STAGE3D_ENGINEERING_ANALYSIS=0`，Web 後端另設伺服器端受控試用白名單供 Owner 體驗）：<br>• Web：`km-da40-web:stage3d-edaeeac7-3030`（`RestartCount=0`、`/health` HTTP `200`、全域五開關 `0`＋試用範圍受控啟用）<br>• Worker：`km-csit-worker:stage3d-edaeeac7-3030`（`Health=healthy`、`RestartCount=0`、全域五開關 `0`） |
+| **目前 DEV 3030 Web／Worker Runtime SHA（Stage 3D UAT 修補後已部署 READY）** | • **Web（`km-da40-web-1`）**：**`f5fe06dbce01291b56d7fae1191262346b841f13`**（`km-da40-web:stage3d-f5fe06db-3030`、`RestartCount=0`、`/health` HTTP `200`、全域五開關全為 `0`＋後端受控試用白名單）<br>• **Worker（`km-csit-v1-dev-worker-1`）**：`edaeeac74e11dd1495a0dfe1905b41df78955155`（`km-csit-worker:stage3d-edaeeac7-3030`、`Health=healthy`、`RestartCount=0`、全域五開關 `0`；Worker 12 檔與 `f5fe06db` 100% 位元一致，未不必要重啟） |
 | 文件版次／目前文件 Commit | 以包含本文件的實際 Git commit 為準，避免自填自指 SHA |
 | 本輪變更 | 1) **開發前永久備份保護 Gate（PASS）**：建立 Git 永久保護標籤、Docker 保護標籤與離線映像封存，並於隔離容器實測 PG/Timescale 還原與 Layer 1 原生 Web 映像 304/304 PASS。<br>2) **Stage 3D 最小增量整合（`edaeeac7`）**：新增 [stage3d.py](src/zone_pages/stage3d.py) 與 [test_stage3d_engineering_analysis.py](tests/document_understanding/test_stage3d_engineering_analysis.py)，微調 [document_intelligence.py](src/document_intelligence.py)、[facts.py](src/zone_pages/facts.py)、[agent.py](src/zone_pages/agent.py)、[zone_routes.py](src/web_api/zone_routes.py)；全域預設關閉，僅對核准伺服器端試用帳號於工程分析問題按需啟用（絕不干擾一般知識／Streaming、零查詢期 Vision、零外部 Vision、零模型生成 SQL）。<br>3) **不可變映像與協調部署（PASS）**：Web（37 檔，Flag 0/1 皆 304+6+7 PASS）與 Worker（12 檔，77/77＋Tesseract＋本機 Ollama 連通＋外部 Vision 拒絕 PASS）協調升級主 DEV 3030（`rollback: false`、14 靜態檔與 87 非目標容器零異動、Playwright 3/3 PASS）。<br>4) **實境前後對照與自動化 Chromium 畫面驗收（PASS，非真人 UI）**：於已部署不可變映像完成 5 組實境查詢對照與 5 張真實前端截圖（零 `pageerror`），同步誠實揭露活體 DEV 既有索引尚未批次 3B/3C 重編譯、活體 Timescale 舊測報 ACL 隔離 Fail-Closed 及 Stage 3C 活體含圖樣本維持 `BLOCKED` |
 
@@ -37,7 +37,24 @@ PASS＝在列明範圍實際驗證通過；PARTIAL＝部分通過或證據不完
 
 固定情境定義：[十三類題庫及保留題](tests/fixtures/qa_regression.json)、[驗收方法](tests/fixtures/QA_REGRESSION.md)、[既有工具](tools/km_qa_regression.py)。沿既有測試架構及內部合法機制驗證；工具的 `authorized_ui` 只接受實際 UI 紀錄，本輪內部 RAG 沒有灌入該模式。
 
-## 2026-12-29 穩定版本永久保護＋Stage 3D 深度工程分析整合與成品交付（目前優先）
+## 2026-12-29 Stage 3D 首輪真人驗收缺陷查核與最小收尾（目前優先）
+
+證據 ID：`KM-QA-20261229-STAGE3D-UAT-FIX`。針對 Owner 於 `edaeeac7` 進行的 2 題真人 UI 驗收（Q1 `EN-DC` 17s 無延伸知識；Q3 `DEV-A100/B200` 83s、無延伸知識、「部分回答／引用修訂受限」、重複聲明、深度不足與 Wi-Fi 文件誤套 5G NR 疑慮），先完整保全兩筆實境 Redis 結果、日誌與修訂紀錄，完成根因定錨與最小共用修正（`41662139`＋`f5fe06db`，僅改 [agent.py](src/zone_pages/agent.py)、[stage3d.py](src/zone_pages/stage3d.py) 與 [test_stage3d_engineering_analysis.py](tests/document_understanding/test_stage3d_engineering_analysis.py)），通過離線回歸與不可變映像驗證後部署主 DEV 3030（`f5fe06db`）：
+
+1. **五項實證根因與最小修正**：
+   - **根因 1（`5G` 誤判量測值 `5 G` 致 60/60 修訂稿遭退貨降級）**：Q3 Call 2 修訂稿已達 **60/60 引用、37/37 數值驗證通過**，卻因 `grounding()` 將 `5G NR` 的 `5G` 解析為數值 `5`＋單位 `G`（跨引用至無 `5G` 字樣之 `[S4]` 報 `value_not_found: "5", "5 G"`）而整篇拒收並降級為 `部分回答／引用修訂受限`。修正為僅將獨立行動世代標記 `2G–6G` 排除於量測單位抽取（`5 GHz`、`5 Gbps`、`5 g` 與所有真實數值仍 100% 嚴格驗證）。
+   - **根因 2（待驗證聲明與條件式假設被當無來源事實，浪費 35.2s 全篇重寫並被刪除）**：Q3 Call 1 其實已 **31/31 數值驗證通過**，僅因「這些屬待驗證工程判斷」「此因果仍需實測支持」與 2 句 `若...可支持/不能歸因...` 條件式驗證邏輯觸發 `no_source`（且全域 `has_orphan_ref` 連帶誤殺），耗去 **35.22s** 重寫並在降級時整段移除。修正 `_substantive_flags()` 放行無數值、無虛假實測／因果斷言之純待驗證標示與條件式驗證假設，並於 `grounding()` 保護 `### P1：`／`P2：`／`P3：` 結構子標題不被 `prune()` 誤刪（含數值／斷言之標題仍嚴格檢核）。
+   - **根因 3（延伸知識消失）**：(a) `_general()` 與 `SYSTEM` 規則 5 過度弱化提示，致模型在 `none`/`low` 下直接省略 `追問：`；(b) `split_followups()` 僅支援單行 `追問：A｜B`，漏接多行清單；(c) `_repair_citations()` 的 `incomplete()` 與 `scope='answer'` 修正路徑未將 Call 1 有效 `追問：` 接回。同步修補解析、修訂／部分回答保留與精簡提示（零額外模型呼叫）。
+   - **根因 4（四段重複抄表與深度不足）**：實證 `stage3d.context_injected` 原為 `false`（無重複注入），重複來自 `PRODUCT_ANALYSIS` 強迫四段反覆重述原值與模擬聲明；精簡為三段（「測試結果比較表」「工程分析與待驗證假設」「優先改善與驗證順序（P1／P2／P3）」），模擬限制僅聲明一次、不重抄原值。
+   - **根因 5（Wi-Fi 排查指南誤套 5G NR `n78`）**：於 `stage3d.py` 新增通用跨技術領域來源適用性檢查 `tag_cross_domain_passages()`，自動偵測 Wi-Fi ↔ 5G NR 跨介面來源並於段落標頭與 Stage 3D 提示標明不可套用，強制隔離於獨立「跨情境參考限制」。
+
+| 配對複驗項目（`edaeeac7` 真人基線 vs `f5fe06db` 內部授權實境複驗，**非真人 UI**） | 修正前（`edaeeac7`） | 修正後（`41662139`／`f5fe06db`） | 改善與防退化結果 |
+|---|---|---|---|
+| **Q1. `EN-DC` 一般知識串流（`mobile`）** | 16.80s（TTFT 1.03s）、1 次模型、**`followups=[]`** | **20.44s**（首字可見 **1.84s**、TTFT **0.98s**、77 批 `delta`）、1 次模型（`none`）、**3 項延伸知識**、`stage3d=null`、0 企業污染 | **PASS**：Streaming 與來源標示零退化、延伸知識完全恢復（3 項） |
+| **Q3. `DEV-A100` vs `DEV-B200` 比較與改善建議（`csit`）** | **80.43s**（真人 83s）、2 次模型（13,446 tok）、`verified_partial_answer`（`部分回答／引用修訂受限`）、**`followups=[]`**、Wi-Fi `[S4]` 混入步驟 4 | **`49.75s`**（引擎 48.69s，**-39.5%**；無修訂路徑 `38.60s`、1 次模型 **-52.8%**）、`end_turn（完成）`、`source_referenced`、**0 警告**、恢復延伸知識、完整 **P1／P2／P3** 優先驗證順序、**`cross_domain_guarded=1`**（`[S4]` 嚴格隔離於「跨情境參考限制」） | **PASS**：消除降級與重複聲明、恢復深度與延伸知識、阻斷 Wi-Fi 結論套用 5G NR |
+| **防退化與部署驗證（`f5fe06db`）** | — | 不可變 Web 映像 `--network none --read-only`（Flag 0/1）：Web 21 套件 **304/304**＋Stage 3D **12/12 PASS**；Playwright 現行 3 套 **3/3 PASS**；`HTTPS 3030 /health=200`、`RestartCount=0`、全域五開關 `0`、14 靜態檔與 88 非目標容器零異動、兩層永久備份（`b41202e9`、`5c4bfb60`）完整保留 | **PASS**（待 Owner 擇題確認，不要求重跑全題庫；第三階段整體維持 **PARTIAL**，不啟動第四階段） |
+
+## 2026-12-29 穩定版本永久保護＋Stage 3D 深度工程分析整合與成品交付（前輪保留）
 
 證據 ID：`KM-QA-20261229-STAGE3D-DELIVERY`。本輪先完成強制三層永久備份保護與隔離可還原驗證，再以最小增量完成 Stage 3D 深度工程分析整合與主 DEV 3030 協調部署（`edaeeac74e11dd1495a0dfe1905b41df78955155`），保留第二階段凍結核心零退化；Production、CSIT、Shared Identity、既有索引與 87 個非目標容器完全未動。
 
