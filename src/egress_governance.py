@@ -372,6 +372,14 @@ def requires_pre_retrieval_local_scope(
     if q and any(rx.search(q) for rx in pol["local_only_filename_patterns"]):
         return True, ["question_matches_protected_pattern"]
 
+    # Pure untainted general-knowledge queries never touch catalog documents; check BEFORE
+    # catalog.documents() so access.dependencies remains empty for pure general-knowledge Streaming.
+    if q:
+        from .zone_pages.planning import query_plan
+        pre_plan = query_plan(q, numeric_available=False, complete=None, current_zone=zone_id)
+        if pre_plan.get("general_only"):
+            return False, []
+
     # Check authorized catalog metadata in this zone (zero LLM calls, zero content egress)
     if catalog is not None and callable(getattr(catalog, "documents", None)):
         try:
@@ -381,11 +389,7 @@ def requires_pre_retrieval_local_scope(
             return True, ["catalog_scope_unverifiable_fail_closed"]
         local_docs = [d for d in (docs or ()) if record_is_local_only(d, policy=pol)]
         if local_docs:
-            # Check if the question is explicitly general-knowledge-only; otherwise protect before any planner call
-            from .zone_pages.planning import query_plan
-            pre_plan = query_plan(q, numeric_available=False, complete=None)
-            if not pre_plan.get("general_only"):
-                return True, [f"zone_contains_local_only_docs:{len(local_docs)}"]
+            return True, [f"zone_contains_local_only_docs:{len(local_docs)}"]
 
     return False, []
 

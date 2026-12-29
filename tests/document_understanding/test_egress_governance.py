@@ -733,6 +733,24 @@ class ZoneAgentZeroEgressTests(unittest.TestCase):
             return "EN-DC 結合 4G LTE 主站與 5G NR 輔站以提升吞吐量。\n追問：EN-DC 與 5G SA 的差異為何？"
         local_mock = Mock(side_effect=AssertionError("Untainted pure general knowledge should preserve cloud path!"))
 
+        # Verify catalog.documents() is NOT even called on untainted general_only (preserving empty access.dependencies for Streaming)
+        with tempfile.TemporaryDirectory() as tmp:
+            pf = _write_policy_file(Path(tmp), {"default_egress": "cloud_allowed", "local_only_source_types": ["TestReport"]})
+            with patch.dict(os.environ, {"KM_LOCAL_ONLY_POLICY_FILE": pf}, clear=False):
+                pol = load_egress_policy(force_reload=True)
+                bad_cat = SimpleNamespace(documents=Mock(side_effect=AssertionError("catalog.documents must not run for untainted general_only!")))
+                pre_local, pre_reasons = requires_pre_retrieval_local_scope(
+                    question="請以一般技術知識說明 EN-DC 的運作原理，不需要查詢企業內部文件。",
+                    zone_names=["行動通訊知識專區"],
+                    zone_id="mobile",
+                    catalog=bad_cat,
+                    conversation_tainted=False,
+                    policy=pol,
+                )
+                self.assertFalse(pre_local)
+                self.assertEqual(pre_reasons, [])
+                bad_cat.documents.assert_not_called()
+
         res, taints = self._run_agent(
             docs=[],
             hits=[],
