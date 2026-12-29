@@ -1281,11 +1281,27 @@ class ZoneAgent:
         executor=ToolExecutor(plan,budget)
         if plan['denied'] and not plan['mixed']:
             return _stamp(self._simple(task_id,owner,question,plan,executor,'無法提供未經授權的部門資料；不以模型知識替代來源授權。','status','denied',started,emit))
+        current_zone_docs = None
         if current and access.permissions is not None and not document_followup:
             decision=routing.route(asked if intent!='none' else question,None,
                 allowed_zone_ids=access.permissions.zones,external=access.permissions.external,product_context=intent!='none')
             choices=decision['zones'] or decision['all_zones']
             cross=bool(re.search(r'跨專區|跨領域|跨文件|整合|cross[- ](?:zone|domain|document)|across',question,re.I) or (len(decision['zones'])>1 and any(z['id']==current for z in choices)))
+            owned_in_current = False
+            if (choices and not any(z['id']==current for z in choices)
+                    and not explicit_destination
+                    and decision['intent'] != 'denied'
+                    and decision['understanding']['data_kind'] in {'static_knowledge', 'unknown'}
+                    and callable(getattr(self.catalog, 'documents', None))):
+                from .relevance import document_name
+                doc_tokens = [t.casefold() for t in re.findall(r'[A-Za-z]{2,}[0-9][A-Za-z0-9._-]*', question)]
+                if doc_tokens:
+                    current_zone_docs = self.catalog.documents(zone_names)
+                    for d in current_zone_docs:
+                        dname = document_name(d).casefold()
+                        if any(re.search(r'(?<![a-z0-9])' + re.escape(tok) + r'(?![a-z0-9])', dname) for tok in doc_tokens):
+                            owned_in_current = True
+                            break
             if cross and decision['understanding']['data_kind']=='static_knowledge':
                 from ..csit_integration_v1.zones import search_names
                 zone_names=list(zone_names)
@@ -1295,7 +1311,7 @@ class ZoneAgent:
                     zone_names+=search_names('verification' if z['id']=='csit' else z['id'])
                 zone_names=list(dict.fromkeys(zone_names))
                 plan['zone_scope']='authorized_cross_zone'
-            elif choices and not any(z['id']==current for z in choices):
+            elif choices and not any(z['id']==current for z in choices) and not owned_in_current:
                 for z in choices:
                     access.permissions.zone(z['id'],data=False)
                 text='此問題請前往下列專區查詢。'+decision['capability']['limitation']
@@ -1359,7 +1375,12 @@ class ZoneAgent:
             return ref is not None and json.dumps(asdict(ref),sort_keys=True) in document_refs
         search_documents=None
         if document_refs and callable(getattr(self.catalog,'documents',None)):
-            search_documents=[d for d in self.catalog.documents(zone_names) if referenced_document(d)]
+            base_docs = current_zone_docs if current_zone_docs is not None else self.catalog.documents(zone_names)
+            search_documents=[d for d in base_docs if referenced_document(d)]
+        elif isinstance(self.catalog, ZoneCatalog) and 'qdrant' in plan['tools']:
+            # Fetch authorized zone document list once per request so multi-clause queries
+            # do not repeat full ACL/policy scans N times; revalidate() still guards every read.
+            search_documents = current_zone_docs if (current_zone_docs is not None and plan.get('zone_scope') != 'authorized_cross_zone') else self.catalog.documents(zone_names)
         # Keep the existing fallback inside the same search budget even when a
         # compound question produces multiple product-zone query variants.
         fallback_slot=bool(not plan['requires_product_report'] and ZONE_BY_ID['verification'] in zone_names and model_identifiers(asked) and access.permissions is not None)
@@ -1409,6 +1430,7 @@ class ZoneAgent:
         if missing_hits:access.require_all(missing_hits)
         budget.check()
         passages = [{"source": h["doc"]["title"], "original_file_name": h["doc"].get("original_file_name"), "revision_id": h["doc"]["revision_id"], "location_label": h["chunk"]["location_label"], "publisher": h["doc"]["publisher"],
+                     "chunk_index": h["chunk"].get("chunk_index"),
                      "analysis_eligible": h["doc"]["analysis_eligible"], "content": h["chunk"]["content"], '_source_key':h['doc']['_source_key'],
                      '_document_intelligence': h['chunk'].get('document_intelligence'),
                      'local_only': h['doc'].get('local_only') if h['doc'].get('local_only') is not None else h['chunk'].get('local_only'),
@@ -1592,16 +1614,52 @@ class ZoneAgent:
             main='目前獲授權範圍未取得足夠相關證據，未使用低相關文件產生答案。'
         from .facts import extract_fact
         fact=extract_fact(asked,passages) if intent!='threshold' and not history and not file_records and not consult and not plan['graph'] else None
+        fastpath = None
+        if (not fact and passages and not history and not file_records and not consult
+                and intent != 'threshold' and not formal_evidence_missing):
+            from .structured_fastpath import try_structured_fastpath
+            cand_fp = try_structured_fastpath(
+                asked,
+                passages,
+                plan,
+                allow_stage3d_trial=bool(stage3d_bundle),
+            )
+            if cand_fp is not None:
+                fp_check = citation_check(cand_fp['answer_main'], passages)
+                if fp_check['status'] == 'source_referenced' and not _substantive_flags(fp_check, cand_fp['answer_main']):
+                    fastpath = cand_fp
         generated=False;general_generated=False;citation_repair=None
         invalid_refs=[]
         direct_answer=plan['direct'] or (active_complete is None and not local_only_active) or budget.calls>=2 or formal_evidence_missing
-        if formal_evidence_missing:fact=None
-        if local_only_active and active_complete is None and passages and not fact and not direct_answer:
+        if formal_evidence_missing:fact=None;fastpath=None
+        if local_only_active and active_complete is None and passages and not fact and not fastpath and not direct_answer:
             return _local_unavailable(plan,executor)
         if fact:
             access.revalidate()
             main=fact['answer'];n=fact['candidates'][0]['index']+1;p=passages[n-1]
             cited=[{'ref':'S'+str(n),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':'document_fact','source_reference':p['source_reference'],'evidence_quote':fact['candidates'][0]['quote'],'evidence_location':fact['candidates'][0]['location']}]
+        elif fastpath:
+            access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
+            main = fastpath['answer_main']
+            followups = list(fastpath.get('followups') or [])
+            cited = [
+                {
+                    'ref': f'S{idx + 1}',
+                    'source': passages[idx]['source'],
+                    'original_file_name': passages[idx].get('original_file_name'),
+                    'revision_id': passages[idx]['revision_id'],
+                    'location_label': passages[idx]['location_label'],
+                    'publisher': passages[idx]['publisher'],
+                    'wfa_document_id': passages[idx]['revision_id'].split(':')[0][:8].upper(),
+                    'analysis_eligible': passages[idx]['analysis_eligible'],
+                    'evidence_kind': passages[idx].get('evidence_kind', 'document_fact'),
+                    'source_reference': passages[idx].get('source_reference'),
+                    'source_dependencies': passages[idx].get('source_dependencies', []),
+                }
+                for idx in fastpath['cited_indices']
+                if 0 <= idx < len(passages)
+            ]
+            trace.append({'tool': 'structured_fastpath', 'method': fastpath['method'], 'rows': fastpath.get('matched_rows') or fastpath.get('discrepancies')})
         elif direct_answer and passages:
             main='\n\n'.join('[S'+str(i)+'] '+p['content'][:p.get('limit',MAX_PASSAGE_CHARS)] for i,p in enumerate(passages[:4],1))
             cited=[{'ref':'S'+str(i),'source':p['source'],'original_file_name':p.get('original_file_name'),'revision_id':p['revision_id'],'location_label':p['location_label'],'publisher':p['publisher'],'analysis_eligible':p['analysis_eligible'],'evidence_kind':p.get('evidence_kind','document_fact'),'source_reference':p.get('source_reference')} for i,p in enumerate(passages[:4],1)]
@@ -1680,8 +1738,8 @@ class ZoneAgent:
                   '_retrieval_question':asked[:2000],
                   "_authority_sources": list(access.dependencies), '_authority_zone':zone_label,
                   '_authority_passages':[{k:v for k,v in p.items() if k!='_document_intelligence'} for p in passages[:PASSAGES]], 'query_plan':plan,'time_context':plan['time_context'],'retrieval':retrieval,'tool_results':executor.events,
-                  'fact_extraction':fact,'citation_repair':citation_repair,
-                  'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_fact' if fact else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
+                  'fact_extraction':fact,'structured_fastpath':({k:v for k,v in fastpath.items() if k!='answer_main'} if fastpath else None),'citation_repair':citation_repair,
+                  'evidence_summary':{'document_facts':sum(c.get('evidence_kind')=='document_fact' for c in cited),'database_calculations':sum(c.get('evidence_kind')=='database_calculation' for c in cited),'graph_associations':sum(c.get('evidence_kind')=='graph_association' for c in cited),'metadata_records':sum(c.get('evidence_kind')=='metadata_record' for c in cited),'compiled_chunks_reused':compiled_used,'previous_result_reused':bool(previous),'answer_kind':'general_knowledge' if general_generated else 'source_fact' if (fact or fastpath) else 'source_quotes' if direct_answer else 'ai_synthesis' if cited else 'insufficient_evidence'},
                   "_authority_userfiles": [[fid,record["sha256"]] for fid,record in file_records.items()],
                   'graph_evidence':[{k:p.get(k) for k in ('source','revision_id','location_label')} | {'content':p['content'][:4000],'partial':len(p['content'])>4000} for p in graph[:4]],
                   "citation_warnings":[*("無法驗證引用 S"+n for n in invalid_refs), *("回答引用與清單不一致："+ref for ref in missing_citation_refs)],

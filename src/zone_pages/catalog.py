@@ -329,12 +329,16 @@ class ZoneCatalog:
             hits.extend(fused.values())
         candidate_count=len(hits)
         for hit in hits:
-            rel=relevance(query,hit['chunk']['content'],document_name(hit['doc']),hit.get('semantic_score'))
-            if hit.get('page_matches'):
-                rel['lexical_matches']+=hit['page_matches']*2
-                rel['page_matches']=hit['page_matches']
-            hit['relevance']=rel
+            hit['relevance']=relevance(query,hit['chunk']['content'],document_name(hit['doc']),hit.get('semantic_score'))
         hits=[h for h in hits if h['relevance']['accepted']]
+        if req_pages:
+            # Boost at most the top 3 highest-scoring chunks per requested page so a single
+            # requested page cannot crowd out other high-semantic metadata/result pages.
+            page_boosted = [h for h in hits if h.get('page_matches')]
+            page_boosted.sort(key=lambda h: (h['page_matches'], h['relevance']['anchor_matches'], h['score']), reverse=True)
+            for h in page_boosted[:max(3, len(req_pages) * 3)]:
+                h['relevance']['lexical_matches'] += h['page_matches'] * 2
+                h['relevance']['page_matches'] = h['page_matches']
         hits.sort(key=lambda h:(h['relevance']['anchor_matches'],h['relevance']['lexical_matches'],h['score']),reverse=True)
         _search_diagnostics.set({'status':'matched' if hits else 'below_relevance' if candidate_count else 'no_match',
                                  'candidate_chunks':candidate_count,'relevant_chunks':len(hits)})

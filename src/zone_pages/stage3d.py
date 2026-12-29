@@ -328,12 +328,15 @@ def build_stage3d_bundle(
 ) -> dict[str, Any]:
     """Assemble deterministic Stage 3D evidence bundle across Compile/Structured/Multimodal/Graph/Timescale."""
     from .facts import structured_evidence_records, compare_passage_evidence, multimodal_evidence_records
+    from .structured_fastpath import detect_table_summary_discrepancies
 
     structured_all: list[dict[str, Any]] = []
     structured_comps: list[dict[str, Any]] = []
+    table_discrepancies: list[dict[str, Any]] = []
     if activation.get("use_structured"):
         structured_all = structured_evidence_records(passages, include_unresolved=True, allow_stage3d_trial=True)
         structured_comps = compare_passage_evidence(passages, allow_stage3d_trial=True)
+    table_discrepancies = detect_table_summary_discrepancies(passages)
 
     mm_records: list[dict[str, Any]] = []
     if activation.get("use_multimodal"):
@@ -397,6 +400,15 @@ def build_stage3d_bundle(
         lines.append("[Stage 3D TimescaleDB 趨勢查詢] 已將參數化統計納入 [S] 資料庫彙總段落，引用時請直接對應其 [S] 編號並分開呈現不同設備／版本／條件。")
     elif activation.get("use_timescale") and ts_data.get("status") == "insufficient_evidence":
         lines.append("[Stage 3D TimescaleDB 趨勢查詢] 目前獲授權範圍查無對應歷史量測數據，請明示證據不足，不得補造趨勢。")
+
+    if table_discrepancies:
+        lines.append("[Stage 3D 表格彙總與分項一致性檢核（確定性算術比對，保留原文數值不自行修改）]")
+        for d in table_discrepancies[:4]:
+            detail_desc = "、".join(f"{lbl}={val}" for lbl, val in d["detail_items"])
+            lines.append(
+                f"- [{d['ref']}] {d['location_label']} 欄位「{d['column']}」：分項 {detail_desc}（合計 {d['expected_sum']}）"
+                f" 與彙總列 {d['total_row_label']}={d['reported_total']} 不一致。"
+            )
 
     cross_items = list(cross_domain_flagged or [])
     if cross_items:

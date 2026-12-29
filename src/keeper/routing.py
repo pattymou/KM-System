@@ -85,6 +85,20 @@ def _has_unnegated_match(pattern, text):
     return False
 
 
+def _in_document_content_query(question: str) -> bool:
+    """True when the question asks about pages, figures, tables, or metadata inside a specific report/document rather than lab facility setup or live APIs."""
+    q = question or ""
+    if re.search(r"實驗室|機房|\blab\b|保管人|誰在用|預約|目前.*使用|現在.*使用|in use|currently.*us|reservation|booking", q, re.I):
+        return False
+    has_doc_ref = bool(re.search(
+        r"(?:報告|文件|附件|report|document|attachment)[^，,。！？；;\n]{0,24}(?:第\s*\d+\s*頁|頁碼|圖片|原圖|附圖|架構圖|方塊圖|外觀|圖表|表格|章節|版本|日期|彙總|細項|矛盾|不一致|摘要|內容|page\s*\d+|figure|diagram|table|chart|photo)"
+        r"|(?:[A-Za-z]{2,}[0-9][A-Za-z0-9._-]*|\bDUT\b|產品|機種)\s*(?:的)?(?:測試)?(?:報告|文件|附件|report)",
+        q,
+        re.I,
+    ))
+    return has_doc_ref
+
+
 def product_evidence_intent(question, *, product_context=False):
     """Navigation and evidence purpose are separate from a formal release decision."""
     concept=re.search(r'測試方法|量測方法|如何(?:測試|量測)|定義|原理|概念|\b(?:definition|principle|how to (?:test|measure))\b',question,re.I)
@@ -100,7 +114,7 @@ def product_evidence_intent(question, *, product_context=False):
     if concept and not real_request and not re.search(r'驗收(?:結果|判定|門檻)|測試報告|量測結果|測試結果',question):return 'none'
     from ..zone_pages.relevance import model_identifiers
     product=bool(product_context or model_identifiers(question) or re.search(r'產品|機種|測試報告|量測結果|\b(?:product|device|DUT|test report)\b',question,re.I))
-    validation=bool(re.search(r'驗收|門檻|合格|通過|實測|量測|測試結果|測試報告|數據|數值|吞吐|throughput|threshold|criteria|measurement|(?<![A-Za-z])(?:DL|UL|TRP|TRS)(?![A-Za-z])|acceptance|test results?|test reports?',question,re.I))
+    validation=bool(re.search(r'驗收|門檻|合格|通過|實測|量測|測試結果|測試報告|數據|數值|吞吐|throughput|threshold|criteria|measurement|(?<![A-Za-z])(?:DL|UL|TRP|TRS)(?![A-Za-z])|acceptance|test results?|test reports?',question,re.I) or _in_document_content_query(question))
     if not (product and validation):return 'none'
     if re.search(r'門檻|threshold|criteria|依.{0,20}(?:判定|判斷)|達標',question,re.I):return 'threshold'
     if re.search(r'比較|差異|\b(?:compar\w*|versus|vs)\b',question,re.I):return 'comparison'
