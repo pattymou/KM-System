@@ -40,11 +40,11 @@ SYSTEM = """你是 KM「{zone}」的助理，""" + SOURCE_RULE + """
 STATS_RULE = """統計與報告基本資料規則：標示「測試數據彙總」為資料庫對逐次數據之計算結果，平均／最大／最小／中位數／成功率照抄它且統計值只引用它（不自行加總或求平均）；依測試條件以表格分組，缺格寫「—」，開頭「依據」由系統加且不以「在這個專區的資料裡找不到」開頭。標示「報告基本資料」列出所屬專案（含名稱與編號）、測試案例、任務與設備；問專案／任務時以它為準，問「剛剛的數據」依前輪「依據」判斷報告。"""
 PRODUCT_EVIDENCE_RULE = """產品證據與門檻規則：產品查詢、比較及門檻判定可依相關、已授權且可追溯的附件或指南回答，不要求全為正式報告。僅取得部分產品或指標時，先回答可確認部分、缺少處標示未取得，不整題拒答。模擬數據明示模擬結果；指南不稱原始報告。使用者提供的門檻明示為本輪假設條件（非文件規格），達標／未達判定句及資料格須同時引用產品數值與條件來源，不推定正式驗收或放行。"""
 DERIVATION_FORMULA_RULE = """公式格式：數值推導獨立一行，以純文字呈現「數值推導：完整數字公式 = 結果 單位（指標及基準說明）[S1]」；限減法或 (A - B) / B * 100，A、B 須為引用原文同單位原值且運算元不帶單位、結果附單位，dBm 差用 dB、不對 dB／dBm 算百分比、基準不可為零。"""
-PRODUCT_ANALYSIS = """本題為產品工程數據比較，同一次回答完成分析，不只列數據或泛稱重測：
-- 預設結構：「測試結果比較表」「AI 工程分析」「建議驗證方向」「工程結論」；表格放原值、主要差異與已知門檻判定（表頭只留欄名，門檻放資料格）。預設不要逐條列完整數學公式，也不重複結論。
-- 「AI 工程分析」依「已知前提 → 有限判斷 → 尚缺證據」區分觀察與工程推測／待驗證，指出優先關注結果與缺少的控制變因，每項附事實前提引用（引用支持前提而非證實推論）。
-- 「建議驗證方向」優先依同介面與情境來源提出少量具體補測：固定條件、補測項目，以及不同結果分別支持或排除何種判斷（條件句，不捏造設定或次數）；跨情境借鑑須分開並標明限制。
-- 「工程結論」精簡整合可判定結果、無法判定項目與優先下一步。"""
+PRODUCT_ANALYSIS = """本題為產品工程數據比較，同一次回答完成分析，避免重複抄錄數據或重覆限制聲明（資料性質與模擬限制只在開頭或表格說明一次）：
+- 結構採三段：「測試結果比較表」「工程分析與待驗證假設」「優先改善與驗證順序」。
+- 「測試結果比較表」集中放原值、主要差異與已知門檻判定（表頭只留欄名，數值與門檻放資料格，逐格附 [Sn]）；預設不要逐條列完整數學公式。
+- 「工程分析與待驗證假設」不重抄表格數字，明確區分「文件事實 [Sn]」「尚缺控制條件／指標 [Sn]」與「合理工程假設（待實測驗證）」；針對關鍵瓶頸提出工程推論並標示待驗證性質。
+- 「優先改善與驗證順序」依優先序（P1／P2／P3）列出具體可執行的固定條件、補測項目與條件式判讀邏輯（若某結果成立則支持／排除何種瓶頸，不捏造設定值）；若含跨技術領域來源（如 Wi-Fi 指南用於 5G NR），必須嚴格隔離並明標不適用，不得混入主要驗證步驟。"""
 PRODUCT_ANALYSIS_DETAIL = """使用者明確要求詳細推導／計算方式／公式；在不降低引用與數值驗證標準的前提下，補列可驗證的數值推導公式、運算元、結果、單位與基準。只展開本題需要的公式，不捏造缺少的數值，也不把推導重複冒充原始量測。"""
 NOTHING = "在這個專區的資料裡找不到相關內容。"
 NOTHING_PREFIX = "在這個專區的資料裡找不到"   # the model may name the topic inside the sentence
@@ -78,10 +78,20 @@ def file_passages(records: dict[str, dict], question: str, limit: int = FILE_PAS
 def split_followups(reply: str) -> tuple[str, list[str]]:
     lines = (reply or "").strip().splitlines()
     for i in range(len(lines) - 1, -1, -1):
-        m = re.match(r"^\s*(?:\*\*)?追問[:：](?:\*\*)?\s*(.+)$", lines[i])
+        m = re.match(r"^\s*(?:#{1,6}\s+)?(?:\*\*)?(?:延伸)?追問[:：](?:\*\*)?\s*(.*)$", lines[i])
         if m:
-            asks = [a.strip(" 　-•") for a in re.split(r"[｜|]", m.group(1)) if a.strip(" 　-•")]
-            return "\n".join(lines[:i]).strip(), asks[:3]
+            inline = m.group(1).strip()
+            tail_lines = [ln.strip() for ln in lines[i + 1:] if ln.strip()]
+            raw_items: list[str] = []
+            if inline:
+                raw_items.extend(re.split(r"[｜|]", inline))
+            for ln in tail_lines:
+                cleaned = re.sub(r"^\s*(?:[-*•●▪]|\d+[.)、])\s*", "", ln).strip()
+                if cleaned:
+                    raw_items.extend(re.split(r"[｜|]", cleaned))
+            asks = [a.strip(" 　-•*") for a in raw_items if a.strip(" 　-•*")]
+            if asks:
+                return "\n".join(lines[:i]).strip(), asks[:3]
     return (reply or "").strip(), []
 
 
@@ -268,6 +278,8 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
     cited = [ln for ln in claims if valid(ln)]
     unsupported=[(ln,is_tbl) for ln,is_tbl in zip(claims,table_claims) if not valid(ln)]
     # Preserve sign, exponent and complete dotted versions; values belong to their cited source.
+    # Mobile generation identifiers (2G/3G/4G/5G/6G) are technology names, not measured quantities.
+    tech_gen=re.compile(r'(?<![A-Za-z0-9_.])[2-6]G(?![A-Za-z0-9_.])')
     numeric=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:,\d{3})*(?:\.\d+)*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])')
     # Closed-class English conjunctions/auxiliaries are grammar, never unit symbols.
     unit=re.compile(r'(?<![A-Za-z0-9_.])([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*((?!(?i:and|or|are|is|was|were|be|been|being|has|have|had|do|does|did|will|would|can|could|should|may|might|must|than|while|respectively)\b)[A-Za-zµμ°%Ω][A-Za-z0-9µμ°%Ω/²³^._-]{0,23}|秒|公尺|米|條)(?![A-Za-z])')
@@ -336,10 +348,10 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             op=order[1].lower()
             expected=a<=b if op in {'不高於','not higher than'} else a>=b if op in {'不低於','not lower than'} else a>b if op in {'高於','大於','higher than','above'} else a<b
             if normalize_unit(left[2])!=normalize_unit(right[2]) or not expected:bad_comparisons.append(text)
-        for number in numeric.findall(text):
+        for number in numeric.findall(tech_gen.sub('TECH_GEN',text)):
             values.append(number)
             if plain(number) not in available:missing.append(number)
-        for number,suffix in unit.findall(text):
+        for number,suffix in unit.findall(tech_gen.sub('TECH_GEN',text)):
             if (plain(number),normalize_unit(suffix)) not in pairs:missing.extend([number,number+' '+suffix])
     missing=list(dict.fromkeys(missing))
     return {"status":"insufficient" if unsupported or missing or bad_identities or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
@@ -404,10 +416,10 @@ def _substantive_flags(report, answer=''):
         return list(flagged)
     from .relevance import model_identifiers
     quantity=re.compile(r'(?<![A-Za-z0-9_.])[-+]?\d+(?:\.\d+)?')
-    factual_risk=re.compile(r'因果|導致|造成|因為|由於|證實|實測|量測(?:值|結果|為)|文件(?:記載|明示|指出)|原始報告|報告顯示|已通過|未通過|不合格|合格|premise|caused|proved|measured',re.I)
-    advisory_or_direct=re.compile(r'^(?:建議|可先|後續可|應優先|只改善|僅改善|單純|不能保證|無法保證|無法僅憑|不代表|recommend|suggest|further|note\b)',re.I)
-    orphan_ref=re.compile(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)')
-    has_orphan_ref=bool(answer and orphan_ref.search(answer))
+    factual_risk=re.compile(r'(?<!無)(?<!未)(?<!不)(?:因果|導致|造成|因為|由於|證實|實測|量測(?:值|結果|為)|文件(?:記載|明示|指出)|原始報告|報告顯示|已通過|未通過|不合格|合格|premise|caused|proved|measured)',re.I)
+    epistemic_label=re.compile(r'^(?:這些|上述|前述|以上|此|本項|相關)?(?:均|皆)?(?:屬|為|係)?(?:待驗證|尚待驗證|合理|初步)?(?:工程)?(?:判斷|推論|假設|推測|建議|方向)|^(?:此|該|上述)?(?:因果|推論|假設|結論|方向)(?:仍|尚)?(?:需|待)(?:實測|實驗|數據|驗證)(?:支持|確認|驗證)',re.I)
+    conditional_hyp=re.compile(r'^(?:若|如果|假如|當|在.+條件下|if\b|when\b)',re.I)
+    advisory_or_direct=re.compile(r'^(?:建議|可先|後續可|應優先|優先|只改善|僅改善|單純|不能保證|無法保證|無法僅憑|不代表|recommend|suggest|further|note\b)',re.I)
     out=[]
     for item in flagged:
         if item.get('kind')!='no_source':
@@ -415,9 +427,15 @@ def _substantive_flags(report, answer=''):
         if item.get('cell'):
             out.append(item);continue
         text=re.sub(r'^\s*(?:[-*+]\s+|\d+[.)、]\s*|\*\*)','',str(item.get('text') or '')).strip()
-        if quantity.search(text) or model_identifiers(text) or factual_risk.search(text) or has_orphan_ref:
+        if quantity.search(text):
             out.append(item);continue
-        if advisory_or_direct.search(text) and len(text)<=120:
+        if epistemic_label.search(text) and len(text)<=80 and not model_identifiers(text):
+            continue
+        if conditional_hyp.search(text) and len(text)<=180 and not re.search(r'實測為|量測(?:值|結果)為|文件(?:記載|明示)|已通過|未通過|已證實|確定導致',text):
+            continue
+        if model_identifiers(text) or factual_risk.search(text):
+            out.append(item);continue
+        if advisory_or_direct.search(text) and len(text)<=140:
             continue
         out.append(item)
     return out
@@ -655,7 +673,7 @@ class _GeneralStreamEmitter:
     """Bounded streaming sanitizer for verified pure-general-knowledge answers."""
 
     _FOOTER = '\n\n精確規範條文、版本、認證要求及數值限制仍需權威來源核對。'
-    _FOLLOWUP_RE = re.compile(r'\n[ \t]*(?:\*\*)?追問[:：]')
+    _FOLLOWUP_RE = re.compile(r'\n[ \t]*(?:#{1,6}\s+)?(?:\*\*)?(?:延伸)?追問[:：]')
     _LINK_RE = re.compile(r'\[([^]\n]+)\]\(https?://[^)]+\)')
 
     def __init__(self, emit: Callable[[dict], None]) -> None:
@@ -758,7 +776,7 @@ class ZoneAgent:
 以繁體中文直接回答重點，簡單問題只給必要內容；複雜分析才補充細節，避免重複結論、數值與來源說明。明確區分可能隨版本不同的細節。
 精確條文、規格版本、認證要求及數值限制若未經權威來源核對，不能聲稱已驗證；說明需核對權威來源。
 沒有把握就明說，不假造。請勿輸出查詢規劃或 JSON。
-完成主要回答後，若有實際價值的延伸方向，另起一行以「追問：」列出 1–3 項（用「｜」分隔、使用者可直接提問或點選送出、不重複原題、不寫邀請句、無新方向才省略）。"""
+完成主要回答後，另起一行以「追問：」列出 1–3 項有價值的延伸問題（用「｜」分隔、使用者可直接提問或點選送出、不重複原題、不寫邀請句；僅於確無延伸方向時省略）。"""
         messages=[{'role':'system','content':prompt+'\n系統時間：'+json.dumps(plan['time_context'],ensure_ascii=False)},
                   {'role':'user','content':plan['public_question']}]
         from .planning import select_reasoning_effort
@@ -815,6 +833,7 @@ class ZoneAgent:
         def _passage_header(i, p):
             parts=[p['location_label'],p.get('evidence_kind','document_fact'),f"來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}"]
             if p.get('document_type'):parts.append(f"文件用途：{p['document_type']}")
+            if p.get('cross_domain_warning'):parts.append(f"適用限制：{p['cross_domain_warning']}")
             return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{passage_evidence(p)}"
         context = "\n\n".join(_passage_header(i, p) for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
@@ -949,6 +968,10 @@ class ZoneAgent:
             partial='### 部分回答／引用修訂受限\n\n'+'\n\n'.join(kept)
             verified=citation_check(partial,passages)
             if kept and verified['summary']['claims_cited'] and not _substantive_flags(verified,partial):
+                _, rep_f = split_followups(repaired_draft) if repaired_draft else ('', [])
+                keep_f = rep_f or followups
+                if keep_f:
+                    partial += '\n追問：' + '｜'.join(keep_f)
                 return partial,{**diagnostic,'status':'verified_partial','reason':reason,'final':verified}
             diagnostic['status']=reason
             return '引用無法驗證；未能產生通過引用與數值驗證的答案，請縮小問題範圍後重試。',diagnostic
@@ -1003,6 +1026,8 @@ class ZoneAgent:
             diagnostic['reason']='form_slots_removed'
             return incomplete('rejected')
         if candidate.strip() and final['summary']['claims_cited'] and not _substantive_flags(final,candidate):
+            if not local and followups and not split_followups(candidate)[1]:
+                candidate=candidate.rstrip()+'\n追問：'+'｜'.join(followups)
             diagnostic['status']='corrected';return candidate,diagnostic
         return incomplete('rejected',candidate)
 
@@ -1299,7 +1324,7 @@ class ZoneAgent:
             result['retrieval']=retrieval
             return result
         stage3d_bundle = None
-        from .stage3d import stage3d_enabled_for_access, should_activate_stage3d, rerank_engineering_passages, build_stage3d_bundle, timescale_trend_passage
+        from .stage3d import stage3d_enabled_for_access, should_activate_stage3d, rerank_engineering_passages, build_stage3d_bundle, timescale_trend_passage, tag_cross_domain_passages
         stage3d_on, stage3d_mode = stage3d_enabled_for_access(access)
         if stage3d_on and not formal_evidence_missing:
             stage3d_act = should_activate_stage3d(
@@ -1314,6 +1339,7 @@ class ZoneAgent:
                 stage3d_reranked = False
                 if stage3d_act['use_rerank']:
                     passages, stage3d_reranked = rerank_engineering_passages(asked, passages)
+                passages, stage3d_cross_domain = tag_cross_domain_passages(asked, passages)
                 if stage3d_act['use_graph'] and not graph and self.graph_search is not None and hits and executor.counts['neo4j'] == 0:
                     if 'neo4j' not in plan['tools']:
                         plan['tools'].append('neo4j')
@@ -1348,6 +1374,7 @@ class ZoneAgent:
                     graph_items=graph,
                     timescale_trends=stage3d_ts,
                     reranked=stage3d_reranked,
+                    cross_domain_flagged=stage3d_cross_domain,
                 )
         main, followups, cited = '目前獲授權範圍未取得足夠相關證據，無法據此回答。', [], []
         if not passages and any(v['status']=='source_unavailable' for v in retrieval):

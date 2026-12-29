@@ -388,6 +388,85 @@ class Stage3DEngineeringAnalysisTests(unittest.TestCase):
         self.assertEqual(res["status"], "insufficient_evidence")
         self.assertEqual(res["rows"], [])
 
+    def test_5g_generation_identifier_not_flagged_as_5_g_measurement(self):
+        from src.zone_pages.agent import citation_check
+        passages = [
+            {"source": "WiFi 排查指南", "original_file_name": "wifi.pdf", "content": "本指南提供一般 WiFi 吞吐量排查順序，非實測結果，兩種無線介面不得混用判定。"},
+            {"source": "5G NR 指南", "original_file_name": "nr.pdf", "content": "頻段 n78，頻寬 100 MHz，DL 850 Mbps，5 GHz 測試不適用。"},
+        ]
+        # 5G NR in a sentence citing [S1] (which lacks '5G') must NOT trigger false value_not_found '5'/'5 G'
+        ans_ok = "此 WiFi 指南不適用於 5G NR 介面直接判定。[S1]"
+        rep_ok = citation_check(ans_ok, passages)
+        self.assertEqual(rep_ok["status"], "source_referenced", rep_ok["flagged"])
+
+        # Real frequency/measurement like '5 GHz' or '500 Mbps' MUST still be strictly validated!
+        ans_bad = "該裝置在 5 GHz 頻段測得 500 Mbps。[S1]"
+        rep_bad = citation_check(ans_bad, passages)
+        self.assertEqual(rep_bad["status"], "insufficient")
+        self.assertTrue(any(f.get("value") in {"5 GHz", "500 Mbps", "500"} for f in rep_bad["flagged"]))
+
+    def test_substantive_flags_allows_epistemic_and_conditional_hypotheses_but_blocks_false_facts(self):
+        from src.zone_pages.agent import _substantive_flags
+        report = {
+            "status": "insufficient",
+            "summary": {"claims": 10, "claims_cited": 6},
+            "flagged": [
+                {"kind": "no_source", "text": "這些屬待驗證工程判斷。", "reasons": ["no_source"]},
+                {"kind": "no_source", "text": "此因果仍需實測支持。", "reasons": ["no_source"]},
+                {"kind": "no_source", "text": "   - 若 B200 的鏈路品質或 MCS 明顯較差，這可支持進一步檢查射頻、干擾或鏈路適配。", "reasons": ["no_source"]},
+                {"kind": "no_source", "text": "   - 若有線基準或伺服器資源已成瓶頸，不能將差異歸因於產品射頻性能。", "reasons": ["no_source"]},
+            ],
+        }
+        self.assertEqual(_substantive_flags(report, "這些屬待驗證工程判斷。"), [])
+
+        # Substantive unverified measurement / causal assertion MUST remain blocked
+        bad_report = {
+            "status": "insufficient",
+            "summary": {"claims": 10, "claims_cited": 8},
+            "flagged": [
+                {"kind": "no_source", "text": "實測結果已證實 B200 射頻模組故障導致吞吐量下降 230 Mbps。", "reasons": ["no_source"]},
+            ],
+        }
+        self.assertEqual(len(_substantive_flags(bad_report, "")), 1)
+
+    def test_split_followups_multiline_and_repair_partial_preserve_followups(self):
+        from src.zone_pages.agent import split_followups
+        multiline = "主要回答內容。\n\n**延伸追問：**\n- EN-DC 與 5G SA 的核心網架構差異？\n- EN-DC 常見的雙連線切換失敗原因？"
+        body, asks = split_followups(multiline)
+        self.assertEqual(body, "主要回答內容。")
+        self.assertEqual(asks, ["EN-DC 與 5G SA 的核心網架構差異？", "EN-DC 常見的雙連線切換失敗原因？"])
+
+        # Verify partial answer fallback preserves valid follow-ups from Call 1
+        doc_a = "11111111-1111-4111-8111-111111111111"
+        src_a = {"document_id": doc_a, "version": 1, "source_type": "DocumentLibraryFile", "source_entity_id": None}
+        refs = {(f"{doc_a}:v1", "rev-a"): ResourceRef(doc_a, 1, "DocumentLibraryFile")}
+        passages = [{"source": "5G NR 指南", "revision_id": "rev-a", "location_label": "第 1 頁", "publisher": "CSIT", "analysis_eligible": True, "_source_key": f"{doc_a}:v1", "evidence_kind": "document_fact", "source_reference": src_a, "content": "DEV-A100 DL 850 Mbps"}]
+
+        def fake_complete(_messages):
+            # Simulate Call 2 failing validation (wrong number 999 Mbps) so incomplete() triggers
+            return "DEV-A100 實測 999 Mbps。[S1]"
+
+        agent = ZoneAgent(_FakeCatalog([]), fake_complete)
+        from src.web_api.openai_compatible_client import RagBudget
+        draft = "DEV-A100 的 DL 為 850 Mbps。[S1]\n\n未驗證段落數值 777 Mbps。[S1]\n追問：補測 SINR 與 RSRP 的建議條件？｜如何比較不同頻寬下的吞吐量？"
+        with knowledge_scope(_make_access(references=refs)):
+            repaired, diag = agent._repair_citations(draft, passages, [{"role": "user", "content": "q"}], RagBudget(seconds=60))
+        self.assertEqual(diag["status"], "verified_partial")
+        _, kept_asks = split_followups(repaired)
+        self.assertEqual(kept_asks, ["補測 SINR 與 RSRP 的建議條件？", "如何比較不同頻寬下的吞吐量？"])
+
+    def test_cross_domain_tagging_isolates_wifi_guide_for_5g_nr_context(self):
+        from src.zone_pages.stage3d import tag_cross_domain_passages
+        passages = [
+            {"source": "5G NR 訊號品質技術指南", "original_file_name": "5G_NR.pdf", "content": "頻段：n78｜頻寬：100 MHz，DEV-A100 DL 850 Mbps"},
+            {"source": "WiFi Throughput 異常排查指南", "original_file_name": "WiFi_SOP.pdf", "content": "本指南提供一般 WiFi 吞吐量排查順序。DEV-A100 屬 n78 模擬資料，並非 WiFi 實測結果，兩種無線介面不得混用判定。"},
+        ]
+        tagged, flagged = tag_cross_domain_passages("請比較 DEV-A100 與 DEV-B200 模擬效能報告差異與改善建議", passages)
+        self.assertEqual(len(flagged), 1)
+        self.assertEqual(flagged[0]["ref"], "S2")
+        self.assertIn("Wi-Fi 專屬文件", tagged[1]["cross_domain_warning"])
+        self.assertNotIn("cross_domain_warning", tagged[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,59 @@ _MODEL_OR_METRIC_RE = re.compile(
     r"\b(?:[A-Z]{2,}[0-9][A-Za-z0-9._-]{1,}|FW[-_ ]?[0-9][A-Za-z0-9._-]*|v\d+(?:\.\d+)+|2\.4\s*GHz|5\s*GHz|6\s*GHz|\d+\s*MHz|CH\d+|TRP|TRS|RSRP|RSRQ|SINR|EVM|RSSI|RvR|Throughput|Latency)\b",
     re.I,
 )
+_CELLULAR_DOMAIN_RE = re.compile(
+    r"\b(?:5G\s*NR|5G\s*SA|5G\s*NSA|EN-DC|NR-DC|LTE|3GPP|RSRP|RSRQ|SINR|n\d{1,3})\b|行動通訊|蜂巢",
+    re.I,
+)
+_WIFI_DOMAIN_RE = re.compile(
+    r"\b(?:Wi-?Fi|WLAN|802\.11[a-z]*|SSID|AP)\b|無線區域網路",
+    re.I,
+)
+_NON_APPLICABLE_MIX_RE = re.compile(r"並非\s*Wi-?Fi\s*實測|不得混用判定|非\s*5G\s*實測|not\s+applicable\s+to", re.I)
+
+
+def tag_cross_domain_passages(question: str, passages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Generic cross-technology domain applicability tagging (e.g., Wi-Fi SOP vs 5G NR evidence).
+
+    Never hides authorized sources; explicitly tags mismatched technology sources so engineering
+    recommendations never directly apply Wi-Fi-only rules to 5G NR (or vice versa).
+    """
+    q = question or ""
+    q_wifi = bool(_WIFI_DOMAIN_RE.search(q))
+    q_cell = bool(_CELLULAR_DOMAIN_RE.search(q))
+
+    # Infer primary technical domain from non-self-disclaiming passages when question names models without radio tech
+    primary_cell = q_cell
+    primary_wifi = q_wifi
+    if not (primary_cell or primary_wifi):
+        cell_votes = 0
+        wifi_votes = 0
+        for p in passages or ():
+            title = str(p.get("source") or "") + " " + str(p.get("original_file_name") or "")
+            body = str(p.get("content") or "")
+            if _CELLULAR_DOMAIN_RE.search(title) or (not _WIFI_DOMAIN_RE.search(title) and _CELLULAR_DOMAIN_RE.search(body)):
+                cell_votes += 1
+            if _WIFI_DOMAIN_RE.search(title) and not _NON_APPLICABLE_MIX_RE.search(body):
+                wifi_votes += 1
+        primary_cell = cell_votes > 0 and wifi_votes == 0
+        primary_wifi = wifi_votes > 0 and cell_votes == 0
+
+    flagged: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
+    for idx, p in enumerate(passages or ()):
+        title = str(p.get("source") or "") + " " + str(p.get("original_file_name") or "")
+        body = str(p.get("content") or "")
+        warning = None
+        if primary_cell and not q_wifi and _WIFI_DOMAIN_RE.search(title) and not _CELLULAR_DOMAIN_RE.search(title):
+            warning = "此為 Wi-Fi 專屬文件，不得直接套用於 5G NR／行動通訊判定或主要驗證步驟；僅可於獨立「跨情境參考限制」提及並標明不適用。"
+        elif primary_wifi and not q_cell and _CELLULAR_DOMAIN_RE.search(title) and not _WIFI_DOMAIN_RE.search(title):
+            warning = "此為 5G NR／行動通訊專屬文件，不得直接套用於 Wi-Fi 判定或主要驗證步驟；僅可於獨立「跨情境參考限制」提及並標明不適用。"
+        if warning:
+            out.append({**p, "cross_domain_warning": warning})
+            flagged.append({"ref": f"S{idx + 1}", "source": str(p.get("source") or ""), "warning": warning})
+        else:
+            out.append(p)
+    return out, flagged
 
 
 def stage3d_global_enabled() -> bool:
@@ -268,6 +321,7 @@ def build_stage3d_bundle(
     graph_items: list[dict[str, Any]] | None = None,
     timescale_trends: dict[str, Any] | None = None,
     reranked: bool = False,
+    cross_domain_flagged: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Assemble deterministic Stage 3D evidence bundle across Compile/Structured/Multimodal/Graph/Timescale."""
     from .facts import structured_evidence_records, compare_passage_evidence, multimodal_evidence_records
@@ -341,6 +395,12 @@ def build_stage3d_bundle(
     elif activation.get("use_timescale") and ts_data.get("status") == "insufficient_evidence":
         lines.append("[Stage 3D TimescaleDB 趨勢查詢] 目前獲授權範圍查無對應歷史量測數據，請明示證據不足，不得補造趨勢。")
 
+    cross_items = list(cross_domain_flagged or [])
+    if cross_items:
+        lines.append("[Stage 3D 跨技術領域來源適用性警示]")
+        for item in cross_items[:4]:
+            lines.append(f"- [{item['ref']}] 《{item['source']}》：{item['warning']}")
+
     context_block = "\n".join(lines)[:MAX_STAGE3D_CONTEXT_CHARS]
     public_summary = {
         "version": STAGE3D_VERSION,
@@ -365,6 +425,7 @@ def build_stage3d_bundle(
             "timescale_trend_status": ts_data.get("status"),
             "timescale_trend_rows": len(ts_data.get("rows") or []),
             "reranked": reranked,
+            "cross_domain_guarded": len(cross_items),
             "query_time_vision_calls": 0,
             "external_vision_allowed": False,
         },
