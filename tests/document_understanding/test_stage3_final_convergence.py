@@ -196,6 +196,7 @@ class Stage3FinalConvergenceTests(unittest.TestCase):
         p1 = {
             "source": "NR-DEV.pdf", "original_file_name": "NR-DEV.pdf", "revision_id": f"{doc_id}:1", "_source_key": f"k:{doc_id}",
             "chunk_index": 40, "location_label": "第 17 頁", "evidence_kind": "document_fact", "analysis_eligible": True, "source_reference": src,
+            "compiled_summary": "NR Total MAC 摘要要點",
             "content": (
                 "page-17-table-1\n"
                 "Band and Bandwidth (MHz) | NR Total MAC (Mbps) | NR Total MAC (Mbps) | Baseline (Mbps) : 90% of Theoretical MAC | IP Throughput Measurement (Mbps) | Result\n"

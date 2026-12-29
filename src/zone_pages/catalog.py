@@ -333,9 +333,18 @@ class ZoneCatalog:
         hits=[h for h in hits if h['relevance']['accepted']]
         if req_pages:
             # Boost at most the top 3 highest-scoring chunks per requested page so a single
-            # requested page cannot crowd out other high-semantic metadata/result pages.
+            # requested page cannot crowd out other high-semantic metadata/result pages;
+            # prefer chunks carrying structured pipe tables ahead of raw page-boilerplate chunks.
             page_boosted = [h for h in hits if h.get('page_matches')]
-            page_boosted.sort(key=lambda h: (h['page_matches'], h['relevance']['anchor_matches'], h['score']), reverse=True)
+            page_boosted.sort(
+                key=lambda h: (
+                    h['page_matches'],
+                    1 if '|' in (h['chunk'].get('content') or '') else 0,
+                    h['relevance']['anchor_matches'],
+                    h['score'],
+                ),
+                reverse=True,
+            )
             for h in page_boosted[:max(3, len(req_pages) * 3)]:
                 h['relevance']['lexical_matches'] += h['page_matches'] * 2
                 h['relevance']['page_matches'] = h['page_matches']

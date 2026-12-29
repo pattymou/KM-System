@@ -157,7 +157,15 @@ def _table_header_unit_pairs(hay: str, plain, normalize_unit) -> set[tuple[str, 
     pipe_units: dict[int, str] = {}
     pipe_cols: int = 0
     prev_partial_cols: int = 0
+    in_compiled_summary: bool = False
     for ln in lines:
+        if ln.startswith('入庫原文要點：'):
+            in_compiled_summary = True
+            continue
+        if in_compiled_summary:
+            if '|' not in ln:
+                continue
+            in_compiled_summary = False
         if '|' not in ln:
             pipe_units = {}
             pipe_cols = 0
