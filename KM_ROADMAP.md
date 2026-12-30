@@ -1,6 +1,6 @@
 # KM 專案路線圖
 
-更新：2026-12-29。依 Owner 確認的六個產品開發階段管理，**第二階段問答核心凍結（整體 PARTIAL）；第三階段 Stage 3A／3B 收尾、Stage 3C 已部署（活體含圖樣本 BLOCKED）、Stage 3D 深度工程分析已完成永久備份保護、不可變映像驗收與主 DEV 3030 受控試用部署，整體維持 PARTIAL，待 Owner 真人試用驗收**。本文件管理方向、工作與完成條件；實際版本、驗收數字及優先待辦只在 [KM_QA_STATUS.md](KM_QA_STATUS.md) 維護；架構、決策及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)，新 checkout 依 [README](README.md) 建立本機記憶。
+更新：2026-12-30。依 Owner 確認的六個產品開發階段管理，**第二階段問答核心凍結（整體 PARTIAL）；第三階段 Stage 3A–3D 核心功能正式收尾並凍結（2026-12-30 Owner 最終真人驗收 PASS，Web `22678c94`＋Worker `3d6e4072` 已建成對永久零外傳保護基準；整體維持 PARTIAL，安全／權限與既知格式限制列入追蹤清單）；第四階段已完成唯讀啟動規劃，停於實作核准點**。本文件管理方向、工作與完成條件；實際版本、驗收數字及優先待辦只在 [KM_QA_STATUS.md](KM_QA_STATUS.md) 維護；架構、決策及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)，新 checkout 依 [README](README.md) 建立本機記憶。
 
 全案保留現有 Qdrant、Neo4j、TimescaleDB 架構，不重新建構整套 KM。
 
@@ -12,8 +12,8 @@
 |---|---|---|
 | 一、系統基礎及權限治理 | PARTIAL | 核心流程已完成；真人安全驗收（角色／部門／撤權）未齊 |
 | 二、通用 RAG、對話品質及推論效能 | PARTIAL（問答核心凍結） | 2026-12-28 真人 UI 驗證通過後**凍結第二階段問答核心功能**；整體維持 PARTIAL，保留跨帳號／角色／部門隔離、撤權及原始報告驗收待辦 |
-| 三、深度工程分析 | PARTIAL（Stage 3 最終品質收斂與真人缺陷修正 `49300bfa` 已僅更新 Web 協調部署主 DEV 3030 READY，Worker 維持 `3d6e4072` 未動；四類問題經實境 Web 路由＋真實 `Permissions` 全過且結構化查值／報告稽核／跨段 Fail 篩選均降為 6–7 秒；停於 Owner 真人複驗閘門，不啟動第四階段） | 開發前已完成三層永久備份保護與隔離可還原驗證（`b41202e9`＋`4e046f5d`、`5c4bfb60`、`f5fe06db`、DEV 四庫）；Stage 3D（`f5fe06db`）已通過 Owner 真人 UI 驗收並永久保留；兩份真實工程檔（CAM2301 PDF、RTM4100AH Excel）均已完成 Stage 3A–3C 增量發布與四庫 `RECONCILED` 對帳；並針對 2026-12-29 Owner 真人驗收（Q1 Excel 內容 PASS 57s、Q2 PDF 誤導向實驗室專區 FAIL）完成三項通用修正：(1) 文件與產品意圖優先路由（`routing.py`＋`agent.py` 現區授權文件歸屬守衛）、(2) 結構化精確查值確定性快速路徑（`structured_fastpath.py`，Excel 由 57s 降至熱態 6.80s）、(3) 跨段分表拼接與報告彙總／細項算術矛盾偵測（Q1 6.49s、Q2 6.19s 全過）；以不可變 Web 映像部署至主 DEV 3030（Web `49300bfa`／Worker `3d6e4072`，`rollback: false`），經實境 Web 路由（含真實 `Permissions.verified`）、Playwright 3/3、零外傳（0 外呼）、異部門負向隔離與雲端 `EN-DC` 串流無退化全數通過；目前停於 **Owner 真人複驗閘門**，不提前進入第四階段 |
-| 四、業務系統即時整合 | PARTIAL | 設備搜尋／部分即時投影已有接線，其餘業務及企業來源尚待介接 |
+| 三、深度工程分析 | PARTIAL（**Stage 3A–3D 核心功能正式收尾並凍結**；Web `22678c94`＋Worker `3d6e4072` 已建成對永久零外傳保護基準） | 2026-12-30 Owner 最終真人 UI 複驗全部核心題目 PASS（Excel 結構化查值 ~12s、CAM2301 第 8/9 頁多模態 78s、專區路由、原圖頁碼定位與延伸知識均過），正式凍結 Stage 3 問答與分析核心並保留全部 8 組永久保護映像；跨帳號／角色／部門隔離真人驗收、停用撤權、Excel 內嵌向量圖與本機長文效能優化列入追蹤清單（安全／權限待驗項目仍為正式上線前必要 Gate） |
+| 四、業務系統即時整合 | PARTIAL（已完成唯讀啟動規劃，停於實作核准點） | 設備搜尋／即時狀態已有接線（`equipment_live_status` 待真實 Session 驗收）；預約時段、驗證案件進度、認證進度與 Confluence／Jira／TestRail 尚缺權威契約／授權與接線；已排定 4A–4E 分階段里程碑與防退化保護措施，待 Owner 核准後啟動 |
 | 五、系統成熟化與長期穩定性 | PARTIAL | 共用 UI、量測、恢復與維護工具已有成果，完整操作及維運驗收未齊 |
 | 六、正式上線 | NOT_RUN | 已有規劃，正式建置、乾淨資料庫及上線驗收尚未執行 |
 
@@ -67,7 +67,7 @@
 - **按需啟用 GraphRAG 及 Agentic RAG**：僅於多跳關聯與複雜跨來源分析時受控啟用。
 - **跨文件、跨產品及跨案件深度工程分析**：涵蓋 Benchmark、歷史趨勢、設備綜合分析、異常／RCA、風險與改善驗證建議。
 
-**目前狀態：PARTIAL（七組永久保護備份含成對零外傳基準 Web `49300bfa`＋Worker `3d6e4072` 完整保留；2026-12-30 Owner 真人複驗第一題 Excel 結構化查值 PASS〔約 12s〕、專區路由 PASS、第二題 PDF 多模態 PARTIAL；已完成多模態原稿／引用修剪／十六進位圖片 ID／原文頁碼檢視器通用修補並受控升級 Web 至 `22678c94`、Worker 維持 `3d6e4072` 未動；現停於 Owner 第二題單題複驗閘門，暫不啟動第四階段）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段與第三階段問答基準。
+**目前狀態：PARTIAL（Stage 3A–3D 核心功能正式收尾並凍結；2026-12-30 Owner 最終真人驗收 PASS，Web `22678c94`＋Worker `3d6e4072` 已建成對永久保護基準並保留全部 8 組永久保護映像；安全權限待驗項目與既知限制列追蹤清單，不因核心凍結而取消上線前 Gate）。** 既有功能及受限成果必須保留，不得重新開發或破壞已凍結之第二階段與第三階段問答及分析核心。
 
 **最小增量開發順序（依序推進，皆採可開關受控接入並保留 Qdrant／Neo4j／TimescaleDB）：**
 1. **Stage 3A｜Compile-time RAG 深化與四庫增量發布對帳（收尾完成，全域開關維持 `0`）**：已完成 `28c6315e` 主 DEV 3030 Web＋Worker 協調部署，並於實境 DEV 以單次受控程序（`KM_STAGE3A_COMPILE_RECONCILE=1`）完成單一合法授權 v2 DEV 樣本（`測試方法.pdf`，`EquipmentAttachment`）之編譯、四庫發布對帳、既有 Web `ZoneCatalog`／ACL 正負向查詢讀回、無損回退與零殘留清理驗證。
@@ -77,7 +77,7 @@
 
 **已完成項目：**文件理解與部分表格／屬性擷取（`document_tables.py` `km-tables-2`）、Stage 3A 主 DEV 3030 協調部署（`28c6315e`）與單來源實境受控驗收、Stage 3B Structured RAG 主 DEV 3030 協調部署（`5e50eec2`）與單來源實境受控驗收、Stage 3C Multimodal RAG 主 DEV 3030 協調部署（`5c4bfb60`）與本機 `gemma4:12b` 合成閉環／活體原生優先跳過零殘留驗收、三層永久回退備份與隔離還原驗證、Stage 3D 深度工程分析整合與主 DEV 3030 協調部署（`edaeeac7`，全域五開關維持 `0`、後端受控試用帳號啟用）、離線／不可變映像保護回歸、實境前後對照（Stage 3D OFF vs ON）與自動化 Chromium 畫面驗收。來源 lineage、版本及 digest 仍是重用條件。
 
-**未完成項目：**Owner 於主 DEV 3030 單題複驗第二題（PDF 第 8/9 頁多模態描述、原圖頁碼定位與原文檢視器，不再重測已通過之第一題與歷史題目）；開放式本機 32B 多模態／長文生成仍受限於 DGX GB10 硬體解碼速度（約 `9.2 tok/s`）；Excel `測試架構` 工作表內嵌向量架構圖未支援（既知格式限制）；以及外部跨帳號／角色／撤權矩陣。待 Owner 真人複驗確認後始評估是否收尾第三階段並進入第四階段。
+**追蹤清單（不阻擋核心收尾，但不得冒充已完成驗收；權限與安全項仍為正式上線前必要 Gate）：**跨帳號、跨角色及部門隔離真人驗收；停用與即時撤權驗收；Excel `測試架構` 內嵌向量架構圖支援；本機 32B 長文與多模態分析效能優化（現行約 78s）；前端「開啟原文」點擊自動捲動／`?page=N` 跳頁（後端 `?page=N`、全段 `count=60` 與授權 PDF 下載均已補核通過）。
 
 **完成條件：**代表格式的數值、單位、適用條件及位置核對原文；不相容條件不混排或排名；推論與建議附前提及缺口；增量更新、重試、中斷／換版／刪除在相關儲存體對帳，保留既有成功行為。
 
@@ -89,11 +89,20 @@
 
 **工作項目：**設備資訊／即時使用狀態及預約時段；驗證申請／案件進度；產品認證進度；CSIT 即時業務查詢；Confluence 及原定 Jira／TestRail 等企業來源介接。
 
-**目前狀態：PARTIAL。** 導覽入口或 capability Registry 存在，不代表權威資料已接入。
+**目前狀態：PARTIAL（已完成唯讀啟動規劃，停於實作核准點，未開始改碼）。** 導覽入口或 capability Registry 存在，不代表權威資料已接入。
 
-**已完成項目：**已有設備名稱／型號搜尋、分頁及核准精簡狀態投影；內外部欄位限制與權威故障區分已有機制；既有企業來源導覽及能力缺口提示保留。
+**已完成項目：**已有設備名稱／型號搜尋、分頁及核准精簡狀態投影（`AuthorityClient.equipment_search`/`equipment_status`、`ToolExecutor`、`equipment_lookup`）；內外部欄位限制（內部 `CsitStaff` 7 欄含 `borrowedUntilUtc`、外部 `RdApplicant` 6 欄）與權威故障 503 區分已有機制；既有 `zones.json` 能力註冊、意圖規則、企業來源導覽及能力缺口提示保留。
 
-**未完成項目：**合法 Session 設備操作驗收；預約可用時段、驗證／案件／認證進度及企業來源的正式契約、權限及接線。Confluence／Jira／TestRail 舊入口不是完整連線驗收；未支援的能力維持明示限制。
+**建議啟動順序與里程碑（皆採預設關閉獨立 Feature Flag `KM_STAGE4_*=0`，沿既有 `live_business` 工具鏈，不改動凍結之第二／三階段核心）：**
+1. **Stage 4A｜既有設備即時狀態真人與跨角色收尾（零 CSIT 新 API 依賴）**：於主 DEV 3030 補齊 `equipment_live_status` 真實 Session 與內／外部角色（7 欄 vs 6 欄）、逾期未還、多設備表與權威 503 Fail-Closed 驗收。
+2. **Stage 4B｜CSIT 設備與環境預約時段查詢（`reservation_availability`）**：先定案 CSIT 唯讀預約／空檔投影契約與內部限定權限，再接 `KM_STAGE4_RESERVATION_LIVE`、`AuthorityClient`、`ToolExecutor` 與 `time_context` 時段綁定。
+3. **Stage 4C｜CSIT 驗證申請／案件即時進度（`case_progress`）**：先定案 CSIT 唯讀案件進度契約與部門／申請人 ACL 規則，再接 `KM_STAGE4_CASE_PROGRESS_LIVE`，嚴格與歷史測試報告分流。
+4. **Stage 4D｜產品認證即時進度（`certification_progress`）**：由 Owner 確認認證權威資料來源與契約；未具權威來源前維持 `KM_CERTIFICATION_AUTHORITY_UNAVAILABLE` Fail-Closed，絕不以驗證附件冒充。
+5. **Stage 4E｜企業來源介接（Confluence／Jira／TestRail，`integration_records`）**：先確認 Owner 優先順序、唯讀契約、個人／最小權限授權與**機密內容零外傳（`local_only`）政策擴充**，再接 `KM_STAGE4_ENTERPRISE_INTEGRATIONS`。
+
+**未完成項目：**上述 4A 合法 Session 跨角色設備驗收；4B–4E 之正式契約、權限、零外傳分類及接線。Confluence／Jira／TestRail 舊入口與 `cross_search_bridge.py` 不是完整連線驗收；未支援的能力維持明示限制。
+
+**保護第三階段成果機制：**凍結 Stage 2/3 RAG、快速查表、多模態、Streaming、延伸知識與零外傳核心；Stage 4 僅於獨立 `live_business` 路徑以開關控制擴充；涉及機密業務資料優先確定性輸出（0 模型）或強制納入 `local_only` 零外傳；每次部署前強制通過 `web21=304`＋`stage3_conv_and_egress=44`＋Playwright `3/3`＋零外傳／雲端防退化，並保護全部 8 組永久映像（以成對 `22678c94`＋`3d6e4072` 為安全零外傳回退錨點）。
 
 **完成條件：**Owner 核定契約／功能範圍後，實際即時結果、時間、最小欄位、來源權限、故障及過期處理均有驗收證據；不以歷史文件推估現在狀態，不把驗證附件冒充認證案件。
 
