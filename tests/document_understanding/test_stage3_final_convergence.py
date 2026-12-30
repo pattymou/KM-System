@@ -530,9 +530,50 @@ class Stage3FinalConvergenceTests(unittest.TestCase):
             self.assertEqual(res8["page"], 8)
             self.assertEqual([c["chunk_index"] for c in res8["chunks"]], [11])
 
-            res99 = asyncio.run(zone_routes.zone_document_chunks("csit", "synth:v1", None, count=8, figures="", page=99))
+            res99 = asyncio.run(zone_routes.zone_document_chunks("csit", rev_id := "synth:v1", None, count=8, figures="", page=99))
             self.assertFalse(res99["page_matched"])
             self.assertEqual(res99["chunks"], [])
+
+    def test_grounding_page_headings_and_bullet_trailing_citation_strict_values(self):
+        from src.zone_pages.agent import citation_check
+
+        passage = {
+            "source": "SYNTH-MM-Report.pdf",
+            "revision_id": "mm-doc:v1",
+            "location_label": "第 8 頁",
+            "publisher": "測試報告（CSIT）",
+            "analysis_eligible": True,
+            "evidence_kind": "document_fact",
+            "source_reference": {"document_id": "mm-doc", "version": 1, "source_type": "TestReport"},
+            "content": "Page: 8/18\nFigure 1 shows Control PC, Amarisoft, DUT, Client PC connected via Ethernet and LTE links. Figure 2 uses SA link.",
+        }
+        good = (
+            "### 第 8 頁的測試架構圖\n"
+            "- **視覺描述**：第 8 頁包含兩個方塊圖。圖 1 顯示 Control PC、Amarisoft、DUT 與 Client PC 透過 Ethernet 與 LTE 連接。圖 2 改用 SA 無線鏈路 [S1]。"
+        )
+        rep_good = citation_check(good, [passage])
+        self.assertEqual(rep_good["status"], "source_referenced", rep_good["flagged"])
+        self.assertEqual(rep_good["flagged"], [])
+
+        # Negative 1: fabricated value inside a bullet ending in [S1] MUST still fail value_not_found
+        bad_val = (
+            "### 第 8 頁的測試架構圖\n"
+            "- **視覺描述**：第 8 頁實測達 999 Mbps。圖 1 顯示 Control PC 與 DUT 連接 [S1]。"
+        )
+        rep_bad_val = citation_check(bad_val, [passage])
+        self.assertEqual(rep_bad_val["status"], "insufficient")
+        self.assertTrue(any(f["kind"] == "value_not_found" and "999" in str(f.get("value")) for f in rep_bad_val["flagged"]))
+
+        # Negative 2: assertive heading with measurement MUST still be flagged
+        bad_hdr = "### 第 8 頁實測達 999 Mbps\n- Control PC 與 DUT 連接 [S1]。"
+        rep_bad_hdr = citation_check(bad_hdr, [passage])
+        self.assertEqual(rep_bad_hdr["status"], "insufficient")
+
+        # Negative 3: plain non-bullet paragraph with uncited leading sentence MUST still be flagged no_source
+        bad_para = "未附來源的前導句。圖 1 顯示 Control PC 與 DUT 連接 [S1]。"
+        rep_bad_para = citation_check(bad_para, [passage])
+        self.assertEqual(rep_bad_para["status"], "insufficient")
+        self.assertTrue(any(f["kind"] == "no_source" for f in rep_bad_para["flagged"]))
 
 
 if __name__ == "__main__":

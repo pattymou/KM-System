@@ -272,6 +272,7 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             # A nominal section label organises claims; an assertion or a
             # quantity remains a claim even when Markdown calls it a heading.
             heading_body=re.sub(r'^(?:P[1-9]|步驟\s*\d+|Step\s*\d+)\s*[：:]\s*','',text,flags=re.I)
+            heading_body=re.sub(r'(?:第\s*\d+(?:\s*[、,，/與及和-]\s*\d+)*\s*頁|\b(?:Page|P\.?|Fig(?:ure)?\.?)\s*\d+\b|圖\s*\d+)','',heading_body,flags=re.I)
             if not assertion.search(heading_body) and (identity_label(line) or not quantity.search(heading_body)):return False
         return text not in {'結論','文件事實','原始文件事實','數值推導','工程推測及建議','工程推測與建議','工程推測／待驗證','建議排查順序','工程判斷','綜合判斷','適用情境','可能原因與待確認事項','後續測試與排查建議','操作流程','測試參數','注意事項','資料庫計算','綜合分析／推論','證據不足','依據','來源','延伸知識','參考文件','差異','無法確認事項'}
     lines=attached.splitlines();claims=[];analysis_claims=[];table_claims=[];analysis=False;headers=[];bad_identities=[]
@@ -298,7 +299,14 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             identity_position=table and col is not None and (header or (col<len(headers) and identity_role.fullmatch(label(headers[col]))) or (col==0 and label(part).startswith(('《','「'))))
             if identity_position and identity_label(part):continue
             if identity_position and REF.search(part) and any(name_key(part) in values for values in names.values()):bad_identities.append(part)
+            bullet_tail_refs = None
+            if not table and re.match(r'^\s*(?:[-*+]|\d+[.)])\s+', part):
+                m_tail = re.search(r'((?:\[S\d+\][ \t]*)+)[。！？.!?]?\s*$', part)
+                if m_tail and not REF.search(part[:m_tail.start()]):
+                    bullet_tail_refs = m_tail.group(1).strip()
             for claim in re.split(r'(?<=[。！？])(?!\[S)',part):
+                if bullet_tail_refs and not REF.search(claim):
+                    claim = claim.rstrip() + ' ' + bullet_tail_refs
                 text=REF.sub('',claim).strip()
                 if (len(text)>=4 or quantity.search(text) or (table and not header and text not in {'','—','-','N/A','待填','□','☐'})) and factual_line(claim) and not re.fullmatch(r'[| :\-–]+',text):
                     claims.append(claim);analysis_claims.append(analysis and not table);table_claims.append(table)
