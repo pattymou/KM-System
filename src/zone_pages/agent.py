@@ -1411,12 +1411,20 @@ class ZoneAgent:
             text='依伺服器 Asia/Taipei 時間，'+(value['relative_text']+'是 ' if value['relative_text'] else '目前日期時間為 ')+ (resolved if value['date_start'] else value['now'])+'。'
             return _stamp(self._simple(task_id,owner,question,plan,executor,text,'system_time','ok',started,emit))
         if plan['strategy']=='live_business':
-            if plan['operation']!='equipment_live_status':
+            op=plan['operation']
+            if op=='equipment_live_status':
+                from .tools import equipment_lookup
+                value=equipment_lookup(plan,executor)
+            elif op=='reservation_availability' and plan.get('capability_status')=='available':
+                from .stage4_live import reservation_lookup
+                value=reservation_lookup(plan,executor)
+            elif op=='case_progress' and plan.get('capability_status')=='available':
+                from .stage4_live import case_progress_lookup
+                value=case_progress_lookup(plan,executor)
+            else:
                 text=plan['capability_limitation'] or '此即時業務能力尚未接入 KM，無法確認。'
                 if plan['time_context']['date_start']:text+='\n已解析日期：'+plan['time_context']['date_start']+'（Asia/Taipei）。'
                 return _stamp(self._simple(task_id,owner,question,plan,executor,text,'status','capability_unavailable',started,emit))
-            from .tools import equipment_lookup
-            value=equipment_lookup(plan,executor)
             result=self._simple(task_id,owner,question,plan,executor,value['answer'],'live_api' if value['items'] else 'status',value['status'],started,emit)
             result['live_result']={'status':value['status'],'items':value['items'],'results':value.get('results',[])}
             return _stamp(result)

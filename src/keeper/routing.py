@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -9,6 +10,14 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 CATALOGUE_PATH = Path(__file__).resolve().parent / 'zones.json'
+
+
+def stage4_reservation_enabled() -> bool:
+    return os.getenv('KM_STAGE4_RESERVATION_LIVE', '0').strip().casefold() in {'1', 'true', 'yes', 'on'}
+
+
+def stage4_case_progress_enabled() -> bool:
+    return os.getenv('KM_STAGE4_CASE_PROGRESS_LIVE', '0').strip().casefold() in {'1', 'true', 'yes', 'on'}
 MAX_QUESTION, MAX_ZONES = 300, 3
 OUT_OF_SCOPE = '我是知識導覽助理，只負責帶路；專區內容請到目的專區詢問。'
 HELP = '請說明想查的對象與操作，例如查報告、比較技術、確認現在使用狀態或指定時段預約。目的專區仍會檢查資料權限。'
@@ -23,7 +32,24 @@ SYSTEM = '''你是 KM 專區導覽助理，只分類導引，不回答問題、�
 
 
 def _config():
-    return json.loads(CATALOGUE_PATH.read_text(encoding='utf-8'))
+    cfg = json.loads(CATALOGUE_PATH.read_text(encoding='utf-8'))
+    caps = cfg.get('capabilities') or {}
+    if stage4_reservation_enabled() and 'reservation_availability' in caps:
+        # CsitStaff-only per CSIT 4B contract; external_status MUST stay restricted.
+        caps['reservation_availability'] = {
+            **caps['reservation_availability'],
+            'status': 'available',
+            'external_status': 'restricted',
+            'limitation': '',
+        }
+    if stage4_case_progress_enabled() and 'case_progress' in caps:
+        caps['case_progress'] = {
+            **caps['case_progress'],
+            'status': 'available',
+            'external_status': 'available',
+            'limitation': '',
+        }
+    return cfg
 
 
 def load_catalogue(path: Path = CATALOGUE_PATH) -> list[dict]:
@@ -126,6 +152,27 @@ def requires_product_report(question):
 
 
 def _operation(question, rules, *, product_context=False):
+    # Explicit Stage 4B/4C live business intents take priority before test_report when not asking for document/report content.
+    doc_content_cue = bool(re.search(r'測試報告|量測(?:數值|結果|數據)|報告.*(?:第\s*\d+\s*頁|比較|內容|摘要|圖|表)|SIT[-_ ]?TR|throughput|吞吐|門檻|threshold|比較.*報告', question, re.I))
+    if not doc_content_cue:
+        # Certification progress remains distinct and unavailable (never routed to case_progress).
+        if re.search(r'認證.*(?:進度|狀態)|certification.*(?:progress|status)', question, re.I):
+            return 'certification_progress'
+        # Reservation procedure (static knowledge) must stay separate from live reservation availability.
+        if re.search(r'(?:預約|借用|歸還|booking|reservation).*(?:規範|流程|規則|辦法)|(?:如何|怎麼).*(?:預約|借用|歸還)', question, re.I) and not re.search(r'是否.*預約|被預約|空檔|可(?:不)?可(?:以)?(?:預約|借)|有沒有.*(?:預約|空)|可預約|能預約', question, re.I):
+            return 'reservation_procedure'
+        # Explicit Stage 4B reservation availability (equipment or environment slots / bookability / environment list).
+        if (
+            re.search(r'(?:預約|預定|booking|reservation|reserved|空檔|可借|可預約|可否預約|能不能預約|可以預約|可不可以預約|可以借|能不能借|有沒有空|幾點.*(?:可|能).*(?:借|預約)|環境.*(?:列表|清單|查詢|有哪些)|有哪些.*(?:測試)?環境)', question, re.I)
+            and not re.search(r'(?:實驗室|環境|機房).*(?:架設|架構|搭建|建置|規劃|介紹|海報|簡報)', question, re.I)
+        ):
+            return 'reservation_availability'
+        # Explicit Stage 4C verification application / case progress (application number or live case progress terms).
+        if (
+            re.search(r'\bVA-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b', question, re.I)
+            or re.search(r'(?:驗證申請|驗證案件|驗證進度|驗證狀態|案件進度|案件狀態|申請單(?:進度|狀態)|申請(?:進度|狀態)|執行案件|未受理.*申請|已受理.*(?:申請|案件)|(?:validation|verification|application|case).*(?:progress|status))', question, re.I)
+        ):
+            return 'case_progress'
     if product_evidence_intent(question,product_context=product_context)!='none':return 'test_report'
     # A procedure is static knowledge; bare verbs such as 使用/操作 are not live status.
     if re.search(

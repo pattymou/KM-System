@@ -28,25 +28,53 @@ class ToolExecutor:
             self.budget.check();access.revalidate()
         finally:self._live_batch=False
 
+    @contextmanager
+    def case_batch(self):
+        access=current_access();self.budget.check();access.revalidate()
+        if access.permissions is None:raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
+        access.permissions.zone('csit',data=False)
+        self._live_batch=True
+        try:
+            yield
+            self.budget.check();access.revalidate()
+        finally:self._live_batch=False
+
     def call(self, tool, params, action):
         allowed={'qdrant':{'query'},'neo4j':{'query'},'timescale':{'query'},'metadata':set(),
-                 'equipment_search':{'query'},'equipment_status':{'equipment_id'},'system_time':set(),'general_knowledge':{'query'}}
+                 'equipment_search':{'query'},'equipment_status':{'equipment_id'},
+                 'equipment_reservation_availability':{'equipment_id','from_utc','to_utc'},
+                 'environment_search':{'query'},
+                 'environment_reservation_availability':{'environment_id','from_utc','to_utc'},
+                 'verification_application_search':{'application_no','product_model','project_name','status','case_status','query'},
+                 'verification_application_progress':{'application_no'},
+                 'system_time':set(),'general_knowledge':{'query'}}
         if tool not in self.plan['tools'] or tool not in TOOLS or set(params)!=allowed[tool]:raise AccessDenied('KM_TOOL_NOT_ALLOWED')
+        optional_empty_tools={'environment_search','verification_application_search'}
         for value in params.values():
-            if not isinstance(value,str) or not 1<=len(value)<=2000:raise AccessDenied('KM_TOOL_PARAMETERS_INVALID')
+            min_len=0 if tool in optional_empty_tools else 1
+            if not isinstance(value,str) or not min_len<=len(value)<=2000:raise AccessDenied('KM_TOOL_PARAMETERS_INVALID')
         if tool=='equipment_search' and not 2<=len(params['query'])<=100:raise AccessDenied('KM_EQUIPMENT_QUERY_REQUIRED')
-        if tool=='equipment_status':
+        if tool in {'equipment_status','equipment_reservation_availability'}:
             import re
             if not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',params['equipment_id']):raise AccessDenied('KM_EQUIPMENT_ID_REQUIRED')
+        if tool=='verification_application_progress':
+            import re
+            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',params['application_no']):raise AccessDenied('KM_LIVE_QUERY_INVALID')
         with self._lock:
-            if sum(self.counts.values())>=8 or self.counts[tool]>=TOOLS[tool]['max_calls']:raise AccessDenied('KM_TOOL_BUDGET_EXCEEDED')
+            if sum(self.counts.values())>=12 or self.counts[tool]>=TOOLS[tool]['max_calls']:raise AccessDenied('KM_TOOL_BUDGET_EXCEEDED')
             self.counts[tool]+=1
-        live_batch=self._live_batch and tool.startswith('equipment_')
+        live_tools={'equipment_search','equipment_status','equipment_reservation_availability','environment_search','environment_reservation_availability','verification_application_search','verification_application_progress'}
+        live_batch=self._live_batch and tool in live_tools
         self.budget.check();access=current_access()
         if not live_batch:access.revalidate()
-        if tool.startswith('equipment_'):
+        if tool.startswith(('equipment_','environment_')):
             if access.permissions is None:raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
             access.permissions.zone('equipment',data=False)
+            if tool in {'equipment_reservation_availability','environment_search','environment_reservation_availability'} and access.permissions.external:
+                raise AccessDenied('KM_EQUIPMENT_ACCESS_DENIED')
+        if tool.startswith('verification_application_'):
+            if access.permissions is None:raise AccessDenied('KM_ZONE_POLICY_REQUIRED')
+            access.permissions.zone('csit',data=False)
         event={'tool':tool,'status':'started'};self.events.append(event)
         try:
             with stage(tool):value=action()

@@ -14,6 +14,11 @@ TOOLS = {
  'metadata': {'kind':'enterprise_metadata','read_only':True,'max_calls':1},
  'equipment_search': {'kind':'live_business','read_only':True,'max_calls':4},
  'equipment_status': {'kind':'live_business','read_only':True,'max_calls':4},
+ 'equipment_reservation_availability': {'kind':'live_business','read_only':True,'max_calls':4},
+ 'environment_search': {'kind':'live_business','read_only':True,'max_calls':2},
+ 'environment_reservation_availability': {'kind':'live_business','read_only':True,'max_calls':4},
+ 'verification_application_search': {'kind':'live_business','read_only':True,'max_calls':2},
+ 'verification_application_progress': {'kind':'live_business','read_only':True,'max_calls':4},
  'system_time': {'kind':'system_time','read_only':True,'max_calls':1},
  'general_knowledge': {'kind':'public_technical','read_only':True,'max_calls':1},
 }
@@ -219,7 +224,16 @@ def query_plan(question, *, numeric_available=False, complete=None, now=None, pr
             semantic={'state':'fallback','error_type':type(exc).__name__}
     if denied:tools=['general_knowledge'] if public_parts and general_enabled() else []
     elif system or live:
-        tools=['system_time'] if system else ['equipment_search','equipment_status'] if operation=='equipment_live_status' else []
+        if system:
+            tools=['system_time']
+        elif operation=='equipment_live_status':
+            tools=['equipment_search','equipment_status']
+        elif operation=='reservation_availability' and cap.get('status')=='available':
+            tools=['equipment_search','equipment_reservation_availability','environment_search','environment_reservation_availability']
+        elif operation=='case_progress' and cap.get('status')=='available':
+            tools=['verification_application_search','verification_application_progress']
+        else:
+            tools=[]
     elif general_only and general_enabled():
         tools=['general_knowledge']
     else:
