@@ -384,10 +384,15 @@ def grounding(answer: str, cited_text: str, n_sources: int, n_current: int, sour
             op=order[1].lower()
             expected=a<=b if op in {'不高於','not higher than'} else a>=b if op in {'不低於','not lower than'} else a>b if op in {'高於','大於','higher than','above'} else a<b
             if normalize_unit(left[2])!=normalize_unit(right[2]) or not expected:bad_comparisons.append(text)
-        for number in numeric.findall(tech_gen.sub('TECH_GEN',text)):
+        # Opaque compiled image/asset identifiers (e.g. p8-7d2aca11f8fbc3e0) present verbatim in
+        # the cited source are identifiers, not numeric measurements with units. Fabricated IDs
+        # absent from hay remain strictly checked.
+        asset_id_re = re.compile(r'(?<![A-Za-z0-9_])(?:(?:p\d+|img|fig)-[0-9a-f]{8,64}|[0-9a-f]{16,64})(?![A-Za-z0-9_])', re.I)
+        checked_text = asset_id_re.sub(lambda m: 'ASSET_ID' if m.group(0) in hay else m.group(0), tech_gen.sub('TECH_GEN', text))
+        for number in numeric.findall(checked_text):
             values.append(number)
             if plain(number) not in available:missing.append(number)
-        for number,suffix in unit.findall(tech_gen.sub('TECH_GEN',text)):
+        for number,suffix in unit.findall(checked_text):
             if (plain(number),normalize_unit(suffix)) not in pairs:missing.extend([number,number+' '+suffix])
     missing=list(dict.fromkeys(missing))
     return {"status":"insufficient" if unsupported or missing or bad_identities or bad_derivations or bad_comparisons else "source_referenced" if claims and cited else "not_applicable", "summary": {"claims": len(claims), "claims_cited": len(cited), "claims_tool_data": 0, "values": len(values),
@@ -483,7 +488,8 @@ def source_identities(passages):
 
 def _verified_passage_grounding_inputs(passages, *, use_evidence: bool = True, refs: list[str] | None = None):
     """Build per-source text and verified Stage 3B/3C evidence maps for grounding & citation_check."""
-    from ..document_intelligence import compiled_structured_evidence, compiled_multimodal_evidence
+    from ..document_intelligence import compiled_structured_evidence
+    from .facts import multimodal_evidence_records
     allowed = set(refs) if refs is not None else None
     sources: dict[str, str] = {}
     source_extra_pairs: dict[str, list[tuple[str, str]]] = {}
@@ -511,25 +517,32 @@ def _verified_passage_grounding_inputs(passages, *, use_evidence: bool = True, r
             ]
             if verified_pairs:
                 source_extra_pairs[key] = verified_pairs
-        mm_items = compiled_multimodal_evidence(di, content, source_ref, include_unresolved=False, allow_stage3d_trial=True) or []
-        if mm_items:
-            mm_lines = []
-            for item in mm_items:
-                if item.get('evidence_type') not in {'vision_description', 'ocr_candidate'}:
-                    continue
-                parts = [
-                    f"第 {item['page']} 頁" if item.get('page') else '',
-                    str(item.get('image_id') or ''),
-                    str(item.get('visual_description') or ''),
-                    ' '.join(str(x) for x in (item.get('recognized_labels') or [])),
-                    ' '.join(str(x) for x in (item.get('recognized_units') or [])),
-                    str(item.get('ocr_text') or ''),
-                ]
-                joined = ' '.join(x.strip() for x in parts if x and x.strip())
-                if joined:
-                    mm_lines.append(joined)
-            if mm_lines:
-                sources[key] = sources[key] + '\n' + '\n'.join(mm_lines)
+    # Keep multimodal evidence passage attribution 100% aligned with Stage 3D multimodal_evidence_records.
+    mm_records = multimodal_evidence_records(passages, include_unresolved=False, allow_stage3d_trial=True)
+    if mm_records:
+        mm_by_key: dict[str, list[str]] = {}
+        for item in mm_records:
+            if item.get('evidence_type') not in {'vision_description', 'ocr_candidate'}:
+                continue
+            parts = [
+                f"第 {item['page']} 頁" if item.get('page') else '',
+                str(item.get('image_id') or ''),
+                str(item.get('visual_description') or ''),
+                ' '.join(str(x) for x in (item.get('recognized_labels') or [])),
+                ' '.join(str(x) for x in (item.get('recognized_units') or [])),
+                str(item.get('ocr_text') or ''),
+            ]
+            joined = ' '.join(x.strip() for x in parts if x and x.strip())
+            if not joined:
+                continue
+            target_keys = {f"S{int(item['passage_index']) + 1}"}
+            if item.get('carrier_passage_index') is not None:
+                target_keys.add(f"S{int(item['carrier_passage_index']) + 1}")
+            for tkey in target_keys:
+                if tkey in sources:
+                    mm_by_key.setdefault(tkey, []).append(joined)
+        for tkey, lines in mm_by_key.items():
+            sources[tkey] = sources[tkey] + '\n' + '\n'.join(dict.fromkeys(lines))
     return sources, source_extra_pairs
 
 
@@ -1002,6 +1015,39 @@ class ZoneAgent:
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
         # remaining answer passes the unchanged source/value checks.
+        def _is_section_heading(ln: str) -> bool:
+            s = ln.strip()
+            if not s or REF.search(s):
+                return False
+            if re.match(r'^#{1,6}\s+\S', s):
+                return True
+            if re.fullmatch(r'\*\*[^*\n]+\*\*[：:]?', s):
+                return True
+            if s.endswith((':', '：')) and len(s) <= 28 and not re.match(r'^[-*+]\s+', s):
+                return True
+            return False
+
+        def _strip_orphan_headings(text: str) -> tuple[str, int]:
+            raw_lines = text.splitlines()
+            dropped = 0
+            changed = True
+            while changed:
+                changed = False
+                out = []
+                n = len(raw_lines)
+                for idx, ln in enumerate(raw_lines):
+                    if _is_section_heading(ln):
+                        j = idx + 1
+                        while j < n and not raw_lines[j].strip():
+                            j += 1
+                        if j >= n or _is_section_heading(raw_lines[j]):
+                            dropped += 1
+                            changed = True
+                            continue
+                    out.append(ln)
+                raw_lines = out
+            return re.sub(r'\n{3,}', '\n\n', '\n'.join(raw_lines)).strip(), dropped
+
         def prune(draft, report):
             main,followups=split_followups(draft)
             uncited={x['text'].strip() for x in _substantive_flags(report,draft) if x['kind']=='no_source' and not x.get('cell')}
@@ -1020,7 +1066,12 @@ class ZoneAgent:
                                 line=re.sub(r'^\s*\*\*\s+(?!\*)','',line[:index]+line[index+len(unsupported):].lstrip('*'));removed+=1
                 kept.append(line)
             if removed:
-                candidate='\n'.join(kept).strip()
+                candidate, orphan_headings = _strip_orphan_headings('\n'.join(kept))
+                total_claims = max(1, int((report.get('summary') or {}).get('claims') or 0))
+                # Never silently gut a major share of the answer or wipe out an entire titled section;
+                # hand off to bounded repair instead of returning a hollowed-out reply.
+                if (removed >= 3 and removed / total_claims >= 0.4) or (orphan_headings > 0 and removed >= 2):
+                    return None
                 # Removing a premise cannot turn an orphaned reference into
                 # a verified answer. Use the existing bounded repair instead.
                 if removed_body and re.search(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)',candidate):
@@ -1717,9 +1768,34 @@ class ZoneAgent:
             for n in ((int(x) for x in REF.findall(main)) if not nothing_only else ()):
                 if 1 <= n <= len(passages) and n not in refs:
                     refs.append(n)
-            cited = [{"ref": f"S{n}", "source": passages[n - 1]["source"], "original_file_name": passages[n-1].get("original_file_name"), "revision_id": passages[n - 1]["revision_id"], "location_label": passages[n - 1]["location_label"],
-                      "publisher": passages[n - 1]["publisher"], "wfa_document_id": passages[n - 1]["revision_id"].split(":")[0][:8].upper(),
-                      "analysis_eligible": passages[n - 1]["analysis_eligible"],"evidence_kind":passages[n-1].get("evidence_kind","document_fact"),"source_reference":passages[n-1].get("source_reference"),"source_dependencies":passages[n-1].get("source_dependencies",[])} for n in refs]
+            mm_anchors = (stage3d_bundle or {}).get('public_summary', {}).get('components', {}).get('multimodal_anchors') or []
+            req_pages = {int(a or b) for a, b in re.findall(r'(?:第\s*(\d{1,4})\s*頁|\b(?:page|p\.?)\s*(\d{1,4})\b)', asked or '', re.I)}
+            cited = []
+            for n in refs:
+                p_item = passages[n - 1]
+                loc_label = p_item["location_label"]
+                p_anchors = [
+                    a for a in mm_anchors
+                    if (a.get('original_viewer_anchor') or {}).get('revision_id') == p_item['revision_id']
+                    and (not req_pages or a.get('page') in req_pages)
+                    and (not isinstance(a.get('page'), int) or str(a.get('page')) in str(loc_label or '') or len(req_pages) == 0)
+                ]
+                if req_pages and '頁' in str(loc_label or ''):
+                    loc_pages = [int(x) for x in re.findall(r'\d+', str(loc_label))]
+                    if len(loc_pages) > 1:
+                        narrowed = [pg for pg in loc_pages if pg in req_pages]
+                        if narrowed:
+                            loc_label = '第 ' + '、'.join(str(pg) for pg in dict.fromkeys(narrowed)) + ' 頁'
+                entry = {
+                    "ref": f"S{n}", "source": p_item["source"], "original_file_name": p_item.get("original_file_name"),
+                    "revision_id": p_item["revision_id"], "location_label": loc_label,
+                    "publisher": p_item["publisher"], "wfa_document_id": p_item["revision_id"].split(":")[0][:8].upper(),
+                    "analysis_eligible": p_item["analysis_eligible"], "evidence_kind": p_item.get("evidence_kind", "document_fact"),
+                    "source_reference": p_item.get("source_reference"), "source_dependencies": p_item.get("source_dependencies", []),
+                }
+                if p_anchors:
+                    entry["multimodal_anchors"] = p_anchors
+                cited.append(entry)
         if scope and any(c["ref"] == "S1" for c in cited):   # numbers from the database: say first which kind of report, device and document they come from
             main = f"**依據：{scope}**\n\n{main}"
         answer_refs = list(dict.fromkeys("S" + n for n in REF.findall(main)))

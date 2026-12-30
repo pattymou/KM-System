@@ -212,12 +212,31 @@ def _doc(zone_names: list[str], revision_id: str) -> dict:
 
 
 @router.get("/documents/{revision_id:path}/chunks")
-async def zone_document_chunks(zone: str, revision_id: str, request: Request, count: int = Query(8, ge=1, le=200), figures: str = ""):
+async def zone_document_chunks(zone: str, revision_id: str, request: Request, count: int = Query(8, ge=1, le=200), figures: str = "", page: int | None = Query(None, ge=1, le=9999)):
     _identity(request)
     _, _, names = _zone(zone)
     if figures in ("true", "1"):
         return {"chunks": [], "total": 0}                       # no figures are extracted from CSIT documents
     doc = await run_in_threadpool(lambda: _doc(names, revision_id))
+    if page is not None:
+        import re as _re
+        all_rows, total = await run_in_threadpool(lambda: _catalog().chunks(doc, 200))
+        def _matches_page(row: dict) -> bool:
+            loc = row.get("location") or {}
+            if isinstance(loc, dict):
+                if loc.get("page") == page:
+                    return True
+                if isinstance(loc.get("pages"), list) and page in loc["pages"]:
+                    return True
+            lbl = str(row.get("location_label") or "")
+            if "頁" in lbl and str(page) in _re.findall(r"\d+", lbl):
+                return True
+            content = str(row.get("content") or "")
+            if _re.search(rf"(?:###\s*PDF\s*第\s*{page}\s*頁|##\s*PDF\s*頁面\s*{page}\b|Page\s*:\s*{page}\s*/\s*\d+)", content):
+                return True
+            return False
+        matched = [r for r in all_rows if _matches_page(r)]
+        return {"chunks": matched[:count], "total": total, "page": page, "page_matched": bool(matched)}
     rows, total = await run_in_threadpool(lambda: _catalog().chunks(doc, count))
     return {"chunks": rows, "total": total}
 

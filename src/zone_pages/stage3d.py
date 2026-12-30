@@ -375,6 +375,17 @@ def build_stage3d_bundle(
             lines.append(f"- 注意：另有 {len(se_unresolved)} 筆結構化表格項目因缺單位／單位衝突／公式錯誤維持 unresolved，不得猜測補值。")
 
     if mm_records:
+        req_pages = {int(a or b) for a, b in re.findall(r'(?:第\s*(\d{1,4})\s*頁|\b(?:page|p\.?)\s*(\d{1,4})\b)', question or '', re.I)}
+        if req_pages:
+            matched_mm = [item for item in mm_records if item.get("page") in req_pages]
+            if matched_mm:
+                mm_records = sorted(matched_mm, key=lambda x: (x.get("page") or 99999, str(x.get("image_id") or "")))
+                mm_ocr = [r for r in mm_records if r.get("evidence_type") == "ocr_candidate"]
+                mm_vis = [r for r in mm_records if r.get("evidence_type") == "vision_description"]
+                mm_unr = [r for r in mm_records if r.get("evidence_type") == "unresolved"]
+        _mm_boilerplate = re.compile(
+            r'(?i)^(?:confidential|askey|@.*|[*•].*|page\s*[:：]\s*\d+\s*/\s*\d+|the information contained.*|and proprietary.*|used in any manner.*|\d{4}/\d{1,2}/\d{1,2}|[A-Z]{2,5}(?:-[A-Z0-9]+){3,}(?:\s+\d{4}/\d{1,2}/\d{1,2})?)$'
+        )
         lines.append("[Stage 3D 多模態圖片證據（嚴格區分原文實測；OCR／Vision 不可作為正式量測或 PASS/FAIL 依據）]")
         for item in mm_records[:6]:
             ref = f"S{int(item['passage_index']) + 1}"
@@ -387,9 +398,34 @@ def build_stage3d_bundle(
                 if ev_type == "vision_description"
                 else "無法可靠判讀（unresolved）"
             )
-            detail = (item.get("visual_description") or item.get("ocr_text") or "內容無法可靠判讀")[:420].replace("\n", " ")
-            units = f"；可見單位={','.join(item.get('recognized_units') or [])}" if item.get("recognized_units") else ""
-            lines.append(f"- [{ref}] {page_txt}／{item.get('image_id')}｜{tag}｜{detail}{units}")
+            detail = (item.get("visual_description") or item.get("ocr_text") or "內容無法可靠判讀")[:520].replace("\n", " ").strip()
+            clean_labels = []
+            seen_lbl = set()
+            for lbl in (item.get("recognized_labels") or ()):
+                s = re.sub(r'\s+', ' ', str(lbl or '')).strip()
+                if len(s) < 2 or len(s) > 100 or _mm_boilerplate.match(s):
+                    continue
+                if re.search(r'(?i)confidential|proprietary|reproduced|disclosed|written agreement', s):
+                    continue
+                k = s.casefold()
+                if k not in seen_lbl:
+                    seen_lbl.add(k)
+                    clean_labels.append(s)
+            ocr_extra = []
+            for ol in str(item.get("ocr_text") or "").splitlines():
+                s = re.sub(r'\s+', ' ', ol).strip()
+                if len(s) < 3 or len(s) > 100 or _mm_boilerplate.match(s):
+                    continue
+                if re.search(r'(?i)confidential|proprietary|reproduced|disclosed|written agreement|page\s*[:：]', s):
+                    continue
+                if s.casefold() not in seen_lbl and s.casefold() not in detail.casefold():
+                    seen_lbl.add(s.casefold())
+                    ocr_extra.append(s)
+            labels_txt = f"｜可見標籤：{' ; '.join(clean_labels[:12])}" if clean_labels else ""
+            ocr_txt = f"｜OCR 補充標籤：{' ; '.join(ocr_extra[:6])}" if ocr_extra else ""
+            units = f"｜可見單位={','.join(item.get('recognized_units') or [])}" if item.get("recognized_units") else ""
+            cat = f"（{item.get('image_category')}）" if item.get("image_category") else ""
+            lines.append(f"- [{ref}] {page_txt}／{item.get('image_id')}{cat}｜{tag}｜原圖定位：{page_txt}｜視覺說明：{detail}{labels_txt}{ocr_txt}{units}")
 
     if graph_items:
         lines.append("[Stage 3D 工程圖譜關聯（Neo4j 來源限定索引；僅作關聯線索，不得冒充文件實測事實）]")
@@ -452,6 +488,6 @@ def build_stage3d_bundle(
 STAGE3D_SYSTEM_ADDENDUM = (
     "\n[Stage 3D 工程分析依據規範] 若資料含 Stage 3D 結構化證據、可比性判定、多模態圖片證據、圖譜關聯或 TimescaleDB 趨勢："
     "1) 嚴格區分原文實測事實（附 [Sn] 引用）、條件可比性判定、AI 工程推論與可執行改善建議，並指出尚缺證據；"
-    "2) OCR 候選與 Vision 視覺描述皆標明非原文實測且不可作為正式量測或 PASS/FAIL 依據，保留原頁／原圖定位；"
+    "2) OCR 候選與 Vision 視覺描述皆標明非原文實測且不可作為正式量測或 PASS/FAIL 依據；回答圖片／架構圖／外觀問題時，應完整列出已編譯證據中可驗證的設備名稱、連接關係、外觀／環境特徵與原圖頁碼定位，每一句事實陳述與每一項頁碼定位條目皆須附對應 [Sn] 引用，未記載之細節須明示不推測並請透過原文檢視器核對對應頁碼；"
     "3) 圖譜關聯僅作實體關係線索，不得冒充原文數據；條件不足或不可比較時不得混算差值或補造數值。"
 )

@@ -119,8 +119,63 @@ def multimodal_evidence_records(passages, *, include_unresolved: bool = False, a
     """
     from ..multimodal_evidence import stage3c_multimodal_enabled
     from ..document_intelligence import compiled_multimodal_evidence
+    from urllib.parse import quote
     if not (stage3c_multimodal_enabled() or allow_stage3d_trial):
         return []
+
+    def _source_key(sr: dict | None) -> tuple | None:
+        if not isinstance(sr, dict):
+            return None
+        return (sr.get('source_type'), sr.get('document_id'), sr.get('version'))
+
+    def _passage_pages(p: dict) -> set[int]:
+        pages: set[int] = set()
+        loc = p.get('location') or (p.get('chunk') or {}).get('location') or {}
+        if isinstance(loc, dict):
+            if isinstance(loc.get('page'), int):
+                pages.add(loc['page'])
+            for pg in (loc.get('pages') or ()):
+                if isinstance(pg, int):
+                    pages.add(pg)
+        lbl = str(p.get('location_label') or (p.get('chunk') or {}).get('location_label') or '')
+        if '頁' in lbl:
+            pages.update(int(n) for n in re.findall(r'\d+', lbl))
+        return pages
+
+    def _best_page_passage(carrier_idx: int, source: dict, item: dict) -> int:
+        target_page = item.get('page')
+        if not isinstance(target_page, int):
+            return carrier_idx
+        carrier_pages = _passage_pages(passages[carrier_idx])
+        if len(carrier_pages) <= 1:
+            return carrier_idx
+        skey = _source_key(source)
+        best_idx = carrier_idx
+        best_score = -1
+        img_id = str(item.get('image_id') or '')
+        vdesc = str(item.get('visual_description') or '').strip()
+        vprobe = vdesc[:40] if len(vdesc) >= 20 else ''
+        for cand_idx, cand in enumerate(passages or ()):
+            if cand.get('evidence_kind') != 'document_fact' or cand.get('analysis_eligible') is False:
+                continue
+            if _source_key(cand.get('source_reference')) != skey:
+                continue
+            cand_pages = _passage_pages(cand)
+            if cand_pages != {target_page}:
+                continue
+            cand_text = str(cand.get('content') if 'content' in cand else (cand.get('chunk') or {}).get('content', ''))
+            score = 1
+            if img_id and img_id in cand_text:
+                score += 4
+            if vprobe and vprobe in cand_text:
+                score += 3
+            if f'page-{target_page:03d}' in cand_text or f'頁面 {target_page}' in cand_text:
+                score += 2
+            if score > best_score:
+                best_score = score
+                best_idx = cand_idx
+        return best_idx
+
     out = []
     seen = set()
     for index, p in enumerate(passages or ()):
@@ -139,16 +194,27 @@ def multimodal_evidence_records(passages, *, include_unresolved: bool = False, a
             if dedupe_key in seen:
                 continue
             seen.add(dedupe_key)
+            target_idx = _best_page_passage(index, source, item)
+            target_p = passages[target_idx]
+            page_num = item.get('page')
+            viewer_url = None
+            if source.get('source_type') and source.get('document_id') and source.get('version') is not None:
+                base_viewer = '/api/knowledge/sources/' + '/'.join(
+                    quote(str(x), safe='') for x in (source['source_type'], source['document_id'], source['version'])
+                )
+                viewer_url = f'{base_viewer}?page={int(page_num)}' if isinstance(page_num, int) and page_num > 0 else base_viewer
             out.append({
                 **item,
-                'passage_index': index,
+                'passage_index': target_idx,
+                'carrier_passage_index': index,
                 'source': source,
-                'location_label': p.get('location_label') or (p.get('chunk') or {}).get('location_label'),
+                'location_label': (f'第 {page_num} 頁' if isinstance(page_num, int) and page_num > 0 else (target_p.get('location_label') or (target_p.get('chunk') or {}).get('location_label'))),
                 'original_viewer_anchor': {
-                    'revision_id': p.get('revision_id'),
-                    'page': item.get('page'),
+                    'revision_id': target_p.get('revision_id') or p.get('revision_id'),
+                    'page': page_num,
                     'asset_locator': item.get('asset_locator'),
                     'bounding_box': item.get('bounding_box'),
+                    'viewer_url': viewer_url,
                 },
                 'validity': 'current_authorized_source_required',
                 'method': 'validated_stage3c_multimodal_evidence',

@@ -475,7 +475,7 @@ async def document_analysis(body:AnalysisBody,request:Request,response:Response)
 
 
 @router.get('/sources/{source_type}/{document_id}/{version}')
-async def source_document(source_type:str,document_id:str,version:int,request:Request,response:Response):
+async def source_document(source_type:str,document_id:str,version:int,request:Request,response:Response,page:int|None=Query(None,ge=1,le=9999)):
     """Resolve a versioned citation through the existing readable catalogue."""
     from ..csit_access import ResourceRef
     try:ref=ResourceRef(document_id,version,source_type)
@@ -488,7 +488,15 @@ async def source_document(source_type:str,document_id:str,version:int,request:Re
                 actual=current_access().references.get((doc['_source_key'],doc['revision_id']))
                 if actual and (actual.document_id,actual.version,actual.source_type)==(ref.document_id,ref.version,ref.source_type):
                     current_access().require(doc['_source_key'],doc['revision_id'])
-                    return {'document':_public(doc)}
+                    pub=_public(doc)
+                    if pub.get('chunks_url'):
+                        base_chunks=pub['chunks_url'].split('?',1)[0]
+                        if page is not None:
+                            pub['chunks_url']=f'{base_chunks}?count=12&page={page}'
+                            pub['viewer_page']=page
+                        else:
+                            pub['chunks_url']=f'{base_chunks}?count=60'
+                    return {'document':pub}
             raise HTTPException(404,'來源不存在或無讀取權限')
     try:result=await run_in_threadpool(work)
     except AccessDenied:raise HTTPException(403,'來源授權失效') from None
