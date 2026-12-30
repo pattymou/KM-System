@@ -1,6 +1,6 @@
 # KM 專案路線圖
 
-更新：2026-12-30。依 Owner 確認的六個產品開發階段管理，**第二階段問答核心凍結（整體 PARTIAL）；第三階段 Stage 3A–3D 核心功能正式收尾並凍結（Web `22678c94`＋Worker `3d6e4072` 維持永久零外傳保護基準，累計 8 組永久保護映像完好）；第四階段已完成 Stage 4A 設備即時狀態收尾與 Stage 4B（設備／環境預約時段）及 Stage 4C（驗證申請／案件即時進度）權威 API 介接、測試、DEV READY 受控部署（Web `28af8dd2`／Worker `3d6e4072`，`KM_STAGE4_RESERVATION_LIVE=1`、`KM_STAGE4_CASE_PROGRESS_LIVE=1`）與真實 CSIT `7444` 活體聯測（22/22 PASS，0 LLM 呼叫），停於 Stage 4B／4C 真人驗收閘門，不自行啟動 4D／4E**。本文件管理方向、工作與完成條件；實際版本、驗收數字及優先待辦只在 [KM_QA_STATUS.md](KM_QA_STATUS.md) 維護；架構、決策及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)，新 checkout 依 [README](README.md) 建立本機記憶。
+更新：2026-12-30。依 Owner 確認的六個產品開發階段管理，**第二階段問答核心凍結（整體 PARTIAL）；第三階段 Stage 3A–3D 核心功能正式收尾並凍結（Web `22678c94`＋Worker `3d6e4072` 永久基準完好）；第四階段 Stage 4A／4B／4C 已支援核心功能完成真人驗收收尾並凍結（2026-12-30 Owner 真人 UI 3 題全數 PASS、約 5 秒；已建 Web `28af8dd2`＋Worker `3d6e4072` 成對永久零外傳保護基準，累計 9 組永久保護映像完好），同步完成 Stage 4D（確認無產品認證權威來源，維持誠實拒答）與 Stage 4E（Confluence 優先，其次 Jira／TestRail）唯讀盤點與依賴規劃，現停於下一步實作核准點**。本文件管理方向、工作與完成條件；實際版本、驗收數字及優先待辦只在 [KM_QA_STATUS.md](KM_QA_STATUS.md) 維護；架構、決策及完整歷史見本機 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)，新 checkout 依 [README](README.md) 建立本機記憶。
 
 全案保留現有 Qdrant、Neo4j、TimescaleDB 架構，不重新建構整套 KM。
 
@@ -13,7 +13,7 @@
 | 一、系統基礎及權限治理 | PARTIAL | 核心流程已完成；真人安全驗收（角色／部門／撤權）未齊 |
 | 二、通用 RAG、對話品質及推論效能 | PARTIAL（問答核心凍結） | 2026-12-28 真人 UI 驗證通過後**凍結第二階段問答核心功能**；整體維持 PARTIAL，保留跨帳號／角色／部門隔離、撤權及原始報告驗收待辦 |
 | 三、深度工程分析 | PARTIAL（**Stage 3A–3D 核心功能正式收尾並凍結**；Web `22678c94`＋Worker `3d6e4072` 已建成對永久零外傳保護基準） | 2026-12-30 Owner 最終真人 UI 複驗全部核心題目 PASS（Excel 結構化查值 ~12s、CAM2301 第 8/9 頁多模態 78s、專區路由、原圖頁碼定位與延伸知識均過），正式凍結 Stage 3 問答與分析核心並保留全部 8 組永久保護映像；跨帳號／角色／部門隔離真人驗收、停用撤權、Excel 內嵌向量圖與本機長文效能優化列入追蹤清單（安全／權限待驗項目仍為正式上線前必要 Gate） |
-| 四、業務系統即時整合 | PARTIAL（**Stage 4A／4B／4C 已部署主 DEV 3030 `28af8dd2` 並通過真實 CSIT `7444` 活體聯測，停於真人驗收閘門；4D／4E 未啟動**） | Stage 4A／4B／4C 全程確定性輸出（0 LLM 呼叫、0.01s–0.56s）並通過真實 CSIT `4bc78066` 22 項活體聯測（設備預約空檔、逾期 `UnableToConfirm`、環境 0 筆空清單、已受理／無任務 `progressPercent=null`／未受理／他人草稿 404 案件進度、`RdApplicant` 隔離與 503 Fail-Closed）；保留 4A 維修／校驗狀態、4B 實際環境群組樣本（DEV 目前 0 筆）及真實 `RdApplicant` 跨角色待辦；4D／4E 尚未啟動 |
+| 四、業務系統即時整合 | PARTIAL（**Stage 4A／4B／4C 已支援核心真人驗收收尾並凍結，`28af8dd2`＋`3d6e4072` 已建成對永久保護基準；Stage 4D 確認無權威來源維持拒答；Stage 4E 完成唯讀盤點與規劃**） | 2026-12-30 Owner 真人 UI 3 題全數 PASS（FSW 預約空檔、CMW500 逾期 `UnableToConfirm` 保管／借用區分、`VA-20261229-000034` 驗證進度，均約 5 秒、`0` LLM），建立第 9 組永久保護映像；保留環境群組實境樣本（DEV 目前 0 筆）、4A 維修／校驗狀態、跨角色及撤權真人驗收為未完成項（不宣告全面 PASS）；4D 確認 CSIT／KM 無產品認證權威模型，維持誠實拒答；4E 已盤點既有 `km_source_credentials`／`km-cross-api-test` 連接器與零外傳／中央授權缺口，待 Owner 確認系統資訊與授權後始啟動 |
 | 五、系統成熟化與長期穩定性 | PARTIAL | 共用 UI、量測、恢復與維護工具已有成果，完整操作及維運驗收未齊 |
 | 六、正式上線 | NOT_RUN | 已有規劃，正式建置、乾淨資料庫及上線驗收尚未執行 |
 
@@ -89,23 +89,25 @@
 
 **工作項目：**設備資訊／即時使用狀態及預約時段；驗證申請／案件進度；產品認證進度；CSIT 即時業務查詢；Confluence 及原定 Jira／TestRail 等企業來源介接。
 
-**目前狀態：PARTIAL（Stage 4A／4B／4C 權威 API 介接已部署主 DEV 3030 `28af8dd2` 並通過真實 CSIT `7444` 活體聯測，停於 Stage 4B／4C 真人驗收閘門；4D／4E 未啟動）。** 導覽入口或 capability Registry 存在，不代表權威資料已接入。
+**目前狀態：PARTIAL（Stage 4A／4B／4C 已支援核心完成 2026-12-30 Owner 真人驗收收尾並凍結，`28af8dd2`＋`3d6e4072` 已建成對永久保護基準；Stage 4D 確認無權威來源維持誠實拒答；Stage 4E 已完成唯讀盤點與規劃，停於實作核准與企業系統條件確認點）。** 導覽入口或既有測試容器存在，不代表權威資料已接入或正式驗收完成。
 
 **已完成項目：**
 - **Stage 4A（設備即時狀態）**：完成名稱／型號／精確編號查詢、單多台、逾期未還、台北時間與 503 Fail-Closed 實境驗收（`ceacf17c`，`0` 模型呼叫）。
-- **Stage 4B（設備／環境預約時段，對接 CSIT `4bc78066`）**：依正式契約完成 `equipment/{id}/reservation-availability`、`environments/search`、`environments/{id}/reservation-availability` 嚴格 DTO／枚舉／截斷與 31 天查詢窗驗證，新增中文自然語言日期／時段解析（`Asia/Taipei`）、7 種契約狀態與 `UnableToConfirm` Fail-Closed 保護、保管人／使用狀態／實際借用人明確區分與 `RdApplicant` 強制拒絕（預設關閉 `KM_STAGE4_RESERVATION_LIVE`，僅於 DEV 受控啟用），並通過真實 CSIT `7444` 活體聯測（`DEV-KM-FSW/VNA/APTEST/CMW500`、環境 0 筆空清單、404／503／31 天邊界，全部 `0` 模型呼叫）。
-- **Stage 4C（驗證申請／案件即時進度，對接 CSIT `4bc78066`）**：完成 `verification-applications/search` 與 `verification-applications/{applicationNo}/progress` 嚴格 DTO 驗證與確定性呈現（`progressPercent=null` 絕不顯示 `0%`、區分未受理／已受理無任務／已受理執行中、`tasksTruncated` 提示、他人草稿 404 不洩漏且零 RAG 推估、嚴格與產品認證進度分離，預設關閉 `KM_STAGE4_CASE_PROGRESS_LIVE`，僅於 DEV 受控啟用），並通過真實 CSIT `7444` 活體聯測（`VA-20261229-000034`/`35`、`VA-DEMO-20261125-12`、`VA-20261103-000030`、`VA-20261104-000032` 404 負向，全部 `0` 模型呼叫）。
+- **Stage 4B（設備／環境預約時段，對接 CSIT `4bc78066`，核心已真人驗收凍結）**：依正式契約完成 `equipment/{id}/reservation-availability`、`environments/search`、`environments/{id}/reservation-availability` 嚴格 DTO／枚舉／截斷與 31 天查詢窗驗證、中文自然語言日期／時段解析（`Asia/Taipei`）、7 種契約狀態與 `UnableToConfirm` Fail-Closed、保管人／使用狀態／實際借用人明確區分與 `RdApplicant` 強制拒絕（預設關閉 `KM_STAGE4_RESERVATION_LIVE`，僅於 DEV 受控啟用），並通過 2026-12-30 Owner 真人 UI 驗收（FSW、CMW500，均約 5 秒、`0` LLM）。
+- **Stage 4C（驗證申請／案件即時進度，對接 CSIT `4bc78066`，核心已真人驗收凍結）**：完成 `verification-applications/search` 與 `verification-applications/{applicationNo}/progress` 嚴格 DTO 驗證與確定性呈現（`progressPercent=null` 絕不顯示 `0%`、區分未受理／已受理無任務／執行中、`tasksTruncated` 提示、他人草稿 404 零 RAG 推估、與產品認證進度嚴格分離，預設關閉 `KM_STAGE4_CASE_PROGRESS_LIVE`，僅於 DEV 受控啟用），並通過 2026-12-30 Owner 真人 UI 驗收（`VA-20261229-000034`，約 5 秒、`0` LLM）。
+- **Stage 4D 唯讀盤點（產品認證進度）**：核實 CSIT `4bc78066` 並無產品認證申請／進度實體與 API（既有名稱含 `Certification` 之測試僅為測試報告上傳主管審核），且 CSIT 正式契約明文確認無認證來源模型；嚴格區分「產品驗證進度（4C）」、「產品認證進度（4D）」與「歷史報告／認證文件」，**決議維持誠實拒答（`capability_unavailable`／`KM_CERTIFICATION_AUTHORITY_UNAVAILABLE`），不另建認證管理系統，不捏造進度**。
+- **Stage 4E 唯讀盤點（Confluence 優先，其次 Jira／TestRail）**：盤點既有 [km_control.py](src/km_control.py)（`km_source_credentials` 個人加密信封表，目前 0 筆）、[cross_search_bridge.py](src/web_api/cross_search_bridge.py) 與測試容器 `km-cross-api-test` 內既有 query-through 連接器（X25519+AES-GCM 個人憑證封裝，Confluence CQL／Jira JQL／TestRail API v2，目前僅啟用 `km`、未配置任何企業端點），並完成中央授權對齊、個人／群組權限透傳、停用撤權、零外傳全本機運算與分階段（4E-1 Confluence 即時查詢 → 4E-2 核准共享空間受控編譯入庫 → 4E-3 Jira／TestRail 即時查詢）最小實作規劃。
 
-**分階段里程碑（皆採預設關閉獨立 Feature Flag `KM_STAGE4_*=0`，沿既有 `live_business` 工具鏈，不改動凍結之第二／三階段核心）：**
-1. **Stage 4A｜既有設備即時狀態收尾（核心實境 PASS；保留維修／校驗狀態契約邊界與真實 `RdApplicant` 跨角色待驗）**。
-2. **Stage 4B｜CSIT 設備與環境預約時段查詢（`reservation_availability`；已部署 DEV `28af8dd2` 並通過真實 CSIT `7444` 活體聯測，停於真人驗收閘門；實際環境群組衝突因 DEV 目前 0 筆環境列待辦）**。
-3. **Stage 4C｜CSIT 驗證申請／案件即時進度（`case_progress`；已部署 DEV `28af8dd2` 並通過真實 CSIT `7444` 活體聯測，停於真人驗收閘門；真實 `RdApplicant` 跨角色列待辦）**。
-4. **Stage 4D｜產品認證即時進度（`certification_progress`，未啟動）**：由 Owner 確認認證權威資料來源與契約；未具權威來源前維持 `KM_CERTIFICATION_AUTHORITY_UNAVAILABLE` Fail-Closed，絕不以驗證附件或 4C 驗證案件冒充。
-5. **Stage 4E｜企業來源介接（Confluence／Jira／TestRail，`integration_records`，未啟動）**：先確認 Owner 優先順序、唯讀契約、個人／最小權限授權與**機密內容零外傳（`local_only`）政策擴充**，再接 `KM_STAGE4_ENTERPRISE_INTEGRATIONS`。
+**分階段里程碑（皆採預設關閉獨立 Feature Flag `KM_STAGE4_*=0`，沿既有 `live_business` 工具鏈，不改動凍結之第二／三／4A–4C 核心）：**
+1. **Stage 4A｜既有設備即時狀態（核心收尾凍結；保留維修／校驗狀態契約邊界與真實 `RdApplicant` 跨角色待驗）**。
+2. **Stage 4B｜CSIT 設備與環境預約時段查詢（核心真人驗收收尾並凍結於 `28af8dd2`＋`3d6e4072` 永久基準；保留實際環境群組衝突實境樣本與跨角色待辦）**。
+3. **Stage 4C｜CSIT 驗證申請／案件即時進度（核心真人驗收收尾並凍結於 `28af8dd2`＋`3d6e4072` 永久基準；保留真實 `RdApplicant` 跨角色與撤權待辦）**。
+4. **Stage 4D｜產品認證即時進度（`BLOCKED` — 確認無權威來源，維持誠實拒答）**：未出現真正獨立權威認證系統前不開發、不建新系統、不與 4C 驗證案件或認證文件混用。
+5. **Stage 4E｜企業知識來源介接（唯讀盤點完成，待 Owner 提供目標系統條件與核准後啟動）**：建議優先 **4E-1 Confluence 個人權限即時查詢（全本機零外傳）**，待確認目標實例版本（Server/DC vs Cloud）、HTTPS URL、允許 Space 與核准個人憑證／OAuth 政策後再啟動，其次再推進核准共享空間受控入庫（4E-2）與 Jira／TestRail 即時查詢（4E-3）。
 
-**未完成項目：**Stage 4B／4C Owner 真人 UI 驗收；4A 維修／校驗狀態（`/live-status` 契約邊界）與 4B 實際環境群組資料驗收（CSIT DEV 目前 0 筆環境）；真實跨帳號／跨角色（含 `RdApplicant`）與停用撤權真人驗收；4D–4E 之正式契約、權限、零外傳分類及接線。
+**未完成項目（不得宣告全面 PASS）：**4B 實際環境群組衝突實境驗收（CSIT DEV 目前 0 筆環境）；4A 維修／校驗狀態（`/live-status` 契約邊界）；真實跨帳號／跨角色（含 `RdApplicant`）與停用撤權真人驗收；4D 權威認證來源（無來源維持拒答）；4E 目標企業系統連線資訊、授權政策核定與實作。
 
-**保護第三階段成果機制：**凍結 Stage 2/3 RAG、快速查表、多模態、Streaming、延伸知識與零外傳核心；Stage 4 僅於獨立 `live_business` 路徑以開關控制擴充；涉及機密業務資料優先確定性輸出（0 模型）或強制納入 `local_only` 零外傳；每次部署前強制通過 `web22=313`＋`stage3_conv_and_egress=44`＋Playwright `4/4`＋零外傳／Stage 3 活體防退化，並保護全部 8 組永久映像（以成對 `22678c94`＋`3d6e4072` 為安全零外傳回退錨點）。
+**保護既有成果機制：**凍結 Stage 2／3 與 Stage 4A／4B／4C 已驗收核心；全部 **9 組永久保護映像**完整保留（以成對 `28af8dd2`＋`3d6e4072` 為最新零外傳安全回退基準，同時保留 `22678c94`＋`3d6e4072` Stage 3 基準與前期 7 組）；後續任何變更前強制通過離線回歸＋Playwright `4/4`＋零外傳／Stage 3／Stage 4 防退化。
 
 **完成條件：**Owner 核定契約／功能範圍後，實際即時結果、時間、最小欄位、來源權限、故障及過期處理均有驗收證據；不以歷史文件推估現在狀態，不把驗證附件冒充認證案件。
 
