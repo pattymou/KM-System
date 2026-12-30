@@ -130,3 +130,79 @@ class EquipmentDenialTests(unittest.TestCase):
         with self.assertRaisesRegex(AccessDenied,'KM_EQUIPMENT_ACCESS_DENIED'):self.client.equipment_search(self.who,'model')
         self.search_code=503
         with self.assertRaisesRegex(AccessDenied,'KM_SOURCE_AUTHORITY_UNAVAILABLE'):self.client.equipment_search(self.who,'model')
+
+    def test_live_status_404_distinguishes_not_found_from_unexpected_404(self):
+        status_body = {'error': 'equipment_not_found'}
+        def handler(request):
+            if request.url.path.endswith('/live-status'):
+                return httpx.Response(404, json=status_body, headers={'Cache-Control': 'no-store'})
+            return httpx.Response(200, json=self.authority, headers={'Cache-Control': 'no-store'})
+        client = AuthorityClient('https://csit.example.test', Auth(), Fence(), httpx.MockTransport(handler))
+        self.addCleanup(client.close)
+        with self.assertRaisesRegex(AccessDenied, 'KM_EQUIPMENT_NOT_FOUND'):
+            client.equipment_status(self.who, 'EQ-MISSING-1')
+        status_body = {'error': 'route_missing'}
+        with self.assertRaisesRegex(AccessDenied, 'KM_SOURCE_AUTHORITY_UNAVAILABLE'):
+            client.equipment_status(self.who, 'EQ-MISSING-1')
+
+    def test_exact_equipment_id_fallback_and_role_field_isolation(self):
+        from src.zone_pages.planning import query_plan
+        from src.zone_pages.tools import ToolExecutor, equipment_lookup
+        from src.web_api.openai_compatible_client import RagBudget
+        from src.knowledge_access import AccessContext, knowledge_scope
+        from src.km_permissions import Permissions
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        # 1. Exact ID lookup succeeds when CSIT search (name/model only) returns empty
+        staff_ctx = AccessContext(
+            principal=self.who,
+            verify_subject=lambda _: True,
+            resolve=lambda *_: None,
+            permissions=Permissions(external=False, km_role='user'),
+        )
+        fake_client = unittest.mock.Mock()
+        fake_client.equipment_search.return_value = {'items': [], 'page': 1, 'pageSize': 5, 'hasMore': False}
+        fake_client.equipment_status.return_value = {
+            'equipmentId': 'DEV-KM-APTEST-20261209', 'equipmentName': 'AP Test', 'model': 'AP-1',
+            'isInUse': False, 'custodian': 'Team Lead DEV', 'checkedAtUtc': now_iso, 'borrowedUntilUtc': None,
+        }
+        plan = query_plan('DEV-KM-APTEST-20261209 現在誰在用？', current_zone='equipment')
+        with knowledge_scope(staff_ctx):
+            res = equipment_lookup(plan, ToolExecutor(plan, RagBudget()), fake_client)
+        self.assertEqual(res['status'], 'ok')
+        self.assertIn('AP Test', res['answer'])
+        self.assertIn('借用至：—', res['answer'])
+        fake_client.equipment_status.assert_called_once_with(self.who, 'DEV-KM-APTEST-20261209')
+
+        # 2. Explicit CSIT 404 equipment_not_found returns empty (not unavailable)
+        fake_client.equipment_status.side_effect = AccessDenied('KM_EQUIPMENT_NOT_FOUND')
+        with knowledge_scope(staff_ctx):
+            res_empty = equipment_lookup(plan, ToolExecutor(plan, RagBudget()), fake_client)
+        self.assertEqual(res_empty['status'], 'empty')
+
+        # 3. 503 outage stays Fail-Closed source_unavailable (never empty)
+        fake_client.equipment_status.side_effect = AccessDenied('KM_SOURCE_AUTHORITY_UNAVAILABLE')
+        with knowledge_scope(staff_ctx):
+            res_503 = equipment_lookup(plan, ToolExecutor(plan, RagBudget()), fake_client)
+        self.assertEqual(res_503['status'], 'source_unavailable')
+
+        # 4. External RdApplicant gets strictly 6 fields (no borrowedUntilUtc) and never leaks internal end time
+        rd_who = replace(self.who, roles=frozenset({'RdApplicant'}), km_role='User')
+        rd_ctx = AccessContext(
+            principal=rd_who,
+            verify_subject=lambda _: True,
+            resolve=lambda *_: None,
+            permissions=Permissions(external=True, km_role='user'),
+        )
+        fake_client.equipment_status.side_effect = None
+        fake_client.equipment_status.return_value = {
+            'equipmentId': 'DEV-KM-CMW500-20261209', 'equipmentName': 'CMW500', 'model': 'CMW500',
+            'isInUse': True, 'custodian': 'Development Admin', 'checkedAtUtc': now_iso,
+        }
+        plan_rd = query_plan('DEV-KM-CMW500-20261209 目前有人使用嗎？', current_zone='equipment')
+        with knowledge_scope(rd_ctx):
+            res_rd = equipment_lookup(plan_rd, ToolExecutor(plan_rd, RagBudget()), fake_client)
+        self.assertEqual(res_rd['status'], 'ok')
+        self.assertNotIn('借用至', res_rd['answer'])
+        self.assertNotIn('逾期未還', res_rd['answer'])
+        self.assertEqual(set(res_rd['items'][0].keys()), {'equipmentId', 'equipmentName', 'model', 'isInUse', 'custodian', 'checkedAtUtc'})

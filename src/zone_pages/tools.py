@@ -68,7 +68,17 @@ def _equipment_one(plan, executor, client=None):
     try:
         found=executor.call('equipment_search',{'query':entity},lambda:client.equipment_search(access.principal,entity,1,5))
         items=found['items']
-        if not items:return {'status':'empty','answer':'權威查詢成功，目前沒有符合名稱或型號的可用結果。','items':[]}
+        if not items:
+            import re
+            if re.fullmatch(r'[A-Za-z0-9_.-]{2,100}', entity) and re.search(r'\d', entity):
+                try:
+                    item=executor.call('equipment_status',{'equipment_id':entity},lambda:client.equipment_status(access.principal,entity))
+                    return {'status':'ok','answer':equipment_answer([item]),'items':[item]}
+                except AccessDenied as exc:
+                    if str(exc) == 'KM_EQUIPMENT_NOT_FOUND':
+                        return {'status':'empty','answer':'權威查詢成功，目前沒有符合名稱、型號或設備編號的可用結果。','items':[]}
+                    raise
+            return {'status':'empty','answer':'權威查詢成功，目前沒有符合名稱或型號的可用結果。','items':[]}
         exact=[i for i in items if entity.casefold() in {str(i[k]).casefold() for k in ('equipmentId','equipmentName','model')}]
         selected=exact[0] if len(exact)==1 else items[0] if len(items)==1 and not found['hasMore'] else None
         if selected is None:

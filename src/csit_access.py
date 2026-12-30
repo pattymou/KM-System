@@ -141,6 +141,10 @@ class AuthorityClient:
                         and problem.get('type') == 'https://tools.ietf.org/html/rfc9110#section-15.5.5'):
                     raise AccessDenied('KM_SOURCE_ACCESS_DENIED')
             if equipment_lookup and response.status_code == 403: raise AccessDenied('KM_EQUIPMENT_ACCESS_DENIED')
+            if equipment_lookup and path.endswith('/live-status') and response.status_code == 404:
+                body = response.json()
+                if isinstance(body, dict) and set(body) == {'error'} and body.get('error') == 'equipment_not_found':
+                    raise AccessDenied('KM_EQUIPMENT_NOT_FOUND')
             if response.status_code != 200: raise ValueError()
             return response.json()
         except AccessDenied:
