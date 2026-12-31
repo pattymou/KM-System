@@ -523,6 +523,86 @@ def build_verified_multimodal_locator_block(mm_records: list[dict[str, Any]]) ->
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
+def build_visual_evidence_items(
+    mm_records: list[dict[str, Any]],
+    passages: list[dict[str, Any]],
+    cited: list[dict[str, Any]],
+    zone_page_key: str,
+    *,
+    max_items: int = 6,
+) -> list[dict[str, Any]]:
+    """Build ACL-protected visual evidence cards ONLY for verified multimodal pages actually cited in the answer.
+
+    Never fabricates figure numbers, never exposes asset:// internal paths, and never triggers Vision AI.
+    Every image URL routes through the real-time CSIT ACL-checked `/page-image` endpoint with `no-store`.
+    """
+    from urllib.parse import quote
+
+    if not mm_records or not cited:
+        return []
+    cited_by_ref = {c["ref"]: c for c in cited if isinstance(c, dict) and c.get("ref")}
+    if not cited_by_ref:
+        return []
+    safe_zone = re.sub(r"[^a-z0-9_-]", "", str(zone_page_key or "csit").lower()) or "csit"
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    ordered = sorted(
+        mm_records,
+        key=lambda x: (x.get("page") if isinstance(x.get("page"), int) else 99999, int(x.get("passage_index", 0))),
+    )
+    for item in ordered:
+        pidx = item.get("passage_index")
+        page = item.get("page")
+        if not isinstance(pidx, int) or not isinstance(page, int) or page < 1:
+            continue
+        if not (0 <= pidx < len(passages)):
+            continue
+        ref = f"S{pidx + 1}"
+        if ref not in cited_by_ref:
+            continue
+        p_item = passages[pidx]
+        rev = str(p_item.get("revision_id") or (item.get("original_viewer_anchor") or {}).get("revision_id") or "")
+        if not rev:
+            continue
+        dedupe_key = (rev, page)
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        cat_raw = str(item.get("image_category") or "generic_figure")
+        cat_label = _MM_CATEGORY_LABELS.get(cat_raw, "圖片證據")
+        # Extract literal figure numbers ONLY when explicitly present in verified text/labels
+        fig_hits = list(dict.fromkeys(
+            f"Figure {m}" for m in re.findall(r"\bFigure\s*(\d{1,2})\b", str(item.get("visual_description") or "") + " " + " ".join(str(x) for x in (item.get("recognized_labels") or ())), re.I)
+        ))
+        fig_suffix = f"（{', '.join(fig_hits[:4])}）" if fig_hits else ""
+        src_name = str(p_item.get("original_file_name") or p_item.get("source") or "")
+        src_ref = p_item.get("source_reference") if isinstance(p_item.get("source_reference"), dict) else None
+        qrev = quote(rev, safe="")
+        base_img = f"/api/zones/{safe_zone}/documents/{qrev}/page-image?page={page}"
+        viewer_url = (item.get("original_viewer_anchor") or {}).get("viewer_url")
+        if not viewer_url and src_ref and src_ref.get("source_type") and src_ref.get("document_id") and src_ref.get("version") is not None:
+            viewer_url = "/api/knowledge/sources/" + "/".join(
+                quote(str(x), safe="") for x in (src_ref["source_type"], src_ref["document_id"], src_ref["version"])
+            ) + f"?page={page}"
+        out.append({
+            "ref": ref,
+            "source": src_name,
+            "revision_id": rev,
+            "page": page,
+            "image_category": cat_raw,
+            "figure_label": f"第 {page} 頁｜{cat_label}{fig_suffix}",
+            "caption": f"{src_name} — 第 {page} 頁原始頁面預覽（{cat_label}{fig_suffix}）",
+            "image_kind": "pdf_page_snapshot",
+            "thumb_url": f"{base_img}&width=960",
+            "image_url": f"{base_img}&width=1600",
+            "viewer_url": viewer_url,
+            "source_reference": src_ref,
+        })
+        if len(out) >= max_items:
+            break
+    return out
+
+
 STAGE3D_SYSTEM_ADDENDUM = (
     "\n[Stage 3D 工程分析依據規範] 若資料含 Stage 3D 結構化證據、可比性判定、多模態圖片證據、圖譜關聯或 TimescaleDB 趨勢："
     "1) 嚴格區分原文實測事實（附 [Sn] 引用）、條件可比性判定、AI 工程推論與可執行改善建議，並指出尚缺證據；"

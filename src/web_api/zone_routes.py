@@ -211,13 +211,234 @@ def _doc(zone_names: list[str], revision_id: str) -> dict:
     return doc
 
 
+_VIEWER_ASSET_LINE_RE = __import__('re').compile(
+    r'(?im)^\s*(?:[-*+]\s*)?(?:頁面快照引用|圖片\s*\d+|內嵌圖片)\s*[:：]\s*(?:asset://\S+)?\s*$'
+)
+_VIEWER_ASSET_URI_RE = __import__('re').compile(r'asset://[^\s\)\]\'"]+')
+_VIEWER_VISION_HDR_RE = __import__('re').compile(
+    r'(?m)^(?:#{1,4}\s*PDF\s*第\s*\d+\s*頁圖片[^\n]*\n)?【(?:Vision\s*視覺描述|OCR\s*候選)[^\n]*】'
+)
+
+
+def _sanitize_viewer_text(text: str) -> str:
+    """Remove internal asset:// storage URIs and boilerplate headers before returning viewer text."""
+    import re as _re
+    if not text:
+        return ""
+    lines = []
+    for ln in str(text).splitlines():
+        if _VIEWER_ASSET_LINE_RE.match(ln):
+            continue
+        cleaned = _VIEWER_ASSET_URI_RE.sub("", ln).rstrip()
+        if cleaned.strip() in {"- 內嵌圖片：", "- 內嵌圖片:", "內嵌圖片：", "內嵌圖片:"}:
+            continue
+        lines.append(cleaned)
+    return _re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+
+
+def _slice_chunk_to_page(content: str, page: int) -> tuple[str, bool]:
+    """Extract only the slice belonging to `page` when a multi-page chunk carries explicit page markers.
+
+    Returns (sliced_text, was_sliced). Never invents content; falls back to full content if no delimiter exists.
+    """
+    import re as _re
+    if not content:
+        return "", False
+    # Split on explicit PDF page headings (`## PDF 頁面 N`, `### PDF 第 N 頁...`)
+    hdr_re = _re.compile(r'(?m)^(?=#{2,4}\s*PDF\s*(?:頁面|第)\s*(\d{1,4})(?:\s*頁)?)')
+    positions = [(m.start(), int(m.group(1))) for m in hdr_re.finditer(content)]
+    if positions:
+        segments = []
+        # Leading text before first heading belongs to the previous page if an explicit `Page : X / Y` footer exists
+        if positions[0][0] > 0:
+            lead = content[:positions[0][0]]
+            m_lead_pg = _re.search(r'(?i)\bPage\s*[:：]\s*(\d{1,4})\s*/\s*\d+', lead)
+            if m_lead_pg and int(m_lead_pg.group(1)) == page:
+                segments.append(lead.strip())
+        for idx, (pos, pg_num) in enumerate(positions):
+            end = positions[idx + 1][0] if idx + 1 < len(positions) else len(content)
+            if pg_num == page:
+                segments.append(content[pos:end].strip())
+        return ("\n\n".join(s for s in segments if s).strip(), True)
+    # Fallback: split on explicit `Page : N / M` footers when multiple distinct page footers exist in one chunk
+    footer_re = _re.compile(r'(?i)\bPage\s*[:：]\s*(\d{1,4})\s*/\s*\d+')
+    footers = list(footer_re.finditer(content))
+    distinct_pgs = {int(m.group(1)) for m in footers}
+    if len(distinct_pgs) >= 2:
+        segments = []
+        prev_end = 0
+        for m in footers:
+            if int(m.group(1)) == page:
+                segments.append(content[prev_end:m.end()].strip())
+            prev_end = m.end()
+        return ("\n\n".join(s for s in segments if s).strip(), True)
+    return content, False
+
+
+def _split_raw_and_ai_visual(text: str) -> tuple[str, list[str]]:
+    """Separate raw document/OCR text from AI Vision description blocks so viewer renders them distinctly."""
+    import re as _re
+    if not text:
+        return "", []
+    # Match Vision blocks starting at optional `### PDF 第 N 頁圖片...` + `【Vision 視覺描述...】` up to next `##` heading or EOF
+    vis_re = _re.compile(
+        r'(?ms)(?:^#{2,4}\s*PDF\s*第\s*\d+\s*頁圖片[^\n]*\n)?^【Vision\s*視覺描述[^\n]*】.*?(?=^#{2,4}\s|\Z)'
+    )
+    ai_blocks: list[str] = []
+    raw_parts: list[str] = []
+    cursor = 0
+    for m in vis_re.finditer(text):
+        if m.start() > cursor:
+            raw_parts.append(text[cursor:m.start()].strip())
+        blk = m.group(0).strip()
+        if blk:
+            ai_blocks.append(blk)
+        cursor = m.end()
+    if cursor < len(text):
+        raw_parts.append(text[cursor:].strip())
+    raw_text = _re.sub(r'\n{3,}', '\n\n', '\n\n'.join(p for p in raw_parts if p)).strip()
+    return raw_text, ai_blocks
+
+
+def _chunk_pages_list(row: dict) -> list[int]:
+    import re as _re
+    pages: list[int] = []
+    loc = row.get("location") or {}
+    if isinstance(loc, dict):
+        if isinstance(loc.get("page"), int):
+            pages.append(loc["page"])
+        if isinstance(loc.get("pages"), list):
+            for pg in loc["pages"]:
+                if isinstance(pg, int) and pg not in pages:
+                    pages.append(pg)
+    if not pages:
+        lbl = str(row.get("location_label") or "")
+        if "頁" in lbl:
+            for n in _re.findall(r"\d+", lbl):
+                pg = int(n)
+                if pg not in pages:
+                    pages.append(pg)
+    return pages
+
+
+def _format_viewer_chunk(row: dict, *, target_page: int | None = None) -> dict | None:
+    """Format a chunk for the original document viewer: strip asset:// URIs, slice multi-page chunks, separate AI Vision."""
+    import re as _re
+    raw_content = str(row.get("content") or "")
+    pages = _chunk_pages_list(row)
+    was_sliced = False
+    text = raw_content
+    if target_page is not None and (len(pages) > 1 or not pages):
+        sliced, was_sliced = _slice_chunk_to_page(raw_content, target_page)
+        if was_sliced:
+            text = sliced
+    text = _sanitize_viewer_text(text)
+    if target_page is not None:
+        # Drop empty/heading-only shells left after removing asset:// URIs and other pages
+        meaningful = _re.sub(r'(?im)^#{1,4}\s*PDF\s*(?:頁面|第)\s*\d+(?:\s*頁)?\s*$|\bPage\s*[:：]\s*\d+\s*/\s*\d+', '', text).strip()
+        if not meaningful:
+            return None
+    raw_text, ai_vis = _split_raw_and_ai_visual(text)
+    # Also detect continuation Vision chunks (e.g. `block diagrams illustrating...` without header) via compiled multimodal items
+    if not ai_vis and raw_text and target_page is not None:
+        di = row.get("document_intelligence") or {}
+        mm_items = ((di.get("multimodal") or {}).get("items") or []) if isinstance(di, dict) else []
+        for it in mm_items:
+            if isinstance(it, dict) and it.get("page") == target_page:
+                vd = str(it.get("visual_description") or "").strip()
+                if vd and vd[:40] in raw_text:
+                    ai_vis.append(raw_text)
+                    raw_text = ""
+                    break
+    is_cross_page = bool(target_page is not None and len(pages) > 1 and not was_sliced)
+    out = dict(row)
+    out["content"] = text
+    out["raw_text"] = raw_text
+    out["ai_visual_descriptions"] = ai_vis
+    out["pages"] = [target_page] if (target_page is not None and was_sliced) else pages
+    out["cross_page"] = is_cross_page
+    if is_cross_page:
+        out["page_span_label"] = "跨頁段落（實際頁碼：第 " + "、".join(str(p) for p in pages) + " 頁）"
+    elif target_page is not None:
+        out["location_label"] = f"第 {target_page} 頁"
+    return out
+
+
+def _render_page_image_png(data: bytes, page: int, width: int) -> bytes:
+    """In-memory render of 1-indexed PDF page or single raster image to PNG bytes. Zero disk writes, zero Vision AI."""
+    import io
+    from PIL import Image
+    if data.startswith(b"%PDF-"):
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(data)
+        try:
+            n_pages = len(pdf)
+            if page < 1 or page > n_pages:
+                raise HTTPException(status_code=404, detail="page not found")
+            pg = pdf[page - 1]
+            try:
+                pg_w, _ = pg.get_size()
+                scale = max(0.5, min(3.0, float(width) / max(1.0, float(pg_w))))
+                bitmap = pg.render(scale=scale)
+                pil_img = bitmap.to_pil()
+                if pil_img.width > width:
+                    ratio = float(width) / float(pil_img.width)
+                    pil_img = pil_img.resize((width, max(1, int(pil_img.height * ratio))), Image.LANCZOS)
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG", optimize=True)
+                return buf.getvalue()
+            finally:
+                pg.close()
+        finally:
+            pdf.close()
+    # Direct raster image (PNG/JPEG/WEBP) supports page=1 only
+    if data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"):
+        if page != 1:
+            raise HTTPException(status_code=404, detail="page not found")
+        with Image.open(io.BytesIO(data)) as img:
+            img = img.convert("RGB")
+            if img.width > width:
+                ratio = float(width) / float(img.width)
+                img = img.resize((width, max(1, int(img.height * ratio))), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    raise HTTPException(status_code=404, detail="image preview unavailable for this document format")
+
+
+def _fetch_authorized_original_bytes(zone_names: list[str], revision_id: str) -> bytes:
+    """Fetch authoritative original document bytes from CSIT with real-time ACL before and after streaming."""
+    from ..knowledge_access import current_access, AccessDenied
+    from ..csit_access import authority_client
+    from ..csit_integration_v1.source_paths import V2_DOWNLOAD_PATHS
+    doc = _doc(zone_names, revision_id)
+    context = current_access()
+    ref = context.references[(doc['_source_key'], doc['revision_id'])]
+    context.require(doc['_source_key'], doc['revision_id'])
+    client = authority_client()
+    data = bytearray()
+    path = V2_DOWNLOAD_PATHS[ref.source_type].format(id=ref.document_id, version=ref.version)
+    with client.http.stream('GET', client.base + path, headers=client.auth.headers(('csit.document.read',))) as result:
+        if result.status_code != 200:
+            raise AccessDenied('KM_SOURCE_DOWNLOAD_DENIED')
+        for chunk in result.iter_bytes():
+            data.extend(chunk)
+            if len(data) > 20 * 1024**2:
+                raise AccessDenied('KM_SOURCE_DOWNLOAD_LIMIT')
+    context.revalidate()
+    return bytes(data)
+
+
 @router.get("/documents/{revision_id:path}/chunks")
 async def zone_document_chunks(zone: str, revision_id: str, request: Request, count: int = Query(8, ge=1, le=200), figures: str = "", page: int | None = Query(None, ge=1, le=9999)):
+    from urllib.parse import quote as _quote
     _identity(request)
     _, _, names = _zone(zone)
     if figures in ("true", "1"):
         return {"chunks": [], "total": 0}                       # no figures are extracted from CSIT documents
     doc = await run_in_threadpool(lambda: _doc(names, revision_id))
+    fname = str(doc.get("original_file_name") or doc.get("title") or "").lower()
+    is_visual_doc = fname.endswith((".pdf", ".png", ".jpg", ".jpeg", ".webp"))
     if page is not None:
         import re as _re
         all_rows, total = await run_in_threadpool(lambda: _catalog().chunks(doc, 200))
@@ -235,10 +456,62 @@ async def zone_document_chunks(zone: str, revision_id: str, request: Request, co
             if _re.search(rf"(?:###\s*PDF\s*第\s*{page}\s*頁|##\s*PDF\s*頁面\s*{page}\b|Page\s*:\s*{page}\s*/\s*\d+)", content):
                 return True
             return False
-        matched = [r for r in all_rows if _matches_page(r)]
-        return {"chunks": matched[:count], "total": total, "page": page, "page_matched": bool(matched)}
+        matched_raw = [r for r in all_rows if _matches_page(r)]
+        formatted = []
+        for r in matched_raw:
+            item = _format_viewer_chunk(r, target_page=page)
+            if item is not None:
+                formatted.append(item)
+        # Prioritize exact single-page / page-sliced chunks before inseparable cross-page chunks
+        formatted.sort(key=lambda x: (1 if x.get("cross_page") else 0, int(x.get("chunk_index", 0) or 0)))
+        qrev = _quote(revision_id, safe="")
+        page_preview = (
+            {
+                "page": page,
+                "image_url": f"/api/zones/{zone}/documents/{qrev}/page-image?page={page}&width=1200",
+                "full_url": f"/api/zones/{zone}/documents/{qrev}/page-image?page={page}&width=1600",
+                "label": f"第 {page} 頁原始頁面預覽",
+            }
+            if is_visual_doc and bool(matched_raw)
+            else None
+        )
+        return {
+            "chunks": formatted[:count],
+            "total": total,
+            "page": page,
+            "page_matched": bool(matched_raw),
+            "page_preview": page_preview,
+        }
     rows, total = await run_in_threadpool(lambda: _catalog().chunks(doc, count))
-    return {"chunks": rows, "total": total}
+    cleaned_rows = [_format_viewer_chunk(r, target_page=None) for r in rows]
+    return {"chunks": [r for r in cleaned_rows if r is not None], "total": total}
+
+
+@router.get("/documents/{revision_id:path}/page-image")
+async def zone_document_page_image(
+    zone: str,
+    revision_id: str,
+    request: Request,
+    page: int = Query(..., ge=1, le=9999),
+    width: int = Query(1200, ge=240, le=2000),
+):
+    from fastapi.responses import Response
+    _identity(request)
+    _, _, names = _zone(zone)
+    def render():
+        data = _fetch_authorized_original_bytes(names, revision_id)
+        return _render_page_image_png(data, page, width)
+    png_bytes = await run_in_threadpool(render)
+    return Response(
+        png_bytes,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": f'inline; filename="page-{page}.png"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @router.get("/documents/{revision_id:path}/export")
@@ -259,23 +532,7 @@ async def zone_document_download(zone: str,revision_id: str,request: Request,inl
     from fastapi.responses import Response
     _identity(request)
     _,_,names=_zone(zone)
-    def download():
-        from ..knowledge_access import current_access,AccessDenied
-        from ..csit_access import authority_client
-        from ..csit_integration_v1.source_paths import V2_DOWNLOAD_PATHS
-        doc=_doc(names,revision_id);context=current_access()
-        ref=context.references[(doc['_source_key'],doc['revision_id'])]
-        context.require(doc['_source_key'],doc['revision_id'])
-        client=authority_client();data=bytearray()
-        path=V2_DOWNLOAD_PATHS[ref.source_type].format(id=ref.document_id,version=ref.version)
-        with client.http.stream('GET',client.base+path,headers=client.auth.headers(('csit.document.read',))) as result:
-            if result.status_code!=200:raise AccessDenied('KM_SOURCE_DOWNLOAD_DENIED')
-            for chunk in result.iter_bytes():
-                data.extend(chunk)
-                if len(data)>20*1024**2:raise AccessDenied('KM_SOURCE_DOWNLOAD_LIMIT')
-        context.revalidate()
-        return bytes(data)
-    data=await run_in_threadpool(download)
+    data=await run_in_threadpool(lambda: _fetch_authorized_original_bytes(names, revision_id))
     if inline and data.startswith(b'%PDF-'):
         return Response(data,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="document.pdf"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
     return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':'attachment; filename="document"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})

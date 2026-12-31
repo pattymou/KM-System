@@ -13,7 +13,7 @@
   function style() {
     if (document.getElementById('knowledge-browser-style')) return;
     const el = document.createElement('style'); el.id = 'knowledge-browser-style';
-    el.textContent = `.kb-browser{font-size:16px;line-height:1.7}.kb-browser label{display:grid;gap:4px;color:var(--ink-soft,#cfe5e9)}.kb-browser input,.kb-browser select{min-height:42px;font:inherit;max-width:100%;width:100%;box-sizing:border-box}.kb-browser .kb-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:14px 0}.kb-browser .kb-query{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:12px;align-items:end}.kb-browser .kb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.kb-browser .kb-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.kb-browser .kb-sources span{padding:8px 12px;border:1px solid var(--line,#345);border-radius:8px}.kb-browser .kb-note{color:var(--muted,#aabfc7);font-size:14px}.kb-browser .kb-hit{padding:18px 0;border-top:1px solid var(--line,#345)}.kb-browser .kb-hit p{white-space:pre-wrap;overflow-wrap:anywhere}.kb-browser .kb-hit h3{font-size:18px;margin:0 0 6px}.kb-browser table{width:100%}.kb-browser td{overflow-wrap:anywhere}.kb-browser button,.kb-browser a{font-size:16px}.kb-browser .kb-scroll{overflow:auto}.kb-browser [role=status]{min-height:24px}.kb-page-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;padding:8px 10px;border:1px solid var(--line,#345);border-radius:8px;font-size:14px}.kb-page-bar button{font-size:13px;padding:4px 10px;min-height:30px;border:1px solid var(--line,#345);border-radius:6px;background:transparent;color:inherit;cursor:pointer}.kb-page-bar button[aria-current="page"]{border-color:var(--accent,#62c9d0);color:var(--accent,#62c9d0);font-weight:600}.kb-page-bar form{display:inline-flex;align-items:center;gap:6px}.kb-page-bar input[type=number]{width:76px;min-height:30px;padding:2px 6px;font-size:13px}.chunk.kb-page-hit{border-left:3px solid var(--accent,#62c9d0);padding-left:10px}@media(max-width:600px){.kb-browser .kb-query{grid-template-columns:1fr}.kb-browser .kb-filters{grid-template-columns:1fr 1fr}.kb-browser .kb-sources{display:grid}.kb-browser .kb-filters label{min-width:0}}`;
+    el.textContent = `.kb-browser{font-size:16px;line-height:1.7}.kb-browser label{display:grid;gap:4px;color:var(--ink-soft,#cfe5e9)}.kb-browser input,.kb-browser select{min-height:42px;font:inherit;max-width:100%;width:100%;box-sizing:border-box}.kb-browser .kb-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:14px 0}.kb-browser .kb-query{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:12px;align-items:end}.kb-browser .kb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.kb-browser .kb-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.kb-browser .kb-sources span{padding:8px 12px;border:1px solid var(--line,#345);border-radius:8px}.kb-browser .kb-note{color:var(--muted,#aabfc7);font-size:14px}.kb-browser .kb-hit{padding:18px 0;border-top:1px solid var(--line,#345)}.kb-browser .kb-hit p{white-space:pre-wrap;overflow-wrap:anywhere}.kb-browser .kb-hit h3{font-size:18px;margin:0 0 6px}.kb-browser table{width:100%}.kb-browser td{overflow-wrap:anywhere}.kb-browser button,.kb-browser a{font-size:16px}.kb-browser .kb-scroll{overflow:auto}.kb-browser [role=status]{min-height:24px}.kb-page-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;padding:8px 10px;border:1px solid var(--line,#345);border-radius:8px;font-size:14px}.kb-page-bar button{font-size:13px;padding:4px 10px;min-height:30px;border:1px solid var(--line,#345);border-radius:6px;background:transparent;color:inherit;cursor:pointer}.kb-page-bar button[aria-current="page"]{border-color:var(--accent,#62c9d0);color:var(--accent,#62c9d0);font-weight:600}.kb-page-bar form{display:inline-flex;align-items:center;gap:6px}.kb-page-bar input[type=number]{width:76px;min-height:30px;padding:2px 6px;font-size:13px}.chunk.kb-page-hit{border-left:3px solid var(--accent,#62c9d0);padding-left:10px}.kb-page-preview{margin:12px 0;padding:10px;border:1px solid var(--line,#345);border-radius:10px;background:rgba(255,255,255,.02)}.kb-page-preview-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:14px}.kb-page-preview img{display:block;max-width:100%;max-height:520px;margin:0 auto;border-radius:6px;cursor:zoom-in;background:#fff}.kb-ai-visual-box{margin:8px 0;padding:8px 10px;border:1px dashed var(--accent,#62c9d0);border-radius:8px;background:rgba(98,201,208,.06);font-size:14px}.kb-ai-visual-box strong{display:block;margin-bottom:4px;font-size:13px;color:var(--accent,#62c9d0)}.kb-cross-page-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:12px;border:1px solid #f0c77d;color:#f0c77d}.kb-img-error{font-size:13px;color:#f0c77d;padding:8px;margin:4px 0;border:1px dashed #f0c77d;border-radius:6px}.km-lightbox{max-width:min(94vw,1200px);max-height:92vh;padding:14px;border:1px solid var(--line,#345);border-radius:12px;background:var(--surface,#10222a);color:var(--ink,#ecf6f8)}.km-lightbox::backdrop{background:rgba(0,0,0,.78)}.km-lightbox-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}.km-lightbox img{display:block;max-width:100%;max-height:76vh;margin:0 auto;border-radius:6px;background:#fff}.km-lightbox-cap{margin:8px 0 0;font-size:13px;color:var(--muted,#aabfc7)}@media(max-width:600px){.kb-browser .kb-query{grid-template-columns:1fr}.kb-browser .kb-filters{grid-template-columns:1fr 1fr}.kb-browser .kb-sources{display:grid}.kb-browser .kb-filters label{min-width:0}}`;
     document.head.appendChild(el);
   }
   function ensureDialog() {
@@ -23,6 +23,66 @@
       dialog.querySelector('button').addEventListener('click', () => dialog.close()); document.body.appendChild(dialog);
     }
   }
+  let lightboxObjUrl = '';
+  let lightboxSeq = 0;
+  function clearLightboxObjUrl() {
+    if (lightboxObjUrl) { try { URL.revokeObjectURL(lightboxObjUrl); } catch (_) {} lightboxObjUrl = ''; }
+  }
+  async function openImageLightbox(url, title = '原始圖片預覽', caption = '') {
+    if (!safeApi(url)) return;
+    style();
+    const seq = ++lightboxSeq;
+    let dlg = document.getElementById('km-image-lightbox');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'km-image-lightbox';
+      dlg.className = 'km-lightbox';
+      dlg.innerHTML = '<div class="km-lightbox-head"><strong id="km-lightbox-title"></strong><button type="button" aria-label="關閉放大圖片">×</button></div><div id="km-lightbox-body"></div><p id="km-lightbox-cap" class="km-lightbox-cap"></p>';
+      dlg.querySelector('button').addEventListener('click', () => dlg.close());
+      dlg.addEventListener('close', clearLightboxObjUrl);
+      dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+      document.body.appendChild(dlg);
+    }
+    dlg.querySelector('#km-lightbox-title').textContent = title || '原始圖片預覽';
+    dlg.querySelector('#km-lightbox-cap').textContent = caption || '';
+    const lbBody = dlg.querySelector('#km-lightbox-body');
+    clearLightboxObjUrl();
+    lbBody.innerHTML = '<p role="status">正在重新確認來源權限並載入原始圖片…</p>';
+    if (!dlg.open) dlg.showModal();
+    try {
+      const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      if (seq !== lightboxSeq || !dlg.open) return;
+      if (!r.ok) {
+        const msg = r.status === 403 ? '來源權限已失效或無權檢視此原始圖片（403）。' : `無法載入原始圖片（HTTP ${r.status}）。`;
+        lbBody.innerHTML = `<p class="kb-img-error" role="status">${esc(msg)}</p>`;
+        return;
+      }
+      const blob = await r.blob();
+      if (seq !== lightboxSeq || !dlg.open) return;
+      lightboxObjUrl = URL.createObjectURL(blob);
+      lbBody.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = lightboxObjUrl;
+      img.dataset.kbSourceUrl = url;
+      img.alt = caption || title || '原始圖片預覽';
+      img.onerror = () => {
+        lbBody.innerHTML = '<p class="kb-img-error" role="status">無法顯示原始圖片（影像資料無效）。</p>';
+      };
+      lbBody.appendChild(img);
+    } catch (_) {
+      if (seq === lightboxSeq && dlg.open) {
+        lbBody.innerHTML = '<p class="kb-img-error" role="status">無法載入原始圖片（權限可能已變更、來源已失效或網路異常）。</p>';
+      }
+    }
+  }
+  const sanitizeDisplayText = (s) => String(s || '')
+    .split('\n')
+    .filter(ln => !/^\s*(?:[-*+]\s*)?(?:頁面快照引用|圖片\s*\d+|內嵌圖片)\s*[:：]\s*(?:asset:\/\/\S+)?\s*$/i.test(ln))
+    .map(ln => ln.replace(/asset:\/\/[^\s)\]'"]+/gi, '').trimEnd())
+    .filter(ln => !/^\s*-?\s*內嵌圖片\s*[:：]?\s*$/.test(ln))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   const citationPage = (c) => {
     const anchorPage = Number(c?.multimodal_anchors?.[0]?.page || 0);
     if (Number.isInteger(anchorPage) && anchorPage >= 1 && anchorPage <= 9999) return anchorPage;
@@ -78,8 +138,28 @@
       const missingNotice = (viewerPage && !pageMatched)
         ? `<p class="qa-warning" role="status" data-kb-page-missing>找不到第 ${viewerPage} 頁的對應內容（頁碼可能超出文件範圍或原解析未記錄此頁碼）。${sourceRef || safeApi(doc.full_chunks_url) ? ' <button type="button" data-kb-jump-full>改為檢視全文</button>' : ''}</p>`
         : '';
-      const chunkHtml = (chunks.chunks || []).map(c => `<article class="chunk${viewerPage && pageMatched ? ' kb-page-hit' : ''}"><small>${esc(c.location_label)}</small><p style="white-space:pre-wrap">${esc(c.content || c.text)}</p></article>`).join('') || (missingNotice ? '' : '此來源沒有可顯示段落');
-      body.innerHTML = `<p>${esc(doc.source_label)} · ${esc(doc.publisher)} · ${esc(doc.revision_id)}</p><p class="kb-note">${esc(doc.source_note)}</p><div class="topic-list">${fields}</div><div class="kb-actions">${pdfPageUrl ? `<a class="secondary-button" data-kb-pdf-page href="${esc(pdfPageUrl)}" target="_blank" rel="noopener noreferrer">開啟 PDF 第 ${viewerPage} 頁</a>` : ''}${safeApi(doc.download_url) ? `<a class="secondary-button" href="${esc(doc.download_url)}">取得原始文件</a>` : ''}${original ? `<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>` : ''}</div>${pageBar}${missingNotice}<h3>版本關係</h3><div class="topic-list">${(detail.versions || []).map(v => `<span class="topic">${esc(v.version_label || v.revision_id)}${v.analysis_eligible ? ' · 目前版本' : ''}</span>`).join('') || '無其他可讀版本'}</div><h3>來源段落${viewerPage && pageMatched ? `（第 ${viewerPage} 頁）` : ''}</h3>${chunkHtml}`;
+      const previewUrl = (viewerPage && pageMatched) ? (safeApi(chunks.page_preview?.image_url) ? chunks.page_preview.image_url : (isPdf && safeApi(doc.page_image_url) ? doc.page_image_url : '')) : '';
+      const previewFullUrl = safeApi(chunks.page_preview?.full_url) ? chunks.page_preview.full_url : (previewUrl ? previewUrl.replace(/width=\d+/, 'width=1600') : '');
+      const pagePreviewHtml = previewUrl ? `<section class="kb-page-preview" aria-label="原始頁面圖片預覽" data-kb-page-preview="${viewerPage}"><div class="kb-page-preview-head"><strong>原始頁面預覽（第 ${viewerPage} 頁）</strong><button type="button" class="secondary-button" data-kb-zoom="${esc(previewFullUrl)}" data-kb-zoom-title="${esc((doc.original_file_name || doc.title) + ' — 第 ' + viewerPage + ' 頁')}" data-kb-zoom-caption="原始文件第 ${viewerPage} 頁預覽（即時 ACL 核對）">放大檢視</button></div><img loading="lazy" decoding="async" src="${esc(previewUrl)}" alt="${esc((doc.original_file_name || doc.title) + ' 第 ' + viewerPage + ' 頁原始頁面預覽')}" data-kb-zoom="${esc(previewFullUrl)}" data-kb-zoom-title="${esc((doc.original_file_name || doc.title) + ' — 第 ' + viewerPage + ' 頁')}" data-kb-zoom-caption="原始文件第 ${viewerPage} 頁預覽"><p class="kb-img-error" role="status" hidden data-kb-preview-error>無法載入第 ${viewerPage} 頁原始圖片預覽（可能無對應頁面圖片、格式不支援或權限已變更）。</p></section>` : '';
+      const renderViewerChunk = (c) => {
+        const rawText = sanitizeDisplayText(typeof c.raw_text === 'string' ? c.raw_text : (c.content || c.text || ''));
+        const aiList = Array.isArray(c.ai_visual_descriptions) ? c.ai_visual_descriptions.map(sanitizeDisplayText).filter(Boolean) : [];
+        const crossBadge = c.cross_page && c.page_span_label ? `<span class="kb-cross-page-badge">${esc(c.page_span_label)}</span>` : '';
+        const rawHtml = rawText ? `<div class="kb-raw-text"><small class="kb-note">原文／文字與 OCR 段落</small><p style="white-space:pre-wrap">${esc(rawText)}</p></div>` : '';
+        const aiHtml = aiList.length ? aiList.map(d => `<div class="kb-ai-visual-box" data-kb-ai-visual><strong>AI 視覺描述（非原文實測值，請對照上方原圖核對）</strong><p style="white-space:pre-wrap">${esc(d)}</p></div>`).join('') : '';
+        if (!rawHtml && !aiHtml) return '';
+        return `<article class="chunk${viewerPage && pageMatched ? ' kb-page-hit' : ''}"><small>${esc(c.location_label || '')}${crossBadge}</small>${rawHtml}${aiHtml}</article>`;
+      };
+      const chunkHtml = (chunks.chunks || []).map(renderViewerChunk).filter(Boolean).join('') || (missingNotice ? '' : (pagePreviewHtml ? '<p class="kb-note">本頁主要為圖片／架構內容，請檢視上方原始頁面預覽。</p>' : '此來源沒有可顯示段落'));
+      body.innerHTML = `<p>${esc(doc.source_label)} · ${esc(doc.publisher)} · ${esc(doc.revision_id)}</p><p class="kb-note">${esc(doc.source_note)}</p><div class="topic-list">${fields}</div><div class="kb-actions">${pdfPageUrl ? `<a class="secondary-button" data-kb-pdf-page href="${esc(pdfPageUrl)}" target="_blank" rel="noopener noreferrer">開啟 PDF 第 ${viewerPage} 頁</a>` : ''}${safeApi(doc.download_url) ? `<a class="secondary-button" href="${esc(doc.download_url)}">取得原始文件</a>` : ''}${original ? `<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>` : ''}</div>${pageBar}${missingNotice}${pagePreviewHtml}<h3>版本關係</h3><div class="topic-list">${(detail.versions || []).map(v => `<span class="topic">${esc(v.version_label || v.revision_id)}${v.analysis_eligible ? ' · 目前版本' : ''}</span>`).join('') || '無其他可讀版本'}</div><h3>來源段落${viewerPage && pageMatched ? `（第 ${viewerPage} 頁）` : ''}</h3>${chunkHtml}`;
+      const previewImg = body.querySelector('.kb-page-preview img');
+      if (previewImg) {
+        previewImg.addEventListener('error', () => {
+          previewImg.hidden = true;
+          const errEl = body.querySelector('[data-kb-preview-error]');
+          if (errEl) errEl.hidden = false;
+        });
+      }
       body.querySelectorAll('[data-kb-jump-page]').forEach(btn => btn.addEventListener('click', () => {
         const pg = Number(btn.dataset.kbJumpPage);
         if (sourceRef) openSourceByRef(sourceRef, pg, relatedPages);
@@ -356,7 +436,16 @@
       document.getElementById('document-dialog-body').textContent=error.message;
     }
   });
+  document.addEventListener('error',e=>{
+    const img=e.target;
+    if(img && img.tagName==='IMG' && img.hasAttribute('data-kb-img-fallback')){
+      img.hidden=true;
+      if(img.nextElementSibling)img.nextElementSibling.hidden=false;
+    }
+  },true);
   document.addEventListener('click',e=>{
+    const zoomTarget=e.target.closest('[data-kb-zoom]');
+    if(zoomTarget){e.preventDefault();openImageLightbox(zoomTarget.dataset.kbZoom,zoomTarget.dataset.kbZoomTitle,zoomTarget.dataset.kbZoomCaption);return;}
     if(e.target.closest('[data-km-engineering]'))engineering();
     const button=e.target.closest('[data-engineering-doc]');
     if(button){try{details(JSON.parse(button.dataset.engineeringDoc));}catch(_){/* invalid local record */}}
@@ -370,7 +459,7 @@
   function answerStyle() {
     if(document.getElementById('km-answer-style'))return;
     const el=document.createElement('style');el.id='km-answer-style';
-    el.textContent=`.qa-support{margin:0}.qa-source-note{font-size:12px;color:var(--muted,#aabfc7);margin:6px 0}.qa-references,.qa-extension{margin:6px 0;font-size:13px}.qa-references strong,.qa-extension strong{font-size:13px;color:var(--muted,#aabfc7);font-weight:500}.qa-tags,.qa-extension .followups{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}.qa-tags button,.qa-extension button{font-size:13px;padding:4px 9px;min-height:30px;border:1px solid var(--line,#345);border-radius:7px;background:transparent;color:inherit;max-width:100%;overflow-wrap:anywhere}.qa-citation{display:inline;padding:0 2px!important;border:0!important;background:transparent!important;color:var(--accent,#62c9d0)!important;font-size:.78em!important;vertical-align:baseline;cursor:pointer}.qa-details{margin:8px 0;color:var(--muted,#aabfc7);font-size:12px}.qa-details>summary{cursor:pointer;display:list-item}.qa-details .grounding{font-size:13px;margin:8px 0;padding:8px}.qa-warning{font-size:13px;color:#f0c77d;margin:6px 0}.qa-model{display:block;font-size:11px;color:var(--muted,#aabfc7);margin:4px 0}.feedback.qa-feedback{display:flex;align-items:center;gap:6px;margin:6px 0;padding:0;border:0;flex-wrap:wrap}.qa-feedback .fb-up,.qa-feedback .fb-down{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;min-height:0;padding:4px;background:transparent;border:0;color:var(--muted,#aabfc7)}.qa-feedback svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}.qa-feedback .fb-form{flex-basis:100%}.qa-feedback .fb-state{font-size:12px}.qa-source-locations{white-space:pre-wrap;font-size:14px}`;
+    el.textContent=`.qa-support{margin:0}.qa-source-note{font-size:12px;color:var(--muted,#aabfc7);margin:6px 0}.qa-visuals{margin:10px 0}.qa-visuals>strong{display:block;font-size:13px;color:var(--muted,#aabfc7);font-weight:500;margin-bottom:6px}.qa-visual-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}.qa-visual-card{margin:0;padding:8px;border:1px solid var(--line,#345);border-radius:10px;background:rgba(255,255,255,.02);display:flex;flex-direction:column;gap:6px}.qa-visual-card img{display:block;width:100%;max-height:260px;object-fit:contain;border-radius:6px;background:#fff;cursor:zoom-in}.qa-visual-card figcaption{font-size:12px;color:var(--ink-soft,#cfe5e9);line-height:1.4}.qa-visual-card .qa-visual-file{display:block;color:var(--muted,#aabfc7);font-size:11px;overflow-wrap:anywhere}.qa-visual-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}.qa-visual-actions button{font-size:12px;padding:3px 8px;min-height:28px;border:1px solid var(--line,#345);border-radius:6px;background:transparent;color:inherit;cursor:pointer}.qa-references,.qa-extension{margin:6px 0;font-size:13px}.qa-references strong,.qa-extension strong{font-size:13px;color:var(--muted,#aabfc7);font-weight:500}.qa-tags,.qa-extension .followups{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}.qa-tags button,.qa-extension button{font-size:13px;padding:4px 9px;min-height:30px;border:1px solid var(--line,#345);border-radius:7px;background:transparent;color:inherit;max-width:100%;overflow-wrap:anywhere}.qa-citation{display:inline;padding:0 2px!important;border:0!important;background:transparent!important;color:var(--accent,#62c9d0)!important;font-size:.78em!important;vertical-align:baseline;cursor:pointer}.qa-details{margin:8px 0;color:var(--muted,#aabfc7);font-size:12px}.qa-details>summary{cursor:pointer;display:list-item}.qa-details .grounding{font-size:13px;margin:8px 0;padding:8px}.qa-warning{font-size:13px;color:#f0c77d;margin:6px 0}.qa-model{display:block;font-size:11px;color:var(--muted,#aabfc7);margin:4px 0}.feedback.qa-feedback{display:flex;align-items:center;gap:6px;margin:6px 0;padding:0;border:0;flex-wrap:wrap}.qa-feedback .fb-up,.qa-feedback .fb-down{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;min-height:0;padding:4px;background:transparent;border:0;color:var(--muted,#aabfc7)}.qa-feedback svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}.qa-feedback .fb-form{flex-basis:100%}.qa-feedback .fb-state{font-size:12px}.qa-source-locations{white-space:pre-wrap;font-size:14px}`;
     document.head.append(el);
   }
   const citationName=c=>c.original_file_name || c.source || c.title || '來源文件';
@@ -448,8 +537,28 @@
     zoneNavigation(value,template);
     return `<div class="message assistant markdown" data-km-task="${esc(value.task_id || '')}">${template.innerHTML}</div>`;
   }
+  function answerVisuals(value) {
+    const items=(Array.isArray(value.visual_evidence) ? value.visual_evidence : []).filter(v=>v && safeApi(v.thumb_url) && safeApi(v.image_url));
+    if(!items.length)return '';
+    const docPages=new Map();
+    for(const v of items){
+      const r=v.source_reference,pg=Number(v.page || 0);
+      if(r&&pg){const k=JSON.stringify([r.source_type,r.document_id,r.version]);if(!docPages.has(k))docPages.set(k,new Set());docPages.get(k).add(pg);}
+    }
+    const cards=items.map(v=>{
+      const r=v.source_reference,pg=Number(v.page || 0) || null;
+      const k=r?JSON.stringify([r.source_type,r.document_id,r.version]):'';
+      const allP=k?[...(docPages.get(k)||[])].sort((a,b)=>a-b):(pg?[pg]:[]);
+      const refBadge=v.ref?`[${esc(v.ref)}] `:'';
+      const label=v.figure_label || (pg?`第 ${pg} 頁`:'原始圖片');
+      const openBtn=r?sourceButton(r,pg,allP):'';
+      return `<figure class="qa-visual-card" data-qa-visual-page="${pg || ''}"><img loading="lazy" decoding="async" data-kb-img-fallback src="${esc(v.thumb_url)}" alt="${esc(v.caption || label)}" data-kb-zoom="${esc(v.image_url)}" data-kb-zoom-title="${esc(refBadge + label)}" data-kb-zoom-caption="${esc(v.caption || v.source || '')}"><p class="kb-img-error" role="status" hidden>無法載入此頁原始圖片（權限可能已變更或暫時無法取得）。</p><figcaption><strong>${refBadge}${esc(label)}</strong><span class="qa-visual-file">${esc(v.source || '')}</span></figcaption><div class="qa-visual-actions"><button type="button" data-kb-zoom="${esc(v.image_url)}" data-kb-zoom-title="${esc(refBadge + label)}" data-kb-zoom-caption="${esc(v.caption || v.source || '')}">放大檢視</button>${openBtn}</div></figure>`;
+    }).join('');
+    return `<section class="qa-visuals" aria-label="原始圖片證據"><strong>原始圖片證據（${items.length}）</strong><div class="qa-visual-grid">${cards}</div></section>`;
+  }
   function answerPanels(value) {
     answerStyle();
+    const visuals=answerVisuals(value);
     const asks=[...new Set((value.extension?.followups || []).filter(q=>typeof q==='string'&&q.trim()).map(q=>q.trim()))].slice(0,3);
     const extension=asks.length?`<section class="qa-extension" aria-label="延伸知識"><strong>延伸知識</strong><div class="followups">${asks.map(q=>`<button type="button" class="followup" data-question="${esc(q)}">${esc(q.length>36?q.slice(0,36)+'…':q)}</button>`).join('')}</div></section>`:'';
     const groups=citationGroups(value),listed=new Set((value.citations || value.sources || []).map(c=>c.ref).filter(Boolean)),missing=answerCitationRefs(value).filter(ref=>!listed.has(ref));
@@ -459,7 +568,7 @@
     const warning=(missing.length?`<p class="qa-warning" role="status">引用編號與參考文件清單不一致：${esc(missing.join('、'))}，該引用未連結至可查看來源。</p>`:g?.error||g?.status==='insufficient'||Number(s.claims)>Number(s.claims_cited||0)+Number(s.claims_tool_data||0)&&g?.status!=='model_general_knowledge'||flags.length||(value.citation_warnings || []).length)?'<p class="qa-warning" role="status">部分內容的證據或引用仍需核對，請查看詳細資訊。</p>':!g?'<p class="qa-warning" role="status">依據檢核未提供，請核對原文。</p>':'';
     const trace=(value.trace || []).map(e=>`<li>${esc(e.label || e.tool || e.type)}${e.status?' · '+esc(e.status):''}</li>`).join('');
     const model=value.llm?.label?`<small class="qa-model">回答模型：${esc(value.llm.label)}</small>`:'';
-    return '<div class="qa-support">'+sourceNote+extension+references+warning+`<details class="qa-details" aria-label="詳細資訊"><summary>詳細資訊</summary>${answerEvidence(value,true)}${groundingPanel(g)}${trace?`<details><summary>工具 Trace</summary><ul>${trace}</ul></details>`:''}</details>`+model+'</div>';
+    return '<div class="qa-support">'+visuals+sourceNote+extension+references+warning+`<details class="qa-details" aria-label="詳細資訊"><summary>詳細資訊</summary>${answerEvidence(value,true)}${groundingPanel(g)}${trace?`<details><summary>工具 Trace</summary><ul>${trace}</ul></details>`:''}</details>`+model+'</div>';
   }
   function feedbackBar(value) {
     if(!value.task_id || value.status!=='completed')return '';

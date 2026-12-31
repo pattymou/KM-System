@@ -492,9 +492,14 @@ async def source_document(source_type:str,document_id:str,version:int,request:Re
                     if pub.get('chunks_url'):
                         base_chunks=pub['chunks_url'].split('?',1)[0]
                         pub['full_chunks_url']=f'{base_chunks}?count=60'
+                        base_doc = base_chunks[:-len('/chunks')] if base_chunks.endswith('/chunks') else ''
+                        if base_doc:
+                            pub['page_image_template'] = f'{base_doc}/page-image'
                         if page is not None:
                             pub['chunks_url']=f'{base_chunks}?count=12&page={page}'
                             pub['viewer_page']=page
+                            if base_doc:
+                                pub['page_image_url'] = f'{base_doc}/page-image?page={page}&width=1200'
                         else:
                             pub['chunks_url']=f'{base_chunks}?count=60'
                     return {'document':pub}

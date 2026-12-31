@@ -998,12 +998,13 @@ class ZoneAgent:
         language=response_language(language_question)
         if mm_focused_indices and stage3d_context and not allow_general and not product_analysis:
             system = (
-                f"你是企業知識庫（{zone_label}）的工程多模態助理，僅依下方授權 [S編號] 多模態圖片證據以繁體中文精簡完整回答，絕不捏造未出現的細節、數據或推論。\n"
+                f"你是企業知識庫（{zone_label}）的工程多模態助理，僅依下方授權 [S編號] 多模態圖片證據以繁體中文完整且精簡地回答，絕不捏造未出現的細節、數據或推論。\n"
                 "規則：\n"
                 "1. 視覺描述僅作圖片內容說明，不可作為正式量測值或 PASS/FAIL 依據；證據不足處須誠實標示。\n"
-                "2. 【強制引用格式】每一個句號（。）前都必須加上對應的 [S編號]，不可只在段落結尾標一次。範例：第 8 頁顯示測試架構圖 [S3]。圖中包含控制電腦與待測設備 [S3]。\n"
-                "3. 每個頁面請簡潔明確地說明可驗證的設備、連接關係、外觀與環境特徵（每頁 2–3 句），勿輸出「原圖頁碼定位」小節（系統會自動附加已核驗定位）。\n"
-                "4. 最後另起一行輸出「追問：問題1｜問題2｜問題3」（2–3 項不重複且不含 [S編號]）。"
+                "2. 【完整呈現】每一個頁面獨立成段，完整說明該頁所有圖示（例如圖 1 與圖 2、正面與背面照片）中的設備名稱、連接關係、外觀與環境特徵，不可省略任何圖示。\n"
+                "3. 【強制引用格式】每一個句號（。）前都必須加上對應的 [S編號]，不可只在段落結尾標一次。範例：第 8 頁顯示測試架構圖 [S3]。圖 1 包含控制電腦、基站與待測設備 [S3]。\n"
+                "4. 勿自行輸出「原圖頁碼定位」小節（系統會自動附加已核驗定位與原圖預覽）。\n"
+                "5. 最後另起一行輸出「追問：問題1｜問題2｜問題3」（2–3 項不重複且不含 [S編號]）。"
             )
             if language:
                 system += f"\nResponse language: {language}. Keep 追問： label in Chinese and write follow-up items in {language} without [S...]."
@@ -1144,43 +1145,67 @@ class ZoneAgent:
                 if not blk.strip() or blk.lstrip().startswith('|') or DERIVATION_LABEL.match(blk):
                     continue
                 blk_refs = list(dict.fromkeys(f'S{n}' for n in REF.findall(blk)))
-                block_ref = blk_refs[0] if len(blk_refs) == 1 else None
-                if block_ref is None:
+                single_block_ref = blk_refs[0] if len(blk_refs) == 1 else None
+                if single_block_ref is None and not blk_refs:
                     pg_hits = {int(a or b) for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', blk, re.I)}
                     cand_refs = {unique_page_ref[pg] for pg in pg_hits if pg in unique_page_ref}
                     if len(cand_refs) == 1:
-                        block_ref = next(iter(cand_refs))
-                if not block_ref or block_ref not in corpora:
+                        single_block_ref = next(iter(cand_refs))
+                if not single_block_ref and not blk_refs:
                     continue
-                corpus_cf, pg_nums, has_en_mm = corpora[block_ref]
-                # Translated Chinese visual sibling sentences are allowed ONLY when this paragraph
-                # already has a verbatim/page anchor into the English multimodal passage.
-                blk_has_anchor = _sentence_grounded_in_passage(blk, corpus_cf, pg_nums, allow_translated_mm=False)
-                allow_tr_mm = bool(has_en_mm and blk_has_anchor)
+                # Normalize trailing "。[Sk]" -> " [Sk]。" for every ref present in this block
+                blk_norm = blk
+                for rtag in (blk_refs or ([single_block_ref] if single_block_ref else [])):
+                    upd = re.sub(rf'([。！？!?])\s*\[{rtag}\](?=\s|$)', rf' [{rtag}]\1', blk_norm)
+                    if upd != blk_norm:
+                        blk_norm = upd
+                        changed = True
                 out_lines = []
-                for ln in blk.splitlines():
+                for ln in blk_norm.splitlines():
                     s = ln.strip()
                     if not s or s.startswith('#') or (s.endswith((':', '：')) and len(s) <= 28) or s.startswith('|'):
                         out_lines.append(ln)
                         continue
-                    # Normalize trailing "。[Sk]" -> " [Sk]。" so the preceding sentence isn't treated as uncited
-                    ln_norm = re.sub(rf'([。！？!?])\s*\[{block_ref}\](?=\s|$)', rf' [{block_ref}]\1', ln)
-                    if ln_norm != ln:
-                        changed = True
-                    parts = re.split(r'([。！？!?])', ln_norm)
-                    rebuilt = []
+                    parts = re.split(r'([。！？!?])', ln)
+                    sents: list[tuple[str, str]] = []
                     i = 0
                     while i < len(parts):
-                        seg = parts[i]
-                        delim = parts[i + 1] if i + 1 < len(parts) else ''
+                        sents.append((parts[i], parts[i + 1] if i + 1 < len(parts) else ''))
                         i += 2
-                        if (seg.strip() and not REF.search(seg)
-                                and re.search(r'[A-Za-z0-9\u4e00-\u9fff]', seg)
-                                and _sentence_grounded_in_passage(seg, corpus_cf, pg_nums, allow_translated_mm=allow_tr_mm)):
-                            rebuilt.append(f'{seg.rstrip()} [{block_ref}]{delim}')
-                            changed = True
-                        else:
+                    rebuilt = []
+                    for si, (seg, delim) in enumerate(sents):
+                        if not (seg.strip() and not REF.search(seg) and re.search(r'[A-Za-z0-9\u4e00-\u9fff]', seg)):
                             rebuilt.append(seg + delim)
+                            continue
+                        # Determine unambiguous candidate ref for this uncited sentence:
+                        # 1) explicit unique page match inside seg, 2) single-source block ref,
+                        # 3) nearest following cited sentence's ref in the same line/paragraph.
+                        target_ref = None
+                        seg_pgs = {int(a or b) for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', seg, re.I)}
+                        seg_pg_refs = {unique_page_ref[pg] for pg in seg_pgs if pg in unique_page_ref}
+                        if len(seg_pg_refs) == 1:
+                            target_ref = next(iter(seg_pg_refs))
+                        elif single_block_ref:
+                            target_ref = single_block_ref
+                        else:
+                            for nxt_seg, _ in sents[si + 1:]:
+                                nxt_refs = [f'S{n}' for n in REF.findall(nxt_seg)]
+                                if len(set(nxt_refs)) == 1:
+                                    target_ref = nxt_refs[0]
+                                    break
+                        if target_ref and target_ref in corpora:
+                            corpus_cf, pg_nums, has_en_mm = corpora[target_ref]
+                            # Never attach a ref whose page conflicts with an explicit page number in seg
+                            if seg_pgs and pg_nums and not (seg_pgs & pg_nums):
+                                rebuilt.append(seg + delim)
+                                continue
+                            blk_has_anchor = _sentence_grounded_in_passage(blk_norm, corpus_cf, pg_nums, allow_translated_mm=False)
+                            allow_tr_mm = bool(has_en_mm and blk_has_anchor)
+                            if _sentence_grounded_in_passage(seg, corpus_cf, pg_nums, allow_translated_mm=allow_tr_mm):
+                                rebuilt.append(f'{seg.rstrip()} [{target_ref}]{delim}')
+                                changed = True
+                                continue
+                        rebuilt.append(seg + delim)
                     out_lines.append(''.join(rebuilt))
                 draft_blocks[bi] = '\n'.join(out_lines)
             if not changed:
@@ -1194,6 +1219,14 @@ class ZoneAgent:
                     and (rechecked.get('summary') or {}).get('values_not_found', 0) == 0):
                 return cand, rechecked
             return None
+
+        # Try strict lexical/page-grounded deterministic alignment FIRST before pruning,
+        # so well-grounded sibling sentences (e.g. Figure 1 before cited Figure 2 [S3]) are preserved
+        # instead of silently deleted. Truly ungrounded prose fails grounding and falls through to prune().
+        aligned = _deterministic_paragraph_cite_align(reply, checked)
+        if aligned:
+            cand_aligned, verified_aligned = aligned
+            return cand_aligned, {**diagnostic, 'status': 'aligned_deterministic', 'attempted': False, 'final': verified_aligned}
 
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
@@ -1251,13 +1284,13 @@ class ZoneAgent:
             if removed:
                 candidate, orphan_headings = _strip_orphan_headings('\n'.join(kept))
                 total_claims = max(1, int((report.get('summary') or {}).get('claims') or 0))
-                # Never silently gut a major share of the answer or wipe out an entire titled section;
+                # Never silently gut >=40% of the answer (e.g. deleting 2/4 claims) or wipe out a titled section;
                 # hand off to bounded repair instead of returning a hollowed-out reply.
-                if (removed >= 3 and removed / total_claims >= 0.4) or (orphan_headings > 0 and removed >= 2):
+                if (removed >= 2 and removed / total_claims >= 0.4) or (orphan_headings > 0 and removed >= 2):
                     return None
-                # Removing a premise cannot turn an orphaned reference into
-                # a verified answer. Use the existing bounded repair instead.
-                if removed_body and re.search(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|\b(?:therefore|thus|this|these|those|above)\b)',candidate):
+                # Removing a premise (such as Figure 1) cannot turn an orphaned reference
+                # (such as "圖 2 顯示了類似的設置") into a verified answer. Use bounded repair instead.
+                if removed_body and re.search(r'(?im)^\s*(?:[-*+]\s+)?(?:\*\*)?(?:上述|前述|因此|所以|據此|這是|這些|圖\s*[2-9]|Figure\s*[2-9]|\b(?:therefore|thus|this|these|those|above|similar)\b)|類似的設置|類似設置',candidate):
                     return None
                 verified=citation_check(candidate,passages)
                 if not _substantive_flags(verified,candidate) and verified['summary']['claims_cited']:
@@ -1268,10 +1301,6 @@ class ZoneAgent:
         if pruned:
             candidate,removed,verified=pruned
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
-        aligned = _deterministic_paragraph_cite_align(reply, checked)
-        if aligned:
-            cand_aligned, verified_aligned = aligned
-            return cand_aligned, {**diagnostic, 'status': 'aligned_deterministic', 'attempted': False, 'final': verified_aligned}
         main,followups=split_followups(reply)
         blocks=re.split(r'\n[ \t]*\n',main)
         reports=[citation_check(block,passages) for block in blocks]
@@ -2061,6 +2090,21 @@ class ZoneAgent:
             result['citation_warnings'].append('引用修訂受限；僅提供可獨立通過引用與數值檢查的部分內容，其餘內容未提供。')
         if stage3d_bundle is not None:
             result['stage3d'] = stage3d_bundle['public_summary']
+            if (not general_generated and cited and stage3d_bundle.get('mm_records')):
+                from .stage3d import _MULTIMODAL_HINT_RE, build_visual_evidence_items
+                if _MULTIMODAL_HINT_RE.search(asked or ''):
+                    page_key_map = {
+                        'verification': 'csit', 'wifi': 'wifi8', 'mobile': 'mobile',
+                        'broadband': 'broadband', 'cpe': 'cpe', 'smallcell': 'smallcell',
+                        'certification': 'cert', 'equipment': 'equipment', 'lab': 'lab',
+                        'integrations': 'integrations', 'admin': 'admin',
+                    }
+                    zid = next((k for k, v in ZONE_BY_ID.items() if v == zone_label), 'verification')
+                    vis_items = build_visual_evidence_items(
+                        stage3d_bundle['mm_records'], passages, cited, page_key_map.get(zid, 'csit')
+                    )
+                    if vis_items:
+                        result['visual_evidence'] = vis_items
         if consult and consult.get("charts") and any(c["ref"] == "S1" for c in cited):     # the picture of the numbers the answer rests on, drawn by the page
             result["charts"] = consult["charts"]
         for i in range(0, len(main), 24):
