@@ -214,6 +214,9 @@ def _doc(zone_names: list[str], revision_id: str) -> dict:
 _VIEWER_ASSET_LINE_RE = __import__('re').compile(
     r'(?im)^\s*(?:[-*+]\s*)?(?:頁面快照引用|圖片\s*\d+|內嵌圖片)\s*[:：]\s*(?:asset://\S+)?\s*$'
 )
+_VIEWER_ORPHAN_ASSET_FRAG_RE = __import__('re').compile(
+    r'(?im)^\s*(?:[-*+]\s*)?[0-9a-z_-]{3,}/(?:pages/page-\d+\.[a-z0-9]+|embedded/page-\d+/[^\s]+)\s*$'
+)
 _VIEWER_ASSET_URI_RE = __import__('re').compile(r'asset://[^\s\)\]\'"]+')
 _VIEWER_VISION_HDR_RE = __import__('re').compile(
     r'(?m)^(?:#{1,4}\s*PDF\s*第\s*\d+\s*頁圖片[^\n]*\n)?【(?:Vision\s*視覺描述|OCR\s*候選)[^\n]*】'
@@ -221,13 +224,13 @@ _VIEWER_VISION_HDR_RE = __import__('re').compile(
 
 
 def _sanitize_viewer_text(text: str) -> str:
-    """Remove internal asset:// storage URIs and boilerplate headers before returning viewer text."""
+    """Remove internal asset:// storage URIs, split path fragments, and boilerplate headers before returning viewer text."""
     import re as _re
     if not text:
         return ""
     lines = []
     for ln in str(text).splitlines():
-        if _VIEWER_ASSET_LINE_RE.match(ln):
+        if _VIEWER_ASSET_LINE_RE.match(ln) or _VIEWER_ORPHAN_ASSET_FRAG_RE.match(ln):
             continue
         cleaned = _VIEWER_ASSET_URI_RE.sub("", ln).rstrip()
         if cleaned.strip() in {"- 內嵌圖片：", "- 內嵌圖片:", "內嵌圖片：", "內嵌圖片:"}:
@@ -339,19 +342,24 @@ def _format_viewer_chunk(row: dict, *, target_page: int | None = None) -> dict |
         if not meaningful:
             return None
     raw_text, ai_vis = _split_raw_and_ai_visual(text)
-    # Also detect continuation Vision chunks (e.g. `block diagrams illustrating...` without header) via compiled multimodal items
+    # Also detect continuation Vision chunks (e.g. chunk split mid-Vision description) via compiled multimodal items
     if not ai_vis and raw_text and target_page is not None:
         di = row.get("document_intelligence") or {}
         mm_items = ((di.get("multimodal") or {}).get("items") or []) if isinstance(di, dict) else []
+        matched_vis = False
         for it in mm_items:
             if isinstance(it, dict) and it.get("page") == target_page:
                 vd = str(it.get("visual_description") or "").strip()
-                if vd and vd[:40] in raw_text:
-                    ai_vis.append(raw_text)
-                    raw_text = ""
+                probes = [p for p in (vd[:40], vd[25:65], vd[50:90]) if len(p) >= 20]
+                if any(p in raw_text for p in probes):
+                    matched_vis = True
                     break
+        if matched_vis or ("- 可見標籤：" in raw_text and "- OCR 候選文字：" in raw_text):
+            ai_vis.append(raw_text)
+            raw_text = ""
     is_cross_page = bool(target_page is not None and len(pages) > 1 and not was_sliced)
     out = dict(row)
+    out.pop("document_intelligence", None)
     out["content"] = text
     out["raw_text"] = raw_text
     out["ai_visual_descriptions"] = ai_vis
