@@ -42,6 +42,30 @@ if(process.argv.includes('--zone-navigation')) {
   console.log(JSON.stringify({mode:'zone-navigation',assets:['/'+file],pages:pages.length,priorAssetsPreserved:true}));process.exit(0);
 }
 
+// Refresh shared answer renderer AND ensure zone/wifi8 update checks detect ALL versioned script changes.
+if(process.argv.includes('--asset-update-check')) {
+  const save=(dir,name,code)=>{const file=`${name}.${blobHash(Buffer.from(code))}.js`;fs.writeFileSync(path.join(dir,file),code);return '/'+path.relative(root,path.join(dir,file));};
+  const browser=save(root,'knowledge-browser',read(path.join(src,'knowledge-browser.js')));
+  const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
+  const assets=new Set([browser]);
+  const oldLoaded = "  const LOADED_SCRIPT = (document.currentScript?.src.match(/(?:wifi8|zone)\\.[0-9a-f]{12}\\.js/) || [''])[0];";
+  const newLoaded = "  const ASSET_SCRIPT_RE = /(?:knowledge-browser|km-conversation|km-workspace|zones-live|wifi8|zone)\\.[0-9a-f]{12}\\.js/g;\n  const LOADED_SCRIPTS = [...new Set([...document.scripts].map((s) => (s.src || '').match(ASSET_SCRIPT_RE) || []).flat())].sort().join(',');\n  const LOADED_SCRIPT = (document.currentScript?.src.match(/(?:wifi8|zone)\\.[0-9a-f]{12}\\.js/) || [''])[0];";
+  const oldCheck = "    if (!LOADED_SCRIPT || $('#update-banner')) return;\n    try {\n      const response = await fetch(location.pathname, { cache: 'no-store', credentials: 'same-origin', redirect: 'manual' });\n      const current = response.ok ? ((await response.text()).match(/(?:wifi8|zone)\\.[0-9a-f]{12}\\.js/) || [''])[0] : '';\n      if (!current || current === LOADED_SCRIPT) return;";
+  const newCheck = "    if ((!LOADED_SCRIPT && !LOADED_SCRIPTS) || $('#update-banner')) return;\n    try {\n      const response = await fetch(location.pathname, { cache: 'no-store', credentials: 'same-origin', redirect: 'manual' });\n      const html = response.ok ? await response.text() : '';\n      const current = (html.match(/(?:wifi8|zone)\\.[0-9a-f]{12}\\.js/) || [''])[0];\n      const currentAll = [...new Set(html.match(ASSET_SCRIPT_RE) || [])].sort().join(',');\n      if ((!current || current === LOADED_SCRIPT) && (!currentAll || currentAll === LOADED_SCRIPTS)) return;";
+  for(const page of pages){
+    let html=read(page),found=html.match(/src="(\/(?:wifi8\/wifi8|zones\/zone)\.[a-f0-9]{12}\.js)"/);if(!found)continue;
+    let code=read(path.join(root,found[1]));
+    if(!code.includes('ASSET_SCRIPT_RE')) {
+      code=replaceAll(code,[[oldLoaded,newLoaded],[oldCheck,newCheck]],'asset-update-check '+page);
+    }
+    const dir=found[1].startsWith('/wifi8/')?wifi:out,ref=save(dir,dir===wifi?'wifi8':'zone',code);assets.add(ref);
+    html=html.replace(found[1],ref).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`);
+    fs.writeFileSync(page,html);
+  }
+  const hub=path.join(root,'hub/index.html');fs.writeFileSync(hub,read(hub).replace(/src="\/knowledge-browser\.[a-f0-9]{12}\.js"/,`src="${browser}"`));
+  console.log(JSON.stringify({mode:'asset-update-check',assets:[...assets],pages:pages.length+1,priorAssetsPreserved:true}));process.exit(0);
+}
+
 // Suggested knowledge actions use the same guarded submission as manual input.
 if(process.argv.includes('--extension-actions')) {
   const pages=[path.join(wifi,'index.html'),...fs.readdirSync(out).filter(f=>fs.existsSync(path.join(out,f,'index.html'))).map(f=>path.join(out,f,'index.html'))];
