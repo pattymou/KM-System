@@ -401,7 +401,7 @@ def local_ollama_complete(
     base_url: str | None = None,
     temperature: float = 0.1,
     timeout: float | None = None,
-    keep_alive: str | int = "60s",
+    keep_alive: str | int | None = None,
     json_mode: bool = False,
     max_tokens: int | None = None,
     policy: dict[str, Any] | None = None,
@@ -448,11 +448,12 @@ def local_ollama_complete(
     if ctx is not None and current_access is not None:
         current_access().revalidate()
 
+    chosen_keep_alive = os.getenv("KM_LOCAL_TEXT_KEEP_ALIVE", "10m") if keep_alive is None else keep_alive
     payload: dict[str, Any] = {
         "model": chosen_model,
         "messages": messages,
         "stream": False,
-        "keep_alive": keep_alive,
+        "keep_alive": chosen_keep_alive,
         "options": {
             "temperature": float(temperature),
             "num_predict": int(chosen_max),

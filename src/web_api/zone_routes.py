@@ -255,7 +255,7 @@ async def zone_document_export(zone: str,revision_id: str,request: Request):
 
 
 @router.get("/documents/{revision_id:path}/download")
-async def zone_document_download(zone: str,revision_id: str,request: Request):
+async def zone_document_download(zone: str,revision_id: str,request: Request,inline: bool = Query(False)):
     from fastapi.responses import Response
     _identity(request)
     _,_,names=_zone(zone)
@@ -276,6 +276,8 @@ async def zone_document_download(zone: str,revision_id: str,request: Request):
         context.revalidate()
         return bytes(data)
     data=await run_in_threadpool(download)
+    if inline and data.startswith(b'%PDF-'):
+        return Response(data,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="document.pdf"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
     return Response(data,media_type='application/octet-stream',headers={'Content-Disposition':'attachment; filename="document"','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'})
 
 

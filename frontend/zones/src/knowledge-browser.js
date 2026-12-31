@@ -13,7 +13,7 @@
   function style() {
     if (document.getElementById('knowledge-browser-style')) return;
     const el = document.createElement('style'); el.id = 'knowledge-browser-style';
-    el.textContent = `.kb-browser{font-size:16px;line-height:1.7}.kb-browser label{display:grid;gap:4px;color:var(--ink-soft,#cfe5e9)}.kb-browser input,.kb-browser select{min-height:42px;font:inherit;max-width:100%;width:100%;box-sizing:border-box}.kb-browser .kb-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:14px 0}.kb-browser .kb-query{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:12px;align-items:end}.kb-browser .kb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.kb-browser .kb-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.kb-browser .kb-sources span{padding:8px 12px;border:1px solid var(--line,#345);border-radius:8px}.kb-browser .kb-note{color:var(--muted,#aabfc7);font-size:14px}.kb-browser .kb-hit{padding:18px 0;border-top:1px solid var(--line,#345)}.kb-browser .kb-hit p{white-space:pre-wrap;overflow-wrap:anywhere}.kb-browser .kb-hit h3{font-size:18px;margin:0 0 6px}.kb-browser table{width:100%}.kb-browser td{overflow-wrap:anywhere}.kb-browser button,.kb-browser a{font-size:16px}.kb-browser .kb-scroll{overflow:auto}.kb-browser [role=status]{min-height:24px}@media(max-width:600px){.kb-browser .kb-query{grid-template-columns:1fr}.kb-browser .kb-filters{grid-template-columns:1fr 1fr}.kb-browser .kb-sources{display:grid}.kb-browser .kb-filters label{min-width:0}}`;
+    el.textContent = `.kb-browser{font-size:16px;line-height:1.7}.kb-browser label{display:grid;gap:4px;color:var(--ink-soft,#cfe5e9)}.kb-browser input,.kb-browser select{min-height:42px;font:inherit;max-width:100%;width:100%;box-sizing:border-box}.kb-browser .kb-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;border:0;padding:0;margin:14px 0}.kb-browser .kb-query{display:grid;grid-template-columns:minmax(100px,1fr) auto;gap:12px;align-items:end}.kb-browser .kb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.kb-browser .kb-sources{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.kb-browser .kb-sources span{padding:8px 12px;border:1px solid var(--line,#345);border-radius:8px}.kb-browser .kb-note{color:var(--muted,#aabfc7);font-size:14px}.kb-browser .kb-hit{padding:18px 0;border-top:1px solid var(--line,#345)}.kb-browser .kb-hit p{white-space:pre-wrap;overflow-wrap:anywhere}.kb-browser .kb-hit h3{font-size:18px;margin:0 0 6px}.kb-browser table{width:100%}.kb-browser td{overflow-wrap:anywhere}.kb-browser button,.kb-browser a{font-size:16px}.kb-browser .kb-scroll{overflow:auto}.kb-browser [role=status]{min-height:24px}.kb-page-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0;padding:8px 10px;border:1px solid var(--line,#345);border-radius:8px;font-size:14px}.kb-page-bar button{font-size:13px;padding:4px 10px;min-height:30px;border:1px solid var(--line,#345);border-radius:6px;background:transparent;color:inherit;cursor:pointer}.kb-page-bar button[aria-current="page"]{border-color:var(--accent,#62c9d0);color:var(--accent,#62c9d0);font-weight:600}.kb-page-bar form{display:inline-flex;align-items:center;gap:6px}.kb-page-bar input[type=number]{width:76px;min-height:30px;padding:2px 6px;font-size:13px}.chunk.kb-page-hit{border-left:3px solid var(--accent,#62c9d0);padding-left:10px}@media(max-width:600px){.kb-browser .kb-query{grid-template-columns:1fr}.kb-browser .kb-filters{grid-template-columns:1fr 1fr}.kb-browser .kb-sources{display:grid}.kb-browser .kb-filters label{min-width:0}}`;
     document.head.appendChild(el);
   }
   function ensureDialog() {
@@ -23,13 +23,41 @@
       dialog.querySelector('button').addEventListener('click', () => dialog.close()); document.body.appendChild(dialog);
     }
   }
+  const citationPage = (c) => {
+    const anchorPage = Number(c?.multimodal_anchors?.[0]?.page || 0);
+    if (Number.isInteger(anchorPage) && anchorPage >= 1 && anchorPage <= 9999) return anchorPage;
+    const m = String(c?.location_label || '').match(/第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b/i);
+    const parsed = m ? Number(m[1] || m[2]) : 0;
+    return Number.isInteger(parsed) && parsed >= 1 && parsed <= 9999 ? parsed : null;
+  };
   let dialogSequence = 0;
-  async function details(doc) {
-    ensureDialog();
+  async function openSourceByRef(ref, page = null, relatedPages = []) {
+    ensureDialog(); style();
+    const sequence = ++dialogSequence;
+    const dialog = document.getElementById('document-dialog');
+    const body = document.getElementById('document-dialog-body');
+    document.getElementById('document-dialog-title').textContent = '引用來源';
+    body.textContent = page ? `正在重新確認來源權限並定位至第 ${page} 頁…` : '正在重新確認來源權限…';
+    if (!dialog.open) dialog.showModal();
+    try {
+      const qs = page ? '?page=' + encodeURIComponent(String(page)) : '';
+      const data = await api('/api/knowledge/sources/' + [ref.source_type, ref.document_id, ref.version].map(encodeURIComponent).join('/') + qs);
+      if (sequence === dialogSequence && dialog.open) await details(data.document, { sourceRef: ref, relatedPages });
+    } catch (error) {
+      if (sequence === dialogSequence) body.textContent = error.message;
+    }
+  }
+  async function details(doc, opts = {}) {
+    ensureDialog(); style();
     const sequence=++dialogSequence;
     const dialog = document.getElementById('document-dialog');
     const body = document.getElementById('document-dialog-body');
     if (!dialog || !body || !safeApi(doc.detail_url)) return;
+    const sourceRef = opts.sourceRef || null;
+    const relatedPages = [...new Set((opts.relatedPages || []).map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 9999))].sort((a, b) => a - b);
+    const viewerPage = Number.isInteger(Number(doc.viewer_page)) && Number(doc.viewer_page) >= 1 ? Number(doc.viewer_page) : null;
+    if (viewerPage && !relatedPages.includes(viewerPage)) relatedPages.push(viewerPage);
+    relatedPages.sort((a, b) => a - b);
     document.getElementById('document-dialog-title').textContent = doc.original_file_name || doc.title;
     body.innerHTML = '<p role="status">正在讀取來源…</p>'; if (!dialog.open) dialog.showModal();
     try {
@@ -37,7 +65,42 @@
       if (sequence !== dialogSequence || !dialog.open) return;
       const fields = Object.entries(doc.classification_values || {}).map(([key, vals]) => `<span class="topic">${esc((vals || []).join('、'))}</span>`).join('');
       const original = originLink(doc.origin_url);
-      body.innerHTML = `<p>${esc(doc.source_label)} · ${esc(doc.publisher)} · ${esc(doc.revision_id)}</p><p class="kb-note">${esc(doc.source_note)}</p><div class="topic-list">${fields}</div><div class="kb-actions">${safeApi(doc.download_url) ? `<a class="secondary-button" href="${esc(doc.download_url)}">取得原始文件</a>` : ''}${original ? `<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>` : ''}</div><h3>版本關係</h3><div class="topic-list">${(detail.versions || []).map(v => `<span class="topic">${esc(v.version_label || v.revision_id)}${v.analysis_eligible ? ' · 目前版本' : ''}</span>`).join('') || '無其他可讀版本'}</div><h3>來源段落</h3>${(chunks.chunks || []).map(c => `<article class="chunk"><small>${esc(c.location_label)}</small><p style="white-space:pre-wrap">${esc(c.content || c.text)}</p></article>`).join('') || '此來源沒有可顯示段落'}`;
+      const isPdf = /\.pdf$/i.test(doc.original_file_name || doc.title || '');
+      const pdfPageUrl = (isPdf && safeApi(doc.download_url) && viewerPage) ? `${doc.download_url}?inline=1#page=${viewerPage}` : '';
+      const pageMatched = chunks.page_matched !== false;
+      const showPageBar = Boolean(sourceRef || viewerPage || relatedPages.length || safeApi(doc.full_chunks_url));
+      const pageBar = showPageBar ? `<div class="kb-page-bar" role="region" aria-label="原文頁碼定位">
+        <strong data-kb-page-status>${viewerPage ? (pageMatched ? `已定位至第 ${viewerPage} 頁` : `查無第 ${viewerPage} 頁`) : '檢視全文（所有頁面）'}</strong>
+        ${relatedPages.map(pg => `<button type="button" data-kb-jump-page="${pg}" ${viewerPage === pg ? 'aria-current="page"' : ''}>第 ${pg} 頁</button>`).join('')}
+        ${(viewerPage || relatedPages.length) ? `<button type="button" data-kb-jump-full ${!viewerPage ? 'aria-current="page"' : ''}>檢視全文</button>` : ''}
+        ${sourceRef ? `<form data-kb-jump-form aria-label="跳至指定頁碼"><input type="number" name="page" min="1" max="9999" value="${viewerPage || ''}" placeholder="頁碼" aria-label="輸入頁碼"><button type="submit">跳頁</button></form>` : ''}
+      </div>` : '';
+      const missingNotice = (viewerPage && !pageMatched)
+        ? `<p class="qa-warning" role="status" data-kb-page-missing>找不到第 ${viewerPage} 頁的對應內容（頁碼可能超出文件範圍或原解析未記錄此頁碼）。${sourceRef || safeApi(doc.full_chunks_url) ? ' <button type="button" data-kb-jump-full>改為檢視全文</button>' : ''}</p>`
+        : '';
+      const chunkHtml = (chunks.chunks || []).map(c => `<article class="chunk${viewerPage && pageMatched ? ' kb-page-hit' : ''}"><small>${esc(c.location_label)}</small><p style="white-space:pre-wrap">${esc(c.content || c.text)}</p></article>`).join('') || (missingNotice ? '' : '此來源沒有可顯示段落');
+      body.innerHTML = `<p>${esc(doc.source_label)} · ${esc(doc.publisher)} · ${esc(doc.revision_id)}</p><p class="kb-note">${esc(doc.source_note)}</p><div class="topic-list">${fields}</div><div class="kb-actions">${pdfPageUrl ? `<a class="secondary-button" data-kb-pdf-page href="${esc(pdfPageUrl)}" target="_blank" rel="noopener noreferrer">開啟 PDF 第 ${viewerPage} 頁</a>` : ''}${safeApi(doc.download_url) ? `<a class="secondary-button" href="${esc(doc.download_url)}">取得原始文件</a>` : ''}${original ? `<a href="${esc(original)}" target="_blank" rel="noopener noreferrer">開啟原始來源</a>` : ''}</div>${pageBar}${missingNotice}<h3>版本關係</h3><div class="topic-list">${(detail.versions || []).map(v => `<span class="topic">${esc(v.version_label || v.revision_id)}${v.analysis_eligible ? ' · 目前版本' : ''}</span>`).join('') || '無其他可讀版本'}</div><h3>來源段落${viewerPage && pageMatched ? `（第 ${viewerPage} 頁）` : ''}</h3>${chunkHtml}`;
+      body.querySelectorAll('[data-kb-jump-page]').forEach(btn => btn.addEventListener('click', () => {
+        const pg = Number(btn.dataset.kbJumpPage);
+        if (sourceRef) openSourceByRef(sourceRef, pg, relatedPages);
+        else if (safeApi(doc.chunks_url)) details({ ...doc, viewer_page: pg, chunks_url: doc.chunks_url.split('?', 1)[0] + `?count=12&page=${pg}` }, { relatedPages });
+      }));
+      body.querySelectorAll('[data-kb-jump-full]').forEach(btn => btn.addEventListener('click', () => {
+        if (sourceRef) openSourceByRef(sourceRef, null, relatedPages);
+        else if (safeApi(doc.full_chunks_url || doc.chunks_url)) details({ ...doc, viewer_page: null, chunks_url: doc.full_chunks_url || (doc.chunks_url.split('?', 1)[0] + '?count=60') }, { relatedPages });
+      }));
+      const jumpForm = body.querySelector('[data-kb-jump-form]');
+      if (jumpForm && sourceRef) {
+        jumpForm.addEventListener('submit', ev => {
+          ev.preventDefault();
+          const pg = Number(jumpForm.elements.page.value);
+          if (Number.isInteger(pg) && pg >= 1 && pg <= 9999) openSourceByRef(sourceRef, pg, relatedPages);
+        });
+      }
+      if (viewerPage && pageMatched) {
+        const firstHit = body.querySelector('.kb-page-hit');
+        if (firstHit && typeof firstHit.scrollIntoView === 'function') firstHit.scrollIntoView({ block: 'nearest' });
+      }
     } catch (error) { if(sequence===dialogSequence)body.textContent = error.message; }
   }
   function proofText(ev) {
@@ -64,7 +127,7 @@
     try { const data = JSON.parse(content); return [data.entity,...(data.connections || []).map(c => `${data.entity} → ${c.relation} → ${c.neighbor}`),data.summary].filter(Boolean).join('\n'); }
     catch (_) { return content; }
   }
-  const sourceButton = r => r?.document_id && Number(r.version)>0 ? `<button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button>` : '來源版本未知';
+  const sourceButton = (r, page = null, pages = []) => r?.document_id && Number(r.version)>0 ? `<button type="button" data-km-source="${esc(JSON.stringify(r))}"${page?` data-km-page="${page}"`:''}${pages?.length?` data-km-pages="${esc(JSON.stringify(pages))}"`:''}>${page?`開啟原文（第 ${page} 頁）`:'開啟原文'}</button>` : '來源版本未知';
   const engineeringTable=(rows,columns)=>`<div class="kb-scroll"><table><thead><tr>${columns.map(c=>`<th>${esc(c[1])}</th>`).join('')}</tr></thead><tbody>${(rows || []).map(row=>`<tr>${columns.map(c=>`<td>${esc(row[c[0]] ?? '未提供')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${columns.length}">原文未提供</td></tr>`}</tbody></table></div>`;
   function rcaResult(result) {
     const a=result.rca?.analysis;
@@ -256,7 +319,17 @@
     const labels={queue:'排隊',request_auth:'請求身分驗證',authority_acl:'中央身分與ACL重驗',source_acl:'來源ACL',intent_planning:'意圖規劃',qdrant:'Qdrant檢索',neo4j:'Neo4j',timescale:'TimescaleDB',equipment_search:'CSIT設備搜尋',equipment_status:'CSIT即時狀態',llm_complete:'LLM完整回應',grounding:'依據檢核'};
     const timings=Object.entries(value.timings || {}).map(([key,row])=>`${esc(labels[key]||key)} ${Number(row.ms||0)} ms（${Number(row.calls||0)} 次）`).join(' · ');
     const mode=e.answer_kind==='general_knowledge'?'模型一般知識，未經KM文件驗證':kinds[p.strategy] || '受限查詢';
-    return `<${expanded?'section':'details'} class="grounding" aria-label="查詢策略與證據"><${expanded?'h4':'summary'}>查詢策略與證據：${esc(mode)}</${expanded?'h4':'summary'}><button type="button" data-km-engineering>工程分析</button><p>可用工具：${(p.tools || []).map(x=>esc(tools[x] || x)).join('、') || '此能力尚未接入'}</p><p>實際執行：${(value.tool_results || []).map(x=>esc(tools[x.tool] || x.tool)+'（'+esc(x.status)+'）').join('、') || '無資料工具執行'}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p>${timings?`<p>階段量測（包覆計時不相加）：${timings}</p><p>LLM首Token：${value.llm_first_token_ms==null?'目前非串流介面，無法量測':Number(value.llm_first_token_ms)+' ms'}</p>`:''}<p>模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)} · 生成狀態 ${esc(value.generation_status || 'unknown')}</p><p>${esc(time.timezone || '')} · 查詢開始 ${esc(taipeiTime(time.query_started_at))} · 完成 ${esc(taipeiTime(time.query_finished_at))}${time.date_start?' · 已解析日期 '+esc(time.date_start):''}${time.period?' · 時段 '+esc(time.period)+(time.period_resolved?'':'（尚未定義業務範圍）'):''}</p><p>檢索狀態：${(value.retrieval || []).map(x=>esc(x.status)).join('、') || '不適用文件檢索'}</p><p>引用與數值檢核屬輔助資訊，不代表已核實所有語意或規範要求。</p>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<ul>${(value.citations || []).flatMap(c => [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map(r=>`<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} <button type="button" data-km-source="${esc(JSON.stringify(r))}">開啟原文</button></li>`)).join('')}</ul></${expanded?'section':'details'}>`;
+    const docPages = new Map();
+    for (const c of value.citations || []) {
+      const r = c.source_reference;
+      const pg = citationPage(c);
+      if (r && pg) {
+        const k = JSON.stringify([r.source_type, r.document_id, r.version]);
+        if (!docPages.has(k)) docPages.set(k, new Set());
+        docPages.get(k).add(pg);
+      }
+    }
+    return `<${expanded?'section':'details'} class="grounding" aria-label="查詢策略與證據"><${expanded?'h4':'summary'}>查詢策略與證據：${esc(mode)}</${expanded?'h4':'summary'}><button type="button" data-km-engineering>工程分析</button><p>可用工具：${(p.tools || []).map(x=>esc(tools[x] || x)).join('、') || '此能力尚未接入'}</p><p>實際執行：${(value.tool_results || []).map(x=>esc(tools[x.tool] || x.tool)+'（'+esc(x.status)+'）').join('、') || '無資料工具執行'}</p><p>文件事實 ${Number(e.document_facts || 0)} · 資料庫計算 ${Number(e.database_calculations || 0)} · 圖譜關聯 ${Number(e.graph_associations || 0)} · 版本狀態 ${Number(e.metadata_records || 0)}</p>${timings?`<p>階段量測（包覆計時不相加）：${timings}</p><p>LLM首Token：${value.llm_first_token_ms==null?'目前非串流介面，無法量測':Number(value.llm_first_token_ms)+' ms'}</p>`:''}<p>模型呼叫 ${Number(b.model_attempts || 0)} / ${Number(b.max_model_attempts || 2)} · 生成狀態 ${esc(value.generation_status || 'unknown')}</p><p>${esc(time.timezone || '')} · 查詢開始 ${esc(taipeiTime(time.query_started_at))} · 完成 ${esc(taipeiTime(time.query_finished_at))}${time.date_start?' · 已解析日期 '+esc(time.date_start):''}${time.period?' · 時段 '+esc(time.period)+(time.period_resolved?'':'（尚未定義業務範圍）'):''}</p><p>檢索狀態：${(value.retrieval || []).map(x=>esc(x.status)).join('、') || '不適用文件檢索'}</p><p>引用與數值檢核屬輔助資訊，不代表已核實所有語意或規範要求。</p>${(value.citation_warnings || []).map(x=>`<p>${esc(x)}</p>`).join('')}<ul>${(value.citations || []).flatMap(c => { const pg = citationPage(c); return [c.source_reference,...(c.source_dependencies || [])].filter(Boolean).map((r, ri) => { const k = JSON.stringify([r.source_type, r.document_id, r.version]); const pages = [...(docPages.get(k) || [])].sort((a,b)=>a-b); const pAttr = ri === 0 && pg ? pg : null; return `<li>[${esc(c.ref)}] ${esc(r.document_id)} · v${Number(r.version)} · ${esc(r.source_type)} · ${esc(c.location_label || '頁碼未知')} ${sourceButton(r, pAttr, pages)}</li>`; }); }).join('')}</ul></${expanded?'section':'details'}>`;
   }
   async function restoreConversation(turns, getTask) {
     const recent=turns.slice(-6);
@@ -272,14 +345,16 @@
   }
   document.addEventListener('click',async event => {
     const button=event.target.closest('[data-km-source]');if(!button)return;
-    event.preventDefault();ensureDialog();
-    const sequence=++dialogSequence,dialog=document.getElementById('document-dialog'),body=document.getElementById('document-dialog-body');
-    document.getElementById('document-dialog-title').textContent='引用來源';body.textContent='正在重新確認來源權限…';if(!dialog.open)dialog.showModal();
+    event.preventDefault();
     try {
       const ref=JSON.parse(button.dataset.kmSource);
-      const data=await api('/api/knowledge/sources/'+[ref.source_type,ref.document_id,ref.version].map(encodeURIComponent).join('/'));
-      if(sequence===dialogSequence && dialog.open)await details(data.document);
-    } catch(error) { if(sequence===dialogSequence)body.textContent=error.message; }
+      const pg=Number(button.dataset.kmPage || 0) || null;
+      const pages=button.dataset.kmPages ? JSON.parse(button.dataset.kmPages) : [];
+      await openSourceByRef(ref, pg, Array.isArray(pages) ? pages : []);
+    } catch(error) {
+      ensureDialog();
+      document.getElementById('document-dialog-body').textContent=error.message;
+    }
   });
   document.addEventListener('click',e=>{
     if(e.target.closest('[data-km-engineering]'))engineering();
@@ -356,12 +431,17 @@
     const answer=value.answer_main || value.answer || value.result || value.message || '未回傳回答';
     const template=document.createElement('template');template.innerHTML=render(answer);
     const refs=new Map((value.citations || value.sources || []).map(c=>[c.ref,c]));
+    const docPagesByRef=new Map();
+    for(const c of value.citations || value.sources || []){
+      const r=c.source_reference,pg=citationPage(c);
+      if(r&&pg){const k=JSON.stringify([r.source_type,r.document_id,r.version]);if(!docPagesByRef.has(k))docPagesByRef.set(k,new Set());docPagesByRef.get(k).add(pg);}
+    }
     const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];
     while(walker.nextNode())if(!walker.currentNode.parentElement?.closest('code,pre,a,button'))nodes.push(walker.currentNode);
     for(const node of nodes){
       const text=node.textContent,pattern=/\[(S\d+)(?:・我的檔案)?\]/g;let match,last=0;const fragment=document.createDocumentFragment();
       while((match=pattern.exec(text))){fragment.append(text.slice(last,match.index));const c=refs.get(match[1]);
-        if(c){const button=document.createElement('button');button.type='button';button.className='qa-citation';button.textContent='['+match[1]+']';button.dataset.kmCitations=JSON.stringify([c]);button.title='查看 '+citationName(c);fragment.append(button);}else fragment.append('〔引用無法驗證：'+match[1]+'〕');last=pattern.lastIndex;
+        if(c){const r=c.source_reference,k=r?JSON.stringify([r.source_type,r.document_id,r.version]):'',allP=k?[...(docPagesByRef.get(k)||[])].sort((a,b)=>a-b):[];const button=document.createElement('button');button.type='button';button.className='qa-citation';button.textContent='['+match[1]+']';button.dataset.kmCitations=JSON.stringify([c]);if(allP.length)button.dataset.kmRelatedPages=JSON.stringify(allP);button.title='查看 '+citationName(c);fragment.append(button);}else fragment.append('〔引用無法驗證：'+match[1]+'〕');last=pattern.lastIndex;
       }
       if(last){fragment.append(text.slice(last));node.replaceWith(fragment);}
     }
@@ -391,9 +471,11 @@
     const button=event.target.closest('[data-km-citations]');if(!button)return;
     event.preventDefault();ensureDialog();++dialogSequence;
     const citations=JSON.parse(button.dataset.kmCitations),first=citations[0];
+    const extraPages=button.dataset.kmRelatedPages?JSON.parse(button.dataset.kmRelatedPages):[];
+    const allPages=[...new Set([...citations.map(citationPage),...(Array.isArray(extraPages)?extraPages:[])].filter(Boolean))].sort((a,b)=>a-b);
     const dialog=document.getElementById('document-dialog'),body=document.getElementById('document-dialog-body');
     document.getElementById('document-dialog-title').textContent=citationName(first);
-    body.innerHTML=citations.map(c=>`<article class="qa-source-locations"><strong>[${esc(c.ref)}] ${esc(c.location_label || '頁碼／段落未提供')}</strong><p>版本：${esc(c.source_reference?.version || c.revision_id || '無法確認')}</p>${sourceButton(c.source_reference)}${(c.source_dependencies || []).map(sourceButton).join('')}</article>`).join('');
+    body.innerHTML=citations.map(c=>{const pg=citationPage(c);return `<article class="qa-source-locations"><strong>[${esc(c.ref)}] ${esc(c.location_label || '頁碼／段落未提供')}</strong><p>版本：${esc(c.source_reference?.version || c.revision_id || '無法確認')}</p>${sourceButton(c.source_reference, pg, allPages)}${(c.source_dependencies || []).map(dep=>sourceButton(dep)).join('')}</article>`;}).join('');
     if(!dialog.open)dialog.showModal();
   });
 

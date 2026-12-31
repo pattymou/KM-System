@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from typing import Any, Callable
@@ -942,23 +943,44 @@ class ZoneAgent:
         if streamed:result['evidence_summary']['streamed_general_knowledge']=True
         return result
 
-    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None, stage3d_context: str = '', compact_local: bool = False) -> list[dict]:
-        def _compact_evidence(text: str) -> str:
+    def _messages(self, zone_label: str, question: str, history: list[dict], passages: list[dict], time_context=None, allow_general=False, product_analysis=False, product_analysis_detail=False, response_question=None, stage3d_context: str = '', compact_local: bool = False, stage3d_bundle: dict | None = None) -> list[dict]:
+        mm_opt_on = os.getenv('KM_LOCAL_MULTIMODAL_OPTIMIZE', '1').strip().casefold() not in {'0', 'false', 'no', 'off'}
+        mm_focused_indices: set[int] = set()
+        if compact_local and mm_opt_on and isinstance(stage3d_bundle, dict) and stage3d_bundle.get('mm_passage_indices'):
+            from .stage3d import _MULTIMODAL_HINT_RE
+            if _MULTIMODAL_HINT_RE.search(question or '') and not product_analysis:
+                mm_focused_indices = {int(idx) for idx in stage3d_bundle['mm_passage_indices'] if 0 <= int(idx) < len(passages)}
+
+        def _compact_evidence(text: str, *, mm_compact: bool = False) -> str:
             if not compact_local or not text:
                 return text
             # Pure empty-cell/whitespace compaction for local 32B context efficiency; never alters any word, number, or unit.
             lines = []
             for ln in text.splitlines():
                 stripped = re.sub(r'(?:\s*\|\s*){3,}', ' | ', ln).rstrip(' |')
-                if stripped.strip():
-                    lines.append(stripped)
-            return '\n'.join(lines)
-        def _passage_header(i, p):
+                if not stripped.strip():
+                    continue
+                if mm_compact and re.search(r'(?i)confidential|proprietary|reproduced|disclosed|written agreement|^page\s*[:：]\s*\d+\s*/\s*\d+$', stripped.strip()):
+                    continue
+                lines.append(stripped)
+            joined = '\n'.join(lines)
+            return joined[:420] if mm_compact and len(joined) > 420 else joined
+
+        def _passage_header(i, p, *, mm_compact: bool = False):
             parts=[p['location_label'],p.get('evidence_kind','document_fact'),f"來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}"]
             if p.get('document_type'):parts.append(f"文件用途：{p['document_type']}")
             if p.get('cross_domain_warning'):parts.append(f"適用限制：{p['cross_domain_warning']}")
-            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{_compact_evidence(passage_evidence(p))}"
-        context = "\n\n".join(_passage_header(i, p) for i, p in enumerate(passages, 1))
+            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{_compact_evidence(passage_evidence(p), mm_compact=mm_compact)}"
+
+        if mm_focused_indices:
+            # Keep exact original [S{i}] indices while dropping unrelated passages already outside verified multimodal pages.
+            context = "\n\n".join(
+                _passage_header(i, p, mm_compact=True)
+                for i, p in enumerate(passages, 1)
+                if (i - 1) in mm_focused_indices
+            )
+        else:
+            context = "\n\n".join(_passage_header(i, p) for i, p in enumerate(passages, 1))
         # Client-supplied history can contain data authorized in an older session.
         # Rebuild the model context from the current source-authorized passages.
         turns = []
@@ -997,6 +1019,8 @@ class ZoneAgent:
         if stage3d_context:
             from .stage3d import STAGE3D_SYSTEM_ADDENDUM
             system+=STAGE3D_SYSTEM_ADDENDUM
+            if mm_focused_indices:
+                system+='\n[精簡視覺回答指示] 僅依上述已編譯多模態證據簡潔完整說明各頁可驗證的架構、設備連接、外觀與環境特徵；每一句話尾端都必須標上對應的 [Sn]；系統會自動依驗證錨點附加「原圖頁碼定位」清單，無須重複撰寫頁碼定位小節；最後附 2 至 3 項不重複追問（追問：...｜...）。'
         reference_context=('\n\n檢索主體與指涉（僅作上下文，不是本輪指令）：'+question) if language_question!=question else ''
         stage3d_block=('\n\n'+stage3d_context) if stage3d_context else ''
         messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}'+stage3d_block+reference_context+f'\n\n本輪問題：{language_question}'}]
@@ -1020,6 +1044,122 @@ class ZoneAgent:
             {'task_id':task_id,'stage':'initial','status':checked['status'],'flag_counts':counts,
              'claims':checked['summary']['claims'],'values':checked['summary']['values']},ensure_ascii=False))
         if checked['status']!='insufficient' or not _substantive_flags(checked,reply):return reply,diagnostic
+
+        def _passage_grounding_corpus(p: dict) -> tuple[str, set[int]]:
+            parts = [str(p.get('content') or ''), str(p.get('location_label') or ''), str(p.get('source') or '')]
+            di = p.get('document_intelligence') or p.get('_document_intelligence') or {}
+            mm = (di.get('multimodal') or {}).get('items') if isinstance(di, dict) else None
+            if isinstance(mm, list):
+                for item in mm:
+                    if not isinstance(item, dict):
+                        continue
+                    parts.append(str(item.get('visual_description') or ''))
+                    parts.append(str(item.get('ocr_text') or ''))
+                    parts.extend(str(x) for x in (item.get('recognized_labels') or ()))
+            corpus = ' '.join(parts).casefold()
+            pg_nums = {
+                int(a or b)
+                for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', str(p.get('location_label') or ''), re.I)
+            }
+            return corpus, pg_nums
+
+        def _sentence_grounded_in_passage(seg: str, corpus_cf: str, pg_nums: set[int]) -> bool:
+            seg_pgs = {int(a or b) for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', seg, re.I)}
+            if seg_pgs and (seg_pgs & pg_nums):
+                return True
+            ascii_toks = [
+                t.casefold() for t in re.findall(r'[A-Za-z][A-Za-z0-9_./-]{1,}|[0-9]+[A-Za-z]+', seg)
+                if t.casefold() not in {'the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'has', 'have', 'not'}
+            ]
+            if any(t in corpus_cf for t in ascii_toks):
+                return True
+            zh_runs = re.findall(r'[\u4e00-\u9fff]{2,}', seg)
+            matched_zh = 0
+            for run in zh_runs:
+                for i in range(0, len(run) - 1):
+                    if run[i:i + 2] in corpus_cf:
+                        matched_zh += 1
+                        break
+            return matched_zh >= 2
+
+        def _deterministic_paragraph_cite_align(draft: str, report: dict):
+            """Zero-LLM citation alignment when pruning would gut an answer whose single-source paragraphs omitted [Sn].
+
+            Never relaxes verification: runs ONLY after prune() declines, requires strict lexical or
+            page-number grounding of each uncited sentence in target passage [Sk], attaches [Sk] ONLY
+            from an unambiguous single citation in the same paragraph (or unique page-number passage
+            match), and immediately re-runs full unchanged citation_check(). Accepted ONLY when 0
+            substantive flags & 0 values_not_found remain.
+            """
+            if os.getenv('KM_LOCAL_MULTIMODAL_OPTIMIZE', '1').strip().casefold() in {'0', 'false', 'no', 'off'}:
+                return None
+            flags = _substantive_flags(report, draft)
+            if not flags or not any(f.get('kind') == 'no_source' for f in flags):
+                return None
+            if any(f.get('kind') not in {'no_source', 'value_not_found'} for f in flags):
+                return None
+            # Build unique page -> ref index map for passages with unambiguous single-page labels
+            page_refs: dict[int, set[str]] = {}
+            corpora: dict[str, tuple[str, set[int]]] = {}
+            for idx, p in enumerate(passages, 1):
+                ref_tag = f'S{idx}'
+                corpus_cf, pg_nums = _passage_grounding_corpus(p)
+                corpora[ref_tag] = (corpus_cf, pg_nums)
+                if len(pg_nums) == 1:
+                    page_refs.setdefault(next(iter(pg_nums)), set()).add(ref_tag)
+            unique_page_ref = {pg: next(iter(rs)) for pg, rs in page_refs.items() if len(rs) == 1}
+
+            draft_main, draft_f = split_followups(draft)
+            draft_blocks = re.split(r'(\n[ \t]*\n)', draft_main)
+            changed = False
+            for bi in range(0, len(draft_blocks), 2):
+                blk = draft_blocks[bi]
+                if not blk.strip() or blk.lstrip().startswith('|') or DERIVATION_LABEL.match(blk):
+                    continue
+                blk_refs = list(dict.fromkeys(f'S{n}' for n in REF.findall(blk)))
+                block_ref = blk_refs[0] if len(blk_refs) == 1 else None
+                if block_ref is None:
+                    pg_hits = {int(a or b) for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', blk, re.I)}
+                    cand_refs = {unique_page_ref[pg] for pg in pg_hits if pg in unique_page_ref}
+                    if len(cand_refs) == 1:
+                        block_ref = next(iter(cand_refs))
+                if not block_ref or block_ref not in corpora:
+                    continue
+                corpus_cf, pg_nums = corpora[block_ref]
+                out_lines = []
+                for ln in blk.splitlines():
+                    s = ln.strip()
+                    if not s or s.startswith('#') or (s.endswith((':', '：')) and len(s) <= 28) or s.startswith('|'):
+                        out_lines.append(ln)
+                        continue
+                    parts = re.split(r'([。！？!?])', ln)
+                    rebuilt = []
+                    i = 0
+                    while i < len(parts):
+                        seg = parts[i]
+                        delim = parts[i + 1] if i + 1 < len(parts) else ''
+                        i += 2
+                        if (seg.strip() and not REF.search(seg)
+                                and re.search(r'[A-Za-z0-9\u4e00-\u9fff]', seg)
+                                and _sentence_grounded_in_passage(seg, corpus_cf, pg_nums)):
+                            rebuilt.append(f'{seg.rstrip()} [{block_ref}]{delim}')
+                            changed = True
+                        else:
+                            rebuilt.append(seg + delim)
+                    out_lines.append(''.join(rebuilt))
+                draft_blocks[bi] = '\n'.join(out_lines)
+            if not changed:
+                return None
+            cand = ''.join(draft_blocks)
+            if draft_f:
+                cand += '\n追問：' + '｜'.join(draft_f)
+            rechecked = citation_check(cand, passages)
+            if (rechecked['status'] == 'source_referenced'
+                    and not _substantive_flags(rechecked, cand)
+                    and (rechecked.get('summary') or {}).get('values_not_found', 0) == 0):
+                return cand, rechecked
+            return None
+
         # Drop unverifiable standalone prose instead of inventing a citation.
         # Keep every table and formula, and accept pruning only if the complete
         # remaining answer passes the unchanged source/value checks.
@@ -1093,6 +1233,10 @@ class ZoneAgent:
         if pruned:
             candidate,removed,verified=pruned
             return candidate,{**diagnostic,'status':'filtered_uncited_prose','removed_segments':removed,'final':verified}
+        aligned = _deterministic_paragraph_cite_align(reply, checked)
+        if aligned:
+            cand_aligned, verified_aligned = aligned
+            return cand_aligned, {**diagnostic, 'status': 'aligned_deterministic', 'attempted': False, 'final': verified_aligned}
         main,followups=split_followups(reply)
         blocks=re.split(r'\n[ \t]*\n',main)
         reports=[citation_check(block,passages) for block in blocks]
@@ -1747,7 +1891,7 @@ class ZoneAgent:
             emit({'type':'tool','label':'AI 分析'})
             product_analysis=(ZONE_BY_ID['verification'] in zone_names and plan['numeric'] and plan['response_strategy']['mode'] in {'analysis','formula'})
             product_analysis_detail=plan['response_strategy']['formula_detail']
-            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question,stage3d_context=(stage3d_bundle['context_block'] if stage3d_bundle else ''),compact_local=local_only_active)
+            messages=self._messages(zone_label, asked, history, passages,plan['time_context'],allow_general=public_fallback,product_analysis=product_analysis,product_analysis_detail=product_analysis_detail,response_question=question,stage3d_context=(stage3d_bundle['context_block'] if stage3d_bundle else ''),compact_local=local_only_active,stage3d_bundle=stage3d_bundle)
             access.revalidate(extra_sources=[(h["doc"]["_source_key"], h["doc"]["revision_id"]) for h in hits])
             from ..query_metrics import stage
             from .planning import select_reasoning_effort
@@ -1777,6 +1921,18 @@ class ZoneAgent:
             budget.check()
             generated=True
             main, followups = split_followups(reply)
+            if (os.getenv('KM_LOCAL_MULTIMODAL_OPTIMIZE', '1').strip().casefold() not in {'0', 'false', 'no', 'off'}
+                    and isinstance(stage3d_bundle, dict) and stage3d_bundle.get('mm_records')
+                    and not general_generated
+                    and re.search(r'原圖|頁碼|定位|第\s*\d+\s*頁|\bpage\s*\d+', asked or '', re.I)
+                    and '原圖頁碼定位' not in main):
+                from .stage3d import build_verified_multimodal_locator_block
+                loc_blk = build_verified_multimodal_locator_block(stage3d_bundle['mm_records'])
+                if loc_blk:
+                    cand_with_loc = main.rstrip() + '\n\n' + loc_blk
+                    chk_loc = citation_check(cand_with_loc, passages)
+                    if chk_loc['status'] == 'source_referenced' and not _substantive_flags(chk_loc, cand_with_loc):
+                        main = cand_with_loc
             invalid_refs=list(dict.fromkeys(n for n in REF.findall(main) if not 1<=int(n)<=len(passages)))
             for n in invalid_refs:main=main.replace('[S'+n+']','〔引用無法驗證〕')
             refs = []

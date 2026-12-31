@@ -482,7 +482,45 @@ def build_stage3d_bundle(
         },
         "context_injected": bool(context_block),
     }
-    return {"active": bool(activation.get("active")), "context_block": context_block, "public_summary": public_summary}
+    mm_passage_indices = sorted({int(r["passage_index"]) for r in mm_records if isinstance(r.get("passage_index"), int)})
+    return {
+        "active": bool(activation.get("active")),
+        "context_block": context_block,
+        "public_summary": public_summary,
+        "mm_records": mm_records[:8],
+        "mm_passage_indices": mm_passage_indices,
+    }
+
+
+_MM_CATEGORY_LABELS = {
+    "architecture_diagram": "測試架構／方塊圖",
+    "dut_photo": "設備／DUT 外觀圖片",
+    "chart_or_curve": "圖表／曲線圖",
+    "table_image": "表格圖片",
+    "schematic": "電路／架構示意圖",
+    "generic_figure": "報告附圖／圖片",
+}
+
+
+def build_verified_multimodal_locator_block(mm_records: list[dict[str, Any]]) -> str:
+    """Deterministically format verified original-page locator lines from compiled multimodal anchors (0 LLM tokens)."""
+    if not mm_records:
+        return ""
+    lines = ["原圖頁碼定位："]
+    seen: set[tuple[int | None, int]] = set()
+    for item in sorted(mm_records, key=lambda x: (x.get("page") if isinstance(x.get("page"), int) else 99999, int(x.get("passage_index", 0)))):
+        pidx = item.get("passage_index")
+        page = item.get("page")
+        if not isinstance(pidx, int) or not isinstance(page, int):
+            continue
+        key = (page, pidx)
+        if key in seen:
+            continue
+        seen.add(key)
+        ref = f"S{pidx + 1}"
+        cat = _MM_CATEGORY_LABELS.get(str(item.get("image_category") or ""), "圖片證據")
+        lines.append(f"- 第 {page} 頁（{cat}）：原圖位於第 {page} 頁，請點擊引用 [{ref}]「開啟原文」跳轉檢視該頁原圖。[{ref}]")
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 STAGE3D_SYSTEM_ADDENDUM = (

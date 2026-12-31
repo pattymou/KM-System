@@ -491,6 +491,7 @@ async def source_document(source_type:str,document_id:str,version:int,request:Re
                     pub=_public(doc)
                     if pub.get('chunks_url'):
                         base_chunks=pub['chunks_url'].split('?',1)[0]
+                        pub['full_chunks_url']=f'{base_chunks}?count=60'
                         if page is not None:
                             pub['chunks_url']=f'{base_chunks}?count=12&page={page}'
                             pub['viewer_page']=page
