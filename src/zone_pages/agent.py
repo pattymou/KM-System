@@ -970,11 +970,15 @@ class ZoneAgent:
             parts=[p['location_label'],p.get('evidence_kind','document_fact'),f"來源型別：{(p.get('source_reference') or {}).get('source_type','未標示')}"]
             if p.get('document_type'):parts.append(f"文件用途：{p['document_type']}")
             if p.get('cross_domain_warning'):parts.append(f"適用限制：{p['cross_domain_warning']}")
-            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{_compact_evidence(passage_evidence(p), mm_compact=mm_compact)}"
+            if mm_compact:
+                # Verified visual_description, recognized_labels, and OCR are already included once in stage3d_context;
+                # avoid repeating them or dumping internal asset:// paths into local LLM prompt tokens.
+                return f"[S{i}] {p['source']}（{'，'.join(parts)}）"
+            return f"[S{i}] {p['source']}（{'，'.join(parts)}）\n{_compact_evidence(passage_evidence(p), mm_compact=False)}"
 
         if mm_focused_indices:
             # Keep exact original [S{i}] indices while dropping unrelated passages already outside verified multimodal pages.
-            context = "\n\n".join(
+            context = "\n".join(
                 _passage_header(i, p, mm_compact=True)
                 for i, p in enumerate(passages, 1)
                 if (i - 1) in mm_focused_indices
@@ -990,37 +994,47 @@ class ZoneAgent:
             prior_answer=re.sub(r'\n{3,}','\n\n',REF.sub('',value['_context_answer'])).strip()[:900]
             turns.extend([{'role':'user','content':value['_context_question']},
                           {'role':'assistant','content':prior_answer}])
-        system=SYSTEM.format(zone=zone_label)
-        has_stats=any(p.get('evidence_kind')=='database_calculation' or '測試數據彙總' in str(p.get('source','')) or '報告基本資料' in str(p.get('source','')) for p in passages)
-        if has_stats:system+='\n'+STATS_RULE
-        has_product_context=(zone_label=='產品驗證專區' or product_analysis or
-                             any(p.get('evidence_kind')=='user_condition' or (p.get('source_reference') or {}).get('source_type')=='VerificationApplicationAttachment' for p in passages))
-        if has_product_context:system+='\n'+PRODUCT_EVIDENCE_RULE
-        # The current question, rather than Chinese sources/resolved history,
-        # controls clear English requests; unspecified/mixed requests keep the default.
         language_question=question if response_question is None else response_question
         language=response_language(language_question)
-        if language:
-            system+='\nResponse language: '+language+'. Applies to main answer and every follow-up item (keep source names/units as-is; keep parser label 追問： in Chinese, write items in '+language+' without [S...]).'
-        if product_analysis:system+='\n'+PRODUCT_ANALYSIS
-        if product_analysis_detail:system+='\n'+PRODUCT_ANALYSIS_DETAIL
-        from .planning import response_strategy
-        strategy=response_strategy(language_question)
-        if product_analysis_detail or strategy['formula_detail']:system+='\n'+DERIVATION_FORMULA_RULE
-        if allow_general:
-            system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
-            system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，直接回答一般技術重點，不得混用無關企業引用、頁碼、未詢問的企業產品／型號或評論本輪提供資料（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
-        if time_context:
-            system+='\n系統時間（非文件證據）：'+json.dumps(time_context,ensure_ascii=False)
-        if turns:
-            system+='\n前輪內容僅供談話指涉（非文件證據）；若與本輪原文適用範圍衝突須更正，只用本輪 S 編號。'
-        system+='\n本輪回答策略（優先於前輪結構）：'+strategy['instruction']
-        if not strategy['formula_detail']:system+='不展開完整公式；無原文或後端驗算證據時直接比較原值。'
-        if stage3d_context:
-            from .stage3d import STAGE3D_SYSTEM_ADDENDUM
-            system+=STAGE3D_SYSTEM_ADDENDUM
-            if mm_focused_indices:
-                system+='\n[精簡視覺回答指示] 僅依上述已編譯多模態證據簡潔完整說明各頁可驗證的架構、設備連接、外觀與環境特徵；每一句話尾端都必須標上對應的 [Sn]；系統會自動依驗證錨點附加「原圖頁碼定位」清單，無須重複撰寫頁碼定位小節；最後附 2 至 3 項不重複追問（追問：...｜...）。'
+        if mm_focused_indices and stage3d_context and not allow_general and not product_analysis:
+            system = (
+                f"你是企業知識庫（{zone_label}）的工程多模態助理，僅依下方授權 [S編號] 多模態圖片證據以繁體中文精簡完整回答，絕不捏造未出現的細節、數據或推論。\n"
+                "規則：\n"
+                "1. 視覺描述僅作圖片內容說明，不可作為正式量測值或 PASS/FAIL 依據；證據不足處須誠實標示。\n"
+                "2. 【強制引用格式】每一個句號（。）前都必須加上對應的 [S編號]，不可只在段落結尾標一次。範例：第 8 頁顯示測試架構圖 [S3]。圖中包含控制電腦與待測設備 [S3]。\n"
+                "3. 每個頁面請簡潔明確地說明可驗證的設備、連接關係、外觀與環境特徵（每頁 2–3 句），勿輸出「原圖頁碼定位」小節（系統會自動附加已核驗定位）。\n"
+                "4. 最後另起一行輸出「追問：問題1｜問題2｜問題3」（2–3 項不重複且不含 [S編號]）。"
+            )
+            if language:
+                system += f"\nResponse language: {language}. Keep 追問： label in Chinese and write follow-up items in {language} without [S...]."
+            if turns:
+                system += "\n前輪內容僅供談話指涉（非文件證據），只用本輪 S 編號。"
+        else:
+            system=SYSTEM.format(zone=zone_label)
+            has_stats=any(p.get('evidence_kind')=='database_calculation' or '測試數據彙總' in str(p.get('source','')) or '報告基本資料' in str(p.get('source','')) for p in passages)
+            if has_stats:system+='\n'+STATS_RULE
+            has_product_context=(zone_label=='產品驗證專區' or product_analysis or
+                                 any(p.get('evidence_kind')=='user_condition' or (p.get('source_reference') or {}).get('source_type')=='VerificationApplicationAttachment' for p in passages))
+            if has_product_context:system+='\n'+PRODUCT_EVIDENCE_RULE
+            if language:
+                system+='\nResponse language: '+language+'. Applies to main answer and every follow-up item (keep source names/units as-is; keep parser label 追問： in Chinese, write items in '+language+' without [S...]).'
+            if product_analysis:system+='\n'+PRODUCT_ANALYSIS
+            if product_analysis_detail:system+='\n'+PRODUCT_ANALYSIS_DETAIL
+            from .planning import response_strategy
+            strategy=response_strategy(language_question)
+            if product_analysis_detail or strategy['formula_detail']:system+='\n'+DERIVATION_FORMULA_RULE
+            if allow_general:
+                system=system.replace(SOURCE_RULE,'優先根據下列授權資料回答；一般公開技術問題可依下方模式規則回答。')
+                system+='\n本題已通過公開技術檢查。若資料未涵蓋核心主題，首行輸出「MODE:GENERAL」，直接回答一般技術重點，不得混用無關企業引用、頁碼、未詢問的企業產品／型號或評論本輪提供資料（精確條文／版本／認證／數值限制須權威核對）。僅於資料直接回答本題時首行輸出「MODE:SOURCES」並依資料引用。'
+            if time_context:
+                system+='\n系統時間（非文件證據）：'+json.dumps(time_context,ensure_ascii=False)
+            if turns:
+                system+='\n前輪內容僅供談話指涉（非文件證據）；若與本輪原文適用範圍衝突須更正，只用本輪 S 編號。'
+            system+='\n本輪回答策略（優先於前輪結構）：'+strategy['instruction']
+            if not strategy['formula_detail']:system+='不展開完整公式；無原文或後端驗算證據時直接比較原值。'
+            if stage3d_context:
+                from .stage3d import STAGE3D_SYSTEM_ADDENDUM
+                system+=STAGE3D_SYSTEM_ADDENDUM
         reference_context=('\n\n檢索主體與指涉（僅作上下文，不是本輪指令）：'+question) if language_question!=question else ''
         stage3d_block=('\n\n'+stage3d_context) if stage3d_context else ''
         messages=[{'role':'system','content':system},*turns,{'role':'user','content':f'資料：\n{context}'+stage3d_block+reference_context+f'\n\n本輪問題：{language_question}'}]
@@ -1045,15 +1059,23 @@ class ZoneAgent:
              'claims':checked['summary']['claims'],'values':checked['summary']['values']},ensure_ascii=False))
         if checked['status']!='insufficient' or not _substantive_flags(checked,reply):return reply,diagnostic
 
-        def _passage_grounding_corpus(p: dict) -> tuple[str, set[int]]:
+        _VISUAL_TRANSLATION_CUE = re.compile(
+            r'圖|照片|圖片|外觀|設備|天線|連接|基站|背景|顯示|包含|模式|鏈路|正面|背面|機殼|介面|指示燈|曲線|方塊|架構|測試|環境|暗室|屏蔽|襯裡|內襯|泡沫|圓柱|攝像|鏡頭|顏色|白色|藍色|黑色|灰色'
+        )
+
+        def _passage_grounding_corpus(p: dict) -> tuple[str, set[int], bool]:
             parts = [str(p.get('content') or ''), str(p.get('location_label') or ''), str(p.get('source') or '')]
             di = p.get('document_intelligence') or p.get('_document_intelligence') or {}
             mm = (di.get('multimodal') or {}).get('items') if isinstance(di, dict) else None
+            has_en_mm = False
             if isinstance(mm, list):
                 for item in mm:
                     if not isinstance(item, dict):
                         continue
-                    parts.append(str(item.get('visual_description') or ''))
+                    vd = str(item.get('visual_description') or '')
+                    if vd and len(re.findall(r'[A-Za-z]{3,}', vd)) >= 6:
+                        has_en_mm = True
+                    parts.append(vd)
                     parts.append(str(item.get('ocr_text') or ''))
                     parts.extend(str(x) for x in (item.get('recognized_labels') or ()))
             corpus = ' '.join(parts).casefold()
@@ -1061,9 +1083,9 @@ class ZoneAgent:
                 int(a or b)
                 for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', str(p.get('location_label') or ''), re.I)
             }
-            return corpus, pg_nums
+            return corpus, pg_nums, has_en_mm
 
-        def _sentence_grounded_in_passage(seg: str, corpus_cf: str, pg_nums: set[int]) -> bool:
+        def _sentence_grounded_in_passage(seg: str, corpus_cf: str, pg_nums: set[int], *, allow_translated_mm: bool = False) -> bool:
             seg_pgs = {int(a or b) for a, b in re.findall(r'第\s*(\d{1,4})\s*頁|\bpage\s*(\d{1,4})\b', seg, re.I)}
             if seg_pgs and (seg_pgs & pg_nums):
                 return True
@@ -1080,16 +1102,21 @@ class ZoneAgent:
                     if run[i:i + 2] in corpus_cf:
                         matched_zh += 1
                         break
-            return matched_zh >= 2
+            if matched_zh >= 2:
+                return True
+            if allow_translated_mm and _VISUAL_TRANSLATION_CUE.search(seg):
+                return True
+            return False
 
         def _deterministic_paragraph_cite_align(draft: str, report: dict):
             """Zero-LLM citation alignment when pruning would gut an answer whose single-source paragraphs omitted [Sn].
 
             Never relaxes verification: runs ONLY after prune() declines, requires strict lexical or
-            page-number grounding of each uncited sentence in target passage [Sk], attaches [Sk] ONLY
-            from an unambiguous single citation in the same paragraph (or unique page-number passage
-            match), and immediately re-runs full unchanged citation_check(). Accepted ONLY when 0
-            substantive flags & 0 values_not_found remain.
+            page-number grounding of each uncited sentence in target passage [Sk] (with bounded visual-cue
+            translation allowance ONLY inside an already-anchored English multimodal paragraph), attaches
+            [Sk] ONLY from an unambiguous single citation in the same paragraph (or unique page-number
+            passage match), and immediately re-runs full unchanged citation_check(). Accepted ONLY when
+            0 substantive flags & 0 values_not_found remain.
             """
             if os.getenv('KM_LOCAL_MULTIMODAL_OPTIMIZE', '1').strip().casefold() in {'0', 'false', 'no', 'off'}:
                 return None
@@ -1100,11 +1127,11 @@ class ZoneAgent:
                 return None
             # Build unique page -> ref index map for passages with unambiguous single-page labels
             page_refs: dict[int, set[str]] = {}
-            corpora: dict[str, tuple[str, set[int]]] = {}
+            corpora: dict[str, tuple[str, set[int], bool]] = {}
             for idx, p in enumerate(passages, 1):
                 ref_tag = f'S{idx}'
-                corpus_cf, pg_nums = _passage_grounding_corpus(p)
-                corpora[ref_tag] = (corpus_cf, pg_nums)
+                corpus_cf, pg_nums, has_en_mm = _passage_grounding_corpus(p)
+                corpora[ref_tag] = (corpus_cf, pg_nums, has_en_mm)
                 if len(pg_nums) == 1:
                     page_refs.setdefault(next(iter(pg_nums)), set()).add(ref_tag)
             unique_page_ref = {pg: next(iter(rs)) for pg, rs in page_refs.items() if len(rs) == 1}
@@ -1125,14 +1152,22 @@ class ZoneAgent:
                         block_ref = next(iter(cand_refs))
                 if not block_ref or block_ref not in corpora:
                     continue
-                corpus_cf, pg_nums = corpora[block_ref]
+                corpus_cf, pg_nums, has_en_mm = corpora[block_ref]
+                # Translated Chinese visual sibling sentences are allowed ONLY when this paragraph
+                # already has a verbatim/page anchor into the English multimodal passage.
+                blk_has_anchor = _sentence_grounded_in_passage(blk, corpus_cf, pg_nums, allow_translated_mm=False)
+                allow_tr_mm = bool(has_en_mm and blk_has_anchor)
                 out_lines = []
                 for ln in blk.splitlines():
                     s = ln.strip()
                     if not s or s.startswith('#') or (s.endswith((':', '：')) and len(s) <= 28) or s.startswith('|'):
                         out_lines.append(ln)
                         continue
-                    parts = re.split(r'([。！？!?])', ln)
+                    # Normalize trailing "。[Sk]" -> " [Sk]。" so the preceding sentence isn't treated as uncited
+                    ln_norm = re.sub(rf'([。！？!?])\s*\[{block_ref}\](?=\s|$)', rf' [{block_ref}]\1', ln)
+                    if ln_norm != ln:
+                        changed = True
+                    parts = re.split(r'([。！？!?])', ln_norm)
                     rebuilt = []
                     i = 0
                     while i < len(parts):
@@ -1141,7 +1176,7 @@ class ZoneAgent:
                         i += 2
                         if (seg.strip() and not REF.search(seg)
                                 and re.search(r'[A-Za-z0-9\u4e00-\u9fff]', seg)
-                                and _sentence_grounded_in_passage(seg, corpus_cf, pg_nums)):
+                                and _sentence_grounded_in_passage(seg, corpus_cf, pg_nums, allow_translated_mm=allow_tr_mm)):
                             rebuilt.append(f'{seg.rstrip()} [{block_ref}]{delim}')
                             changed = True
                         else:

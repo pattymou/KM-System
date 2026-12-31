@@ -118,11 +118,14 @@ class MultimodalPerfAndViewerTests(unittest.TestCase):
 
         user_opt = msgs_opt[-1]['content']
         user_off = msgs_off[-1]['content']
+        sys_opt = msgs_opt[0]['content']
+        sys_off = msgs_off[0]['content']
         self.assertIn('[S2]', user_opt)
         self.assertIn('[S3]', user_opt)
         self.assertNotIn('[S1]', user_opt)
         self.assertNotIn('[S4]', user_opt)
         self.assertLess(len(user_opt), len(user_off) * 0.65)
+        self.assertLess(len(sys_opt), len(sys_off) * 0.65)
         self.assertIn('[S1]', user_off)
 
         loc_blk = build_verified_multimodal_locator_block(bundle['mm_records'])
@@ -142,13 +145,13 @@ class MultimodalPerfAndViewerTests(unittest.TestCase):
         )
         repair_llm = Mock(side_effect=AssertionError('Second LLM repair call must NOT fire when deterministic alignment verifies cleanly'))
 
-        # Positive: >=40% sentences uncited in single-source paragraphs (so prune declines),
-        # every uncited sentence is lexically/page-grounded in [S3]/[S2] -> aligned cleanly with 0 LLM calls.
+        # Positive: >=40% sentences uncited in single-source paragraphs (including translated Chinese visual
+        # description + trailing "。[S2]" style), every sentence grounded -> aligned cleanly with 0 LLM calls.
         draft_ok = (
             "### 測試架構與 DUT 外觀\n"
             "第 8 頁展示了測試架構圖。架構圖包含 Host Controller 與 RF Tester。\n"
-            "DUT-X900 與 Traffic Gen 透過 Ethernet 與 RF 連接 [S3]。\n\n"
-            "第 9 頁包含 DUT-X900 的 Front 與 Rear 照片。DUT-X900 位於屏蔽 RF 暗室中並配有多支外接天線 [S2]。\n"
+            "DUT-X900 與 Traffic Gen 透過 Ethernet 與 RF 連接。[S3]\n\n"
+            "第 9 頁包含 DUT-X900 的正面與背面照片。設備是一個配有外接天線的測試機台。照片背景顯示了屏蔽暗室環境。[S2]\n"
             "追問：DUT-X900 的主要吞吐量數據為何？"
         )
         with patch.dict(os.environ, {'KM_LOCAL_MULTIMODAL_OPTIMIZE': '1'}):
